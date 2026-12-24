@@ -73,7 +73,11 @@ try {
   await verify("register", username + "@example.org");
   await click("注册并建账");
   await idle();
-  assert.ok((await p.locator("header").innerText()).includes(username));
+  const accountButton = p.locator('header [data-a="books"]');
+  assert.equal(await accountButton.innerText(), username);
+  await accountButton.click();
+  await p.getByRole("heading", { name: "切换账本" }).waitFor();
+  await click("关闭");
   await p.context().setOffline(true);
   await click("＋ 新增房源");
   await fill("name", "测试房源");
@@ -120,8 +124,10 @@ try {
   await click("切换");
   await fill("name", "二号");
   await click("创建账本");
+  await p.getByRole("heading", { name: "资产总览" }).waitFor();
   await idle();
   assert.equal(await p.getByText("测试房源").count(), 0);
+  assert.equal(await accountButton.innerText(), username);
   await click("设置");
   await click("退出并切换账号");
   await click("注册新账号");
@@ -131,7 +137,7 @@ try {
   await verify("register", "phone@example.org");
   await click("注册并建账");
   await idle();
-  assert.ok((await p.locator("header").innerText()).includes("****0000"));
+  assert.equal(await accountButton.innerText(), "****0000");
   console.log("Browser smoke passed");
 } finally {
   server.kill();

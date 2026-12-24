@@ -90,7 +90,11 @@ function render() {
     book.role === "owner" && session.username
       ? esc(session.username)
       : roles[book.role];
-  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", esc(book.name) + " · " + identity + " · " + book.id.slice(0, 5) + " ⌄")}</header>
+  const switcherLabel =
+    page === 0
+      ? esc(session.username || "…")
+      : esc(book.name) + " · " + identity + " · " + book.id.slice(0, 5) + " ⌄";
+  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", switcherLabel)}</header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
  ${blocked ? button("resolve", "同步暂停 · 核对版本冲突", "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
