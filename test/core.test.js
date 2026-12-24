@@ -57,7 +57,10 @@ test("首期可收，后续提前七天开放，逾期可收，结清后关闭",
   assert.ok(canCollectRent(c, "2024-02-22"));
   assert.ok(canCollectRent(c, "2024-03-01"));
   assert.equal(canCollectRent({ ...c, status: "closed" }, "2024-03-01"), false);
-  assert.equal(canCollectRent({ ...c, end_date: "2024-02-28" }, "2024-03-01"), false);
+  assert.equal(
+    canCollectRent({ ...c, end_date: "2024-02-28" }, "2024-03-01"),
+    false,
+  );
 });
 test("月底锚点、闰年和整数金额", () => {
   assert.equal(nextDue("2024-01-31", "2024-01-31", 1), "2024-02-29");
@@ -92,6 +95,17 @@ test("JSON、CSV 转义与跨账本拒绝", () => {
 });
 function fixture() {
   const DB = database();
+  const messages = [];
+  const env = {
+    DB,
+    OTP_SECRET: crypto.randomUUID(),
+    deliver: async (address, purpose, code) =>
+      messages.push({ address, purpose, code }),
+  };
+  async function issue(account, purpose = "register") {
+    await call("send-code", { account, purpose });
+    return messages.at(-1).code;
+  }
   async function call(path, b = {}, token = "", status = 200) {
     const response = await worker.fetch(
       new Request("https://example.org/api/" + path, {
@@ -99,14 +113,18 @@ function fixture() {
         headers: { Authorization: "Bearer " + token },
         body: JSON.stringify(b),
       }),
-      { DB },
+      env,
     );
     const data = await response.json();
     assert.equal(response.status, status, JSON.stringify(data.error));
     return data;
   }
-  const register = async (account) => {
-    const s = await call("register", { account, password: "dummy-password" });
+  const register = async (account, otp) => {
+    const s = await call("register", {
+      account,
+      password: "dummy-password",
+      otp: otp || (await issue(account)),
+    });
     return { ...s, workspace_id: s.books[0].id };
   };
   const sync = (
@@ -131,21 +149,26 @@ function fixture() {
       status,
     );
   };
-  return { call, register, sync, DB };
+  return { call, register, sync, DB, issue, messages, env };
 }
 test("注册事务回滚，令牌轮换和重放拒绝", async () => {
-  const { call, register, DB } = fixture();
+  const { call, register, DB, issue } = fixture();
   DB.db.exec(
     "CREATE TRIGGER fail BEFORE INSERT ON workspace_members BEGIN SELECT RAISE(ABORT,'stop'); END",
   );
   await call(
     "register",
-    { account: "x@example.org", password: "12345678" },
+    {
+      account: "x@example.org",
+      password: "12345678",
+      otp: await issue("x@example.org"),
+    },
     "",
     400,
   );
   assert.equal(DB.db.prepare("SELECT count(*) n FROM users").get().n, 0);
   DB.db.exec("DROP TRIGGER fail");
+  DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
   const a = await register("x@example.org");
   const fresh = await call("refresh", a);
   await call("refresh", a, "", 401);
@@ -196,4 +219,108 @@ test("成员撤权立即生效，过期删除强制重拉", async () => {
   const result = await sync(a, null, 2);
   assert.equal(result.reset, true);
   assert.equal(result.db.houses.length, 0);
+});
+
+test("QQ、163、Gmail、Hotmail 均可接收邮件，响应不包含验证码", async () => {
+  const { call, messages } = fixture();
+  for (const domain of ["qq.com", "163.com", "gmail.com", "hotmail.com"]) {
+    const account = "user@" + domain;
+    const data = await call("send-code", { account, purpose: "register" });
+    assert.deepEqual(data, { sent: true, retry_after: 60, expires_in: 300 });
+    assert.equal(messages.at(-1).address, account);
+    assert.match(messages.at(-1).code, /^\d{6}$/);
+    await call("send-code", { account, purpose: "register" }, "", 429);
+  }
+});
+test("旧手机首次验证后固定收件地址，登录验证码只能用一次", async () => {
+  const { call, DB, messages } = fixture();
+  const account = "13800000000",
+    email = "bound@qq.com",
+    password = "password123";
+  const signup = { account, email, password, purpose: "register" };
+  await call("send-code", signup);
+  await call("register", { ...signup, otp: messages.at(-1).code });
+  DB.db.exec(
+    "UPDATE users SET verification_email=NULL;UPDATE otp_requests SET created_at=created_at-61000",
+  );
+  const login = { account, password, purpose: "login" };
+  await call("send-code", login, "", 428);
+  await call(
+    "send-code",
+    { ...login, email, password: "bad-password" },
+    "",
+    401,
+  );
+  await call("send-code", { ...login, email });
+  const otp = messages.at(-1).code;
+  await call("login", { ...login, email: "other@example.org", otp }, "", 400);
+  await call("login", { ...login, email, otp });
+  await call("login", { ...login, otp }, "", 400);
+  DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
+  await call("send-code", { ...login, email: "other@example.org" });
+  assert.equal(messages.at(-1).address, email);
+  await call("login", { ...login, otp: messages.at(-1).code });
+});
+test("错误五次、过期、跨账号和未配置发信均拒绝", async () => {
+  const { call, DB, issue, env } = fixture();
+  const account = "one@qq.com",
+    password = "password123";
+  const otp = await issue(account);
+  await call("register", { account, password }, "", 400);
+  await call("register", { account: "two@qq.com", password, otp }, "", 400);
+  for (let i = 0; i < 5; i++)
+    await call(
+      "register",
+      { account, password, otp: otp === "000000" ? "111111" : "000000" },
+      "",
+      400,
+    );
+  await call("register", { account, password, otp }, "", 400);
+  DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
+  const next = await issue(account);
+  DB.db.exec("UPDATE otp_requests SET expires_at=0");
+  await call("register", { account, password, otp: next }, "", 400);
+  delete env.deliver;
+  await call("send-code", { account, purpose: "register" }, "", 503);
+});
+test("Resend 请求和失败处理", async (t) => {
+  const { env, call } = fixture();
+  delete env.deliver;
+  env.RESEND_FROM = "test@example.org";
+  env.RESEND_API_KEY = "test-only";
+  let request;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    request = { url, body: JSON.parse(options.body) };
+    return Response.json({ id: "accepted" });
+  });
+  await call("send-code", { account: "test@163.com", purpose: "register" });
+  assert.equal(request.url, "https://api.resend.com/emails");
+  assert.deepEqual(request.body.to, ["test@163.com"]);
+  assert.match(request.body.text, /\d{6}/);
+  globalThis.fetch.mock.mockImplementation(async () =>
+    Response.json({ error: "fail" }, { status: 403 }),
+  );
+  await call(
+    "send-code",
+    { account: "test2@163.com", purpose: "register" },
+    "",
+    502,
+  );
+});
+
+test("SMTP 配置使用加密连接，支持授权码及 OAuth2", async () => {
+  const { smtpOptions } = await import("../scripts/smtp.js");
+  for (const domain of ["qq.com", "163.com", "gmail.com", "hotmail.com"]) {
+    const options = smtpOptions({
+      SMTP_USER: "user@" + domain,
+      SMTP_PASS: "test",
+    });
+    assert.equal(options.requireTLS, true);
+    assert.equal(options.secure, domain !== "hotmail.com");
+  }
+  assert.equal(
+    smtpOptions({ SMTP_USER: "user@hotmail.com", SMTP_ACCESS_TOKEN: "token" })
+      .auth.type,
+    "OAuth2",
+  );
 });

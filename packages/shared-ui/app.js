@@ -57,10 +57,16 @@ function authView(register = false) {
  <div class="hero"><h1>${register ? "创建你的账本" : "管理我的房源"}</h1><p>房屋档案 · 租金流水 · 到期提醒</p>${city()}</div>
  <form id="auth" data-register="${register}"><h2>${register ? "注册账号" : "账号登录"}</h2>
  ${input("account", "手机号或邮箱", sessionStorage.getItem("draft") || "")}
+ <label id="binding" hidden>绑定邮箱<input type="email" name="email" autocomplete="email" disabled placeholder="用于接收登录验证码"></label>
  ${input("password", "密码（至少 8 位）", "", "password")}
- ${register ? input("code", "注册码（可选）", "", "text", false) : ""}
+ ${register ? input("code", "邀请码（受邀注册时填写）", "", "text", false) : ""}
+ <label for="otp">邮箱验证码</label>
+ <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
+ ${button("sendCode", "发送验证码")}</div>
  <button class="primary">${register ? "注册并建账" : "登录"}</button>
  ${button(register ? "login" : "register", register ? "返回登录" : "注册新账号")}</form></section>`;
+  bindingField(document.querySelector("#auth"));
+  updateSendButton();
 }
 function city() {
   return `<svg class="city" viewBox="0 0 220 140" aria-hidden="true"><circle cx="135" cy="70" r="66" fill="#ffffff12"/>

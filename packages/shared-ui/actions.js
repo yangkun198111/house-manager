@@ -53,7 +53,77 @@ async function members() {
     "添加或更新成员",
   );
 }
+function bindingField(form, force = false) {
+  const field = form.elements.email;
+  const show =
+    force ||
+    (form.dataset.register === "true" &&
+      /^\+?\d+$/.test(form.elements.account.value.trim()));
+  field.parentElement.hidden = !show;
+  field.disabled = !show;
+  field.required = show;
+  if (!show) field.value = "";
+}
+const resendTimes = new Map();
+let otpTimer;
+function updateSendButton() {
+  clearTimeout(otpTimer);
+  const form = document.querySelector("#auth");
+  if (!form) return;
+  const button = form.querySelector("[data-a=sendCode]");
+  if (button.dataset.pending) return;
+  const account = form.elements.account.value.trim().toLowerCase();
+  const left = Math.ceil(((resendTimes.get(account) || 0) - Date.now()) / 1000);
+  button.disabled = left > 0;
+  button.textContent = left > 0 ? left + " 秒后重发" : "发送验证码";
+  if (left > 0) otpTimer = setTimeout(updateSendButton, 500);
+}
+async function requestCode() {
+  const form = document.querySelector("#auth");
+  const account = form.elements.account.value.trim().toLowerCase();
+  const btn = form.querySelector("[data-a=sendCode]");
+  if (!account) return form.elements.account.reportValidity();
+  if (btn.disabled || !form.elements.email.reportValidity()) return;
+  const purpose = form.dataset.register === "true" ? "register" : "login";
+  btn.disabled = true;
+  form.elements.otp.value = "";
+  btn.dataset.pending = "1";
+  btn.textContent = "发送中…";
+  try {
+    const result = await post(
+      "send-code",
+      {
+        account,
+        purpose,
+        code: form.elements.code?.value,
+        email: form.elements.email.value,
+        password:
+          purpose === "login" ? form.elements.password.value : undefined,
+      },
+      false,
+    );
+    resendTimes.set(account, Date.now() + result.retry_after * 1000);
+    if (
+      form.isConnected &&
+      form.elements.account.value.trim().toLowerCase() === account
+    ) {
+      form.elements.otp.focus();
+      notify("验证邮件已发送，5 分钟内有效");
+    }
+  } catch (e) {
+    if (form.isConnected && e.status === 428) {
+      bindingField(form, true);
+      form.elements.email.focus();
+    }
+    if (form.isConnected)
+      notify(e instanceof TypeError ? "无法发送，请检查网络" : e.message);
+  } finally {
+    delete btn.dataset.pending;
+    updateSendButton();
+  }
+}
 async function act(a, id) {
+  if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
   if (a === "login" || a === "register") return authView(a === "register");
   if (!session) return;
@@ -234,6 +304,11 @@ document.addEventListener("click", (e) => {
   if (el) act(el.dataset.a, el.dataset.id || "").catch(showError);
 });
 document.addEventListener("input", (e) => {
+  if (e.target.name === "account" && e.target.form?.id === "auth") {
+    bindingField(e.target.form);
+    e.target.form.elements.otp.value = "";
+    updateSendButton();
+  }
   if (e.target.id === "search") {
     query = e.target.value;
     document.querySelector("#houses").innerHTML = houseList();

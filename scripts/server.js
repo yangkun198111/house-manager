@@ -4,7 +4,34 @@ import { readFile } from "node:fs/promises";
 import { database } from "./database.js";
 import worker from "../apps/workers/index.js";
 import "./build.js";
+import { smtpDelivery } from "./smtp.js";
+import { existsSync } from "node:fs";
+if (existsSync(".env") && process.env.HM_BROWSER_TEST !== "1")
+  process.loadEnvFile(".env");
 const DB = database(process.env.DB_FILE || "local.db");
+const env = { DB };
+for (const key of [
+  "OTP_SECRET",
+  "REGISTRATION_CODE",
+  "RESEND_API_KEY",
+  "RESEND_FROM",
+])
+  env[key] = process.env[key];
+// The browser regression suite runs in a child process with an isolated memory database.
+if (
+  process.env.DB_FILE === ":memory:" &&
+  process.send &&
+  process.env.HM_BROWSER_TEST === "1"
+) {
+  env.OTP_SECRET = crypto.randomUUID();
+  env.deliver = async (address, purpose, code) =>
+    process.send({ address, purpose, code });
+} else if (
+  process.env.SMTP_USER &&
+  (process.env.SMTP_PASS || process.env.SMTP_ACCESS_TOKEN)
+) {
+  env.deliver = await smtpDelivery(process.env);
+}
 const purge = () => worker.scheduled(null, { DB }).catch(console.error);
 await purge();
 setInterval(purge, 86400000).unref();
@@ -16,12 +43,12 @@ createServer(async (req, res) => {
       const r = await worker.fetch(
         new Request(url, {
           method: req.method,
-          headers: req.headers,
+          headers: { ...req.headers, "cf-connecting-ip": "127.0.0.1" },
           ...(req.method === "POST"
             ? { body: Readable.toWeb(req), duplex: "half" }
             : {}),
         }),
-        { DB, REGISTRATION_CODE: process.env.REGISTRATION_CODE },
+        env,
       );
       res.writeHead(r.status, Object.fromEntries(r.headers));
       res.end(await r.text());

@@ -1,3 +1,5 @@
+import { validEmail } from "./delivery.js";
+import { sendCode, verifyCode } from "./otp.js";
 import { types, apply, canManage, check } from "../../packages/domain/index.js";
 import { clean } from "../../packages/contracts/index.js";
 
@@ -61,6 +63,61 @@ async function route(request, env) {
   const account = String(b.account || "")
     .trim()
     .toLowerCase();
+  const verificationEmail = async (purpose) => {
+    requireThat(
+      account.length <= 150 &&
+        (/^\+?\d{7,15}$/.test(account) || validEmail(account)),
+      400,
+      "请填写有效的手机号或邮箱",
+    );
+    const login = purpose === "login";
+    requireThat(login || purpose === "register", 400, "无效的验证码用途");
+    const user = await sql(
+      "SELECT * FROM users WHERE account=?",
+      account,
+    ).first();
+    if (login) {
+      requireThat(
+        typeof b.password === "string" &&
+          b.password.length >= 8 &&
+          b.password.length <= 128,
+        400,
+        "请先填写密码",
+      );
+      const result = await derive(b.password, user?.salt || id());
+      requireThat(
+        user?.status && user.password_hash === result,
+        401,
+        "账号或密码不正确",
+      );
+    } else {
+      requireThat(
+        !env.REGISTRATION_CODE || b.code === env.REGISTRATION_CODE,
+        400,
+        "邀请码错误",
+      );
+      requireThat(!user, 400, "账号已注册");
+    }
+    const address = account.includes("@")
+      ? account
+      : user?.verification_email ||
+        String(b.email || "")
+          .trim()
+          .toLowerCase();
+    requireThat(validEmail(address), 428, "请填写用于接收验证码的绑定邮箱");
+    return { address, user };
+  };
+  if (path === "/api/send-code") {
+    const { address } = await verificationEmail(b.purpose);
+    return sendCode(
+      env,
+      sql,
+      account,
+      address,
+      b.purpose,
+      request.headers.get("CF-Connecting-IP") || "local",
+    );
+  }
   const access = await hash(
     request.headers.get("Authorization")?.replace(/^Bearer /, "") || "",
   );
@@ -95,28 +152,21 @@ async function route(request, env) {
           b.password.length <= 128,
         "请输入手机号或邮箱及 8–128 位密码",
       );
-      const user = await sql(
-        "SELECT * FROM users WHERE account=?",
-        account,
-      ).first();
+      const { address, user } = await verificationEmail(path.slice(5));
+      await verifyCode(env, sql, account, address, path.slice(5), b.otp);
       if (path === "/api/register") {
-        requireThat(
-          !env.REGISTRATION_CODE || b.code === env.REGISTRATION_CODE,
-          400,
-          "注册码错误",
-        );
-        requireThat(!user, 400, "账号已注册");
         uid = id();
         const w = id(),
           salt = id();
         steps.push(
           sql(
-            "INSERT INTO users VALUES(?,?,?,?,1,?)",
+            "INSERT INTO users(id,account,password_hash,salt,status,created_at,verification_email) VALUES(?,?,?,?,1,?,?)",
             uid,
             account,
             await derive(b.password, salt),
             salt,
             now,
+            address,
           ),
           sql(
             "INSERT INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)",
@@ -134,12 +184,20 @@ async function route(request, env) {
           ),
         );
       } else {
-        const result = await derive(b.password, user?.salt || id());
-        requireThat(
-          user?.status && user.password_hash === result,
-          401,
-          "账号或密码不正确",
-        );
+        if (!user.verification_email) {
+          steps.push(
+            guard(
+              "EXISTS(SELECT 1 FROM users WHERE id=? AND verification_email IS NULL AND status=1)",
+              user.id,
+            ),
+            clear,
+            sql(
+              "UPDATE users SET verification_email=? WHERE id=?",
+              address,
+              user.id,
+            ),
+          );
+        }
         uid = user.id;
       }
     }
@@ -373,6 +431,9 @@ export default {
   async scheduled(event, env) {
     const before = Date.now() - 180 * 86400000;
     const statements = [
+      env.DB.prepare("DELETE FROM otp_requests WHERE created_at<=?").bind(
+        Date.now() - 86400000,
+      ),
       env.DB.prepare("DELETE FROM sessions WHERE renew_until<?").bind(
         Date.now(),
       ),

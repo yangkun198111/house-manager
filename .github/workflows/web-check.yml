@@ -12,7 +12,4 @@ jobs:
           node-version: 24
       - run: node scripts/build.js && node --check dist/app.js && node --test
       - run: npm install --no-save playwright@1.56.1
-      - run: |
-          DB_FILE=:memory: node scripts/server.js &
-          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:4173/ > /dev/null
-          node scripts/browser.mjs
+      - run: node scripts/browser.mjs

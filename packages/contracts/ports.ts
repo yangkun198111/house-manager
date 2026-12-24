@@ -32,4 +32,14 @@ export interface ReminderPort {
 export interface BackupFilePort {
   save(name: string, body: string): Promise<void>;
 }
-export type ErrorCode = 400 | 401 | 403 | 409 | 413 | 500;
+export type ErrorCode =
+  | 400
+  | 401
+  | 403
+  | 409
+  | 413
+  | 428
+  | 429
+  | 500
+  | 502
+  | 503;

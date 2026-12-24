@@ -1,5 +1,26 @@
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+// No fixed bypass or API returning codes: the isolated test transport uses IPC.
+const probe = createServer();
+probe.listen(0, "127.0.0.1");
+await once(probe, "listening");
+const port = probe.address().port;
+await new Promise((resolve) => probe.close(resolve));
+const server = fork(new URL("./server.js", import.meta.url), [], {
+  env: {
+    ...process.env,
+    DB_FILE: ":memory:",
+    PORT: String(port),
+    HM_BROWSER_TEST: "1",
+    REGISTRATION_CODE: "",
+  },
+  silent: true,
+});
+server.stderr.pipe(process.stderr);
+await once(server.stdout, "data", { signal: AbortSignal.timeout(10000) });
 const { chromium } = createRequire(import.meta.url)("playwright");
 const browser = await chromium.launch({
   channel: process.env.BROWSER || "chrome",
@@ -8,6 +29,9 @@ const browser = await chromium.launch({
 try {
   const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
   p.setDefaultTimeout(4000);
+  p.on("response", (r) => {
+    if (r.status() >= 400) console.error(new URL(r.url()).pathname, r.status());
+  });
   p.on("pageerror", (e) => console.error(e));
   const click = (t) =>
     p.getByRole("button", { name: t, exact: true }).first().click();
@@ -19,11 +43,25 @@ try {
       .or(p.getByText("已同步", { exact: true }))
       .first()
       .waitFor();
-  await p.goto(process.env.URL || "http://127.0.0.1:4173");
+  await p.goto("http://127.0.0.1:" + port);
+  const verify = async (purpose, address) => {
+    const received = once(server, "message", {
+      signal: AbortSignal.timeout(6000),
+    });
+    await click("发送验证码");
+    const [msg] = await received;
+    assert.equal(msg.address, address);
+    assert.equal(msg.purpose, purpose);
+    assert.match(msg.code, /^[0-9]{6}$/);
+    await p.getByText(/秒后重发/).waitFor();
+    await fill("otp", msg.code);
+  };
   await click("注册新账号");
   const username = "owner" + Date.now();
   await fill("account", username + "@example.org");
-  await fill("password", crypto.randomUUID());
+  const password = crypto.randomUUID();
+  await fill("password", password);
+  await verify("register", username + "@example.org");
   await click("注册并建账");
   await idle();
   assert.ok((await p.locator("header").innerText()).includes(username));
@@ -75,7 +113,18 @@ try {
   await click("创建账本");
   await idle();
   assert.equal(await p.getByText("测试房源").count(), 0);
+  await click("设置");
+  await click("退出并切换账号");
+  await click("注册新账号");
+  await fill("account", "13800000000");
+  await fill("password", password);
+  await fill("email", "phone@example.org");
+  await verify("register", "phone@example.org");
+  await click("注册并建账");
+  await idle();
+  assert.ok((await p.locator("header").innerText()).includes("****0000"));
   console.log("Browser smoke passed");
 } finally {
+  server.kill();
   await browser.close();
 }
