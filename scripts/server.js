@@ -45,17 +45,23 @@ createServer(async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname.startsWith("/api/")) {
       let context = env;
-      if (localSender && url.pathname === "/api/send-code") {
+      if (
+        localSender &&
+        (["/api/send-code", "/api/migrate-email-code"].includes(url.pathname) ||
+          url.pathname.endsWith("/members"))
+      ) {
         try {
           context = { ...env, deliver: await localSender() };
         } catch {
-          res.writeHead(503, {
-            "Content-Type": "application/json; charset=utf-8",
-          });
-          res.end(
-            JSON.stringify({ error: "发件凭据不可用，请重新配置发件邮箱" }),
-          );
-          return;
+          if (!url.pathname.endsWith("/members")) {
+            res.writeHead(503, {
+              "Content-Type": "application/json; charset=utf-8",
+            });
+            res.end(
+              JSON.stringify({ error: "发件凭据不可用，请重新配置发件邮箱" }),
+            );
+            return;
+          }
         }
       }
       const r = await worker.fetch(

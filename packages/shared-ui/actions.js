@@ -42,7 +42,8 @@ function memberEditor(m) {
     m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
   const identity = existing
     ? "<b>" + esc(memberName(m)) + "</b><small>" + esc(m.account) + "</small>"
-    : input("account", "已注册的邮箱", "", "email");
+    : input("account", "受邀人邮箱", "", "email") +
+      "<small>邀请邮件 7 天内有效。对方用此邮箱登录并确认后才会加入。</small>";
   const options = permissionKeys
     .map(
       (k) =>
@@ -87,7 +88,7 @@ function memberEditor(m) {
       });
       await members();
     },
-    existing ? "保存权限" : "确认添加",
+    existing ? "保存权限" : "发送邀请",
   );
   const form = modal.querySelector("form"),
     presetInput = form.elements.preset;
@@ -119,10 +120,26 @@ function memberEditor(m) {
   refresh(false);
 }
 async function members() {
-  const { members: list } = await post(scope.workspace_id + "/members");
+  const { members: list, pending = [] } = await post(
+    scope.workspace_id + "/members",
+  );
   dialog(
     "成员管理",
     primary("addMember", "添加成员") +
+      pending
+        .map(
+          (i) =>
+            '<section class="member"><b>' +
+            esc(i.email) +
+            "</b><small>待对方确认 · " +
+            permissionSummary(i) +
+            "</small><small>" +
+            new Date(i.expires_at).toLocaleString() +
+            " 到期</small>" +
+            button("cancelInvite", "撤回邀请", i.id) +
+            "</section>",
+        )
+        .join("") +
       list
         .map((m) => {
           const own = m.user_id === scope.account_id;
@@ -151,6 +168,77 @@ async function members() {
           );
         })
         .join(""),
+  );
+}
+async function deviceKey(account) {
+  const data = new TextEncoder().encode(account.trim().toLowerCase());
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return (
+    "trust_" +
+    Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("")
+  );
+}
+async function updateTrust() {
+  const form = document.querySelector("#auth");
+  if (
+    !form ||
+    form.dataset.register === "true" ||
+    form.dataset.migrate === "true"
+  )
+    return;
+  const { account, otp, trust } = form.elements,
+    email = account.value;
+  const trusted =
+    account.validity.valid && (await storage.get(await deviceKey(email)));
+  if (!form.isConnected || account.value !== email) return;
+  otp.disabled = form.querySelector("#otpFields").hidden = !!trusted;
+  form.querySelector("#trustHint").textContent = trusted
+    ? trust.checked
+      ? "此设备已验证，输入密码即可登录"
+      : "本次用密码登录，登录后取消信任"
+    : trust.checked
+      ? "下次登录免邮箱验证，公共设备请取消勾选"
+      : "下次登录仍需邮箱验证";
+}
+async function showInvites(body = {}) {
+  const current = session;
+  const { books, invitations } = await post("invitations", body);
+  if (session !== current) return;
+  current.invitations = invitations;
+  if (books.some((b) => b.id === current.current)) current.books = books;
+  await storage.set("session", current);
+  if (session !== current) return;
+  render();
+  if (body.action) {
+    modal.close();
+    notify(
+      body.action === "accept" ? "已加入，可在管理账本中切换" : "已拒绝邀请",
+    );
+    return;
+  }
+  dialog(
+    "账本邀请",
+    invitations
+      .map(
+        (i) =>
+          '<section class="member"><b>' +
+          esc(bookTitle(i)) +
+          "</b><small>邀请人：" +
+          esc(i.inviterName || "") +
+          " " +
+          esc(i.inviter) +
+          "</small><small>" +
+          roles[i.role] +
+          " · " +
+          permissionSummary(i) +
+          "</small><small>" +
+          new Date(i.expires_at).toLocaleString() +
+          " 到期</small>" +
+          button("review", "核对邀请", i.id) +
+          button("decline", "拒绝", i.id) +
+          "</section>",
+      )
+      .join("") || "<small>暂无待确认的邀请</small>",
   );
 }
 const resendTimes = new Map();
@@ -434,6 +522,45 @@ async function act(a, id) {
       return switchTo(session, id);
     case "sync":
       return sync();
+    case "forget": {
+      const current = session,
+        key = await deviceKey(current.email);
+      const token = await storage.get(key);
+      if (current !== session) return;
+      await post("forget-device", { device_token: token });
+      await storage.remove(key);
+      if (current !== session) return;
+      current.trusted = false;
+      await storage.set("session", current);
+      render();
+      notify("下次登录需要邮箱验证");
+      return;
+    }
+    case "inbox":
+      return showInvites();
+    case "decline":
+      return showInvites({ action: "decline", id });
+    case "review": {
+      const i = session.invitations.find((x) => x.id === id);
+      check(i, "邀请已失效");
+      return dialog(
+        "确认账本邀请",
+        "<b>" +
+          esc(bookTitle(i)) +
+          "</b><small>邀请人：" +
+          esc(i.inviter) +
+          "</small><small>" +
+          roles[i.role] +
+          " · " +
+          permissionSummary(i) +
+          '</small><label>邀请确认码<input name="inviteCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="邀请邮件中的 6 位数字"></label>',
+        (v) => showInvites({ id, action: "accept", code: v.inviteCode }),
+        "确认加入",
+      );
+    }
+    case "cancelInvite":
+      await post(scope.workspace_id + "/members", { cancelId: id });
+      return members();
     case "members":
       return members();
     case "addMember":
@@ -530,6 +657,11 @@ document.addEventListener("click", (e) => {
   if (el) act(el.dataset.a, el.dataset.id || "").catch(showError);
 });
 document.addEventListener("input", (e) => {
+  if (
+    e.target.form?.id === "auth" &&
+    ["account", "trust"].includes(e.target.name)
+  )
+    updateTrust().catch(showError);
   if (e.target.name === "account" && e.target.form?.id === "auth") {
     e.target.form.elements.otp.value = "";
     updateSendButton();
@@ -559,10 +691,22 @@ document.addEventListener("submit", async (e) => {
       notify("迁移成功，请使用邮箱登录");
       return;
     }
+    const key = await deviceKey(v.account);
+    v.trust_device = !!v.trust;
+    delete v.trust;
+    if (!register && !v.otp) v.device_token = await storage.get(key);
     const result = await post(register ? "register" : "login", v, false);
+    result.trusted = !!result.device_token;
+    if (result.device_token) await storage.set(key, result.device_token);
+    else await storage.remove(key);
+    delete result.device_token;
     sessionStorage.removeItem("draft");
     await switchTo(result);
   } catch (err) {
+    if (err.status === 428) {
+      await storage.remove(await deviceKey(v.account));
+      await updateTrust();
+    }
     if (err instanceof TypeError) {
       if (register) sessionStorage.setItem("draft", v.account);
       notify(

@@ -37,7 +37,7 @@ final class Ledger {
     }
     deinit { sqlite3_close(db) }
     func perform(_ action: String, _ key: String, _ value: String) throws -> String {
-        if key == "session" { return try session(action,value) }
+        if key == "session" || key.hasPrefix("trust_") { return try session(action,value,key) }
         let parts = key.split(separator: "_").map(String.init)
         guard let db, parts.count >= 2 else { throw StoreError.unavailable }
         var args = Array(parts.suffix(2)) + [parts.count == 3 ? "backup" : "ledger"]
@@ -56,9 +56,9 @@ final class Ledger {
         guard code == SQLITE_DONE else { throw StoreError.unavailable }
         return action == "get" ? "" : "ok"
     }
-    private func session(_ action: String, _ value: String) throws -> String {
+    private func session(_ action: String, _ value: String, _ key: String) throws -> String {
         var query: [String:Any] = [kSecClass as String:kSecClassGenericPassword,
-            kSecAttrService as String:"cn.house.manager", kSecAttrAccount as String:"session"]
+            kSecAttrService as String:"cn.house.manager", kSecAttrAccount as String:key]
         if action == "get" {
             query[kSecReturnData as String] = true
             var data: CFTypeRef?

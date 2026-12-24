@@ -212,7 +212,32 @@ try {
   await fill("account", username + "@example.org");
   await p.locator("input[name=collect]").check();
   assert.equal(await p.locator("select[name=preset]").inputValue(), "custom");
-  await click("确认添加");
+  const mail = once(server, "message", { signal: AbortSignal.timeout(8000) });
+  await click("发送邀请");
+  const [invite] = await mail;
+  assert.equal(invite.purpose, "invite");
+  assert.equal(invite.address, username + "@example.org");
+  await panel.getByText(/待对方确认/).waitFor();
+  assert.equal(await panel.getByText("编辑权限").count(), 0);
+  await click("关闭");
+  async function trustedLogin(account) {
+    await click("切换账号");
+    await click("使用其他账号登录");
+    await fill("account", account);
+    await fill("password", password);
+    await p.getByLabel("邮箱验证码").waitFor({ state: "hidden" });
+    await click("登录");
+    await idle();
+    await click("设置");
+  }
+  await trustedLogin(username + "@example.org");
+  await click("查看邀请");
+  await click("核对邀请");
+  await fill("inviteCode", invite.code.code);
+  await click("确认加入");
+  await panel.waitFor({ state: "hidden" });
+  await trustedLogin("second@example.org");
+  await click("管理");
   await p.getByText("查看 · 收租", { exact: true }).waitFor();
   await panel.getByText(nickname, { exact: true }).waitFor();
   await click("编辑权限");
@@ -229,6 +254,16 @@ try {
   await click("启用");
   await p.getByText("查看 · 维修登记", { exact: true }).waitFor();
   await click("关闭");
+  await click("取消信任");
+  await p
+    .getByRole("button", { name: "取消信任" })
+    .waitFor({ state: "hidden" });
+  await click("切换账号");
+  await click("使用其他账号登录");
+  await fill("account", "second@example.org");
+  await fill("password", password);
+  await p.getByLabel("邮箱验证码").waitFor();
+  await p.getByText(/下次登录免邮箱验证/).waitFor();
   console.log("Browser smoke passed");
 } finally {
   server.kill();

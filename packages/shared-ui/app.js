@@ -85,13 +85,15 @@ function authView(register = false) {
  ${migrate ? "<small>验证后保留原账本，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
  <label>邮箱地址<input name="account" type="email" autocomplete="username" required maxlength="150" placeholder="请输入邮箱地址" value="${esc(draft.includes("@") ? draft : "")}"></label>
  ${input("password", "密码（至少 8 位）", "", "password")}
- ${register ? input("code", "邀请码（受邀注册时填写）", "", "text", false) : ""}
- <label for="otp">邮箱验证码</label>
+ ${register ? input("code", "注册邀请码（非账本确认码，选填）", "", "text", false) : ""}
+ <div id="otpFields"><label for="otp">邮箱验证码</label>
  <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
- ${button("sendCode", "发送验证码")}</div>
+ ${button("sendCode", "发送验证码")}</div></div>
+ ${migrate ? "" : '<label class="grant"><input type="checkbox" name="trust" checked><span>信任此设备<small id="trustHint">下次登录免邮箱验证，公共设备请取消勾选</small></span></label>'}
  <button class="primary">${migrate ? "确认迁移" : register ? "注册并建账" : "登录"}</button>
  ${button(register || migrate ? "login" : "register", register || migrate ? "返回登录" : "注册新账号")}</form></section>`;
   updateSendButton();
+  updateTrust().catch(showError);
 }
 function city() {
   return `<svg class="city" viewBox="0 0 220 140" aria-hidden="true"><circle cx="135" cy="70" r="66" fill="#ffffff12"/>
@@ -113,6 +115,7 @@ function render() {
   const switcherLabel = esc(session.username || "…");
   main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("account", switcherLabel)}</header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
+ ${page === 0 && session.invitations?.length ? button("inbox", "有 " + session.invitations.length + " 条账本邀请待确认", "", "alert") : ""}
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
  <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav>`;
@@ -251,6 +254,20 @@ function settings() {
   const book = session.books.find((b) => b.id === scope.workspace_id);
   return (
     profileCard("settings") +
+    (session.trusted
+      ? row(
+          "已信任此设备",
+          "再次登录只需邮箱和密码",
+          button("forget", "取消信任"),
+        )
+      : "") +
+    row(
+      "账本邀请",
+      session.invitations?.length
+        ? session.invitations.length + " 条待确认"
+        : "确认加入后才共享账本",
+      button("inbox", "查看邀请"),
+    ) +
     row(
       esc(bookTitle(book)) + " · " + roles[book.role],
       "我的权限 · " + permissionSummary(book),
@@ -268,7 +285,7 @@ function settings() {
       ? ""
       : row(
           "成员管理",
-          "添加成员、勾选操作权限或停用",
+          "邀请成员、编辑权限或停用",
           button("members", "管理"),
         )) +
     row("回收站", "保留 180 天", button("trash", "查看")) +

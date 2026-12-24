@@ -43,6 +43,11 @@ export async function deliver(env, address, purpose, code) {
 }
 
 export function mailContent(purpose, code) {
+  if (purpose === "invite")
+    return {
+      subject: "房管家 · 账本邀请",
+      text: `${code.inviter} 邀请你加入房管家账本。\n拟授予权限：${code.permissions}\n邀请确认码：${code.code}（7 天内有效）\n请用收件邮箱注册或登录房管家，在「设置 → 账本邀请」核对账本和权限，输入此码并确认加入。此码不能用于登录或注册，请勿转发。如不认识邀请人，请忽略，本次邀请不会自动绑定。`,
+    };
   const action =
     purpose === "register"
       ? "注册"

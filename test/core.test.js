@@ -149,8 +149,120 @@ function fixture() {
       status,
     );
   };
-  return { call, register, sync, DB, issue, messages, env };
+  async function accept(recipient) {
+    const { invitations } = await call(
+      "invitations",
+      {},
+      recipient.access_token,
+    );
+    return call(
+      "invitations",
+      {
+        id: invitations[0].id,
+        action: "accept",
+        code: messages.at(-1).code.code,
+      },
+      recipient.access_token,
+    );
+  }
+  return { call, register, sync, DB, issue, messages, env, accept };
 }
+test("信任设备仍校验密码，授权按账号隔离、轮换、可撤销", async () => {
+  const { issue, call, register } = fixture(),
+    account = "one@example.org",
+    password = "dummy-password";
+  const a = await call("register", {
+    account,
+    password,
+    otp: await issue(account),
+    trust_device: true,
+  });
+  const b = await register("two@example.org");
+  const login = {
+    account,
+    password,
+    device_token: a.device_token,
+    trust_device: true,
+  };
+  await call("login", { ...login, password: "wrongpass" }, "", 401);
+  await call("login", { ...login, account: b.email }, "", 428);
+  const next = await call("login", login);
+  assert.ok(next.device_token && next.device_token !== a.device_token);
+  await call("login", login, "", 428);
+  await call(
+    "forget-device",
+    { device_token: next.device_token },
+    next.access_token,
+  );
+  await call("login", { ...login, device_token: next.device_token }, "", 428);
+});
+test("邀请未确认无权限，确认码绑定邮箱，权限不可篡改，不能重复加入", async () => {
+  const { register, call, sync, messages } = fixture(),
+    a = await register("a@example.org"),
+    b = await register("b@example.org");
+  const path = a.workspace_id + "/members";
+  const body = {
+    account: b.email,
+    role: "member",
+    status: 1,
+    rights: ["collect"],
+  };
+  const { members, pending } = await call(path, body, a.access_token);
+  assert.equal(members.length, 1);
+  assert.equal(pending.length, 1);
+  await call(path, body, a.access_token, 429);
+  await sync({ ...b, workspace_id: a.workspace_id }, null, 0, 403);
+  const payload = {
+    id: pending[0].id,
+    action: "accept",
+    code: messages.at(-1).code.code,
+    role: "admin",
+  };
+  await call("invitations", payload, a.access_token, 409);
+  await call(
+    "invitations",
+    { ...payload, code: payload.code === "000000" ? "111111" : "000000" },
+    b.access_token,
+    400,
+  );
+  const { books, invitations } = await call(
+    "invitations",
+    payload,
+    b.access_token,
+  );
+  assert.equal(invitations.length, 0);
+  assert.equal(books.find((x) => x.id === a.workspace_id).role, "member");
+  await call("invitations", payload, b.access_token, 409);
+});
+test("撤回、拒绝、过期和投递失败均不绑定", async () => {
+  const { register, call, DB, env, messages } = fixture(),
+    a = await register("a@example.org"),
+    path = a.workspace_id + "/members";
+  for (const action of ["cancel", "decline", "expire", "fail"]) {
+    const b = await register(action + "@example.org");
+    const body = { account: b.email, role: "admin", status: 1 };
+    if (action === "fail") {
+      env.deliver = async () => {
+        throw Error();
+      };
+      await call(path, body, a.access_token, 502);
+      continue;
+    }
+    const { pending } = await call(path, body, a.access_token),
+      id = pending.find((i) => i.email === b.email).id;
+    if (action === "cancel") await call(path, { cancelId: id }, a.access_token);
+    if (action === "decline")
+      await call("invitations", { id, action }, b.access_token);
+    if (action === "expire") DB.db.exec("UPDATE invitations SET expires_at=0");
+    await call(
+      "invitations",
+      { id, action: "accept", code: messages.at(-1).code.code },
+      b.access_token,
+      409,
+    );
+  }
+  assert.equal((await call(path, {}, a.access_token)).members.length, 1);
+});
 test("注册事务回滚，令牌轮换和重放拒绝", async () => {
   const { call, register, DB, issue } = fixture();
   DB.db.exec(
@@ -200,7 +312,7 @@ test("跨账号伪造、跨账本引用、幂等、冲突与时钟偏移", async
   );
 });
 test("成员撤权立即生效，过期删除强制重拉", async () => {
-  const { register, sync, DB, call } = fixture();
+  const { accept, register, sync, DB, call } = fixture();
   const a = await register("owner@example.org"),
     b = await register("user@example.org");
   const m = {
@@ -211,6 +323,7 @@ test("成员撤权立即生效，过期删除强制重拉", async () => {
   };
   const endpoint = a.workspace_id + "/members";
   await call(endpoint, m, a.access_token);
+  await accept(b);
   const shared = { ...b, workspace_id: a.workspace_id };
   await sync(shared, [["houses", house]]);
   await call(endpoint, m, b.access_token, 403);
@@ -227,7 +340,7 @@ test("成员撤权立即生效，过期删除强制重拉", async () => {
 });
 
 test("新成员只读；按实际字段区分收租、退租和篡改合约", async () => {
-  const { register, sync, call } = fixture();
+  const { accept, register, sync, call } = fixture();
   const owner = await register("owner@example.org"),
     guest = await register("guest@example.org");
   const shared = { ...guest, workspace_id: owner.workspace_id };
@@ -241,6 +354,7 @@ test("新成员只读；按实际字段区分收租、退租和篡改合约", as
     );
   await sync(owner, create);
   await grant([]);
+  await accept(guest);
   assert.equal((await sync(shared)).db.houses.length, 1);
   const paymentRows = payment(contract, id(), "2024-01-31");
   assert.equal((await sync(shared, paymentRows, 1, 403)).code, "WRITE_DENIED");
@@ -267,7 +381,7 @@ test("新成员只读；按实际字段区分收租、退租和篡改合约", as
   assert.equal((await sync(owner)).db.houses[0].name, house.name);
 });
 test("单项授权、删除恢复、停用、管理员边界", async () => {
-  const { register, sync, call } = fixture();
+  const { accept, register, sync, call } = fixture();
   const a = await register("a@example.org"),
     b = await register("b@example.org");
   const shared = { ...b, workspace_id: a.workspace_id };
@@ -275,6 +389,7 @@ test("单项授权、删除恢复、停用、管理员边界", async () => {
   const m = { account: "b@example.org", role: "member", status: 1 };
   const grant = (rights) => call(path, { ...m, rights }, a.access_token);
   await grant(["houses"]);
+  await accept(b);
   await sync(shared, [["houses", house]]);
   const del = [["houses", { ...house, is_deleted: 1 }]];
   await sync(shared, del, 1, 403);
@@ -477,7 +592,7 @@ test("昵称只影响当前账号，刷新会话后保留，留空恢复默认�
 });
 
 test("账本名与昵称独立同步，只有所有者能改账本名称", async () => {
-  const { register, sync, call } = fixture();
+  const { accept, register, sync, call } = fixture();
   const owner = await register("owner@example.org"),
     guest = await register("guest@example.org");
   const shared = { ...guest, workspace_id: owner.workspace_id };
@@ -485,6 +600,12 @@ test("账本名与昵称独立同步，只有所有者能改账本名称", async
   const endpoint = owner.workspace_id + "/members";
   await call("profile", { nickname: "小院管家" }, owner.access_token);
   await call("profile", { nickname: "维修师傅" }, guest.access_token);
+  await call(
+    endpoint,
+    { account: "guest@example.org", role: "member", status: 1 },
+    owner.access_token,
+  );
+  await accept(guest);
   for (const role of ["member", "admin"]) {
     const { members } = await call(
       endpoint,

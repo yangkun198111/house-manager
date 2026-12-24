@@ -1,3 +1,4 @@
+import { invite, inbox, respond } from "./invites.js";
 import { validEmail } from "./delivery.js";
 import { sendCode, verifyCode } from "./otp.js";
 import {
@@ -137,6 +138,7 @@ async function route(request, env) {
         user.id,
       ),
       sql("DELETE FROM sessions WHERE user_id=?", user.id),
+      sql("DELETE FROM trusted_devices WHERE user_id=?", user.id),
     ]);
     return { migrated: true };
   }
@@ -217,7 +219,29 @@ async function route(request, env) {
         "请输入邮箱及 8–128 位密码",
       );
       const { address, user } = await verificationEmail(path.slice(5));
-      await verifyCode(env, sql, account, address, path.slice(5), b.otp);
+      if (
+        path === "/api/login" &&
+        !b.otp &&
+        typeof b.device_token === "string" &&
+        b.device_token
+      ) {
+        const token = await hash(b.device_token);
+        const condition =
+          "EXISTS(SELECT 1 FROM trusted_devices WHERE user_id=? AND token_hash=?)";
+        requireThat(
+          (await sql("SELECT " + condition + " AS ok", user.id, token).first())
+            .ok,
+          428,
+          "设备授权已失效，请重新验证邮箱",
+        );
+        steps.push(
+          guard(condition, user.id, token),
+          clear,
+          sql("DELETE FROM trusted_devices WHERE token_hash=?", token),
+        );
+      } else {
+        await verifyCode(env, sql, account, address, path.slice(5), b.otp);
+      }
       if (path === "/api/register") {
         uid = id();
         const w = id(),
@@ -251,6 +275,18 @@ async function route(request, env) {
         uid = user.id;
       }
     }
+    let device_token;
+    if (path !== "/api/refresh" && b.trust_device === true) {
+      device_token = id() + id();
+      steps.push(
+        sql(
+          "INSERT INTO trusted_devices(token_hash,user_id,created_at) VALUES(?,?,?)",
+          await hash(device_token),
+          uid,
+          now,
+        ),
+      );
+    }
     const access_token = id() + id(),
       refresh_token = id() + id();
     steps.push(
@@ -269,6 +305,7 @@ async function route(request, env) {
     return {
       access_token,
       refresh_token,
+      device_token,
       account_id: uid,
       ...accountProfile(results.at(-2).results[0]),
       books: results.at(-1).results,
@@ -276,6 +313,21 @@ async function route(request, env) {
   }
   auth(session);
   const u = session.user_id;
+  if (path === "/api/forget-device") {
+    await sql(
+      "DELETE FROM trusted_devices WHERE user_id=? AND token_hash=?",
+      u,
+      await hash(String(b.device_token)),
+    ).run();
+    return {};
+  }
+  if (path === "/api/invitations") {
+    await respond(env, sql, session, b, now);
+    return {
+      invitations: (await inbox(sql, session.account, now).all()).results,
+      books: (await sql(selectBooks, u).all()).results,
+    };
+  }
   if (path === "/api/profile") {
     requireThat(typeof b.nickname === "string", 400, "请填写昵称");
     const nickname = b.nickname.trim();
@@ -356,25 +408,40 @@ async function route(request, env) {
   permit(me);
   if (match[2] === "members") {
     permit(canManage(me.role, "member"));
-    if (account) {
+    if (b.cancelId) {
+      const row = await sql(
+        "UPDATE invitations SET status='revoked',proof=NULL WHERE id=? AND workspace_id=? AND status='pending' AND (" +
+          member +
+          ") IN ('owner','admin') RETURNING id",
+        b.cancelId,
+        w,
+        w,
+        u,
+      ).first();
+      requireThat(row, 409, "邀请已处理或已失效");
+    } else if (account) {
       const user = await sql(
         "SELECT id FROM users WHERE account=? AND status=1",
         account,
       ).first();
       check(
-        user &&
-          user.id !== u &&
+        user?.id !== u &&
           canManage(me.role, b.role) &&
           [0, 1].includes(b.status),
         "账号或角色无效",
       );
-      const old = await sql(
-        "SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=?",
-        w,
-        user.id,
-      ).first();
+      const old =
+        user &&
+        (await sql(
+          "SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=?",
+          w,
+          user.id,
+        ).first());
       permit(old?.role !== "owner");
-      check(old || validEmail(account), "请使用已注册的邮箱添加成员");
+      check(
+        old || (validEmail(account) && b.status === 1),
+        "请填写有效的受邀邮箱",
+      );
       requireThat(
         !b.createOnly || !old,
         409,
@@ -388,21 +455,43 @@ async function route(request, env) {
           rights.every((k) => permissionKeys.includes(k)),
         "权限选项无效",
       );
-      await env.DB.batch([
-        guard("(" + member + ") IN ('owner','admin')", w, u),
-        clear,
-        sql(
-          "INSERT INTO workspace_members(workspace_id,user_id,role,status,updated_at,rights) VALUES(?,?,?,?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=excluded.role,status=excluded.status,updated_at=excluded.updated_at,rights=excluded.rights WHERE workspace_members.role!='owner'",
-          w,
-          user.id,
-          b.role,
-          b.status,
-          now,
-          JSON.stringify(rightsFor({ role: b.role, rights })),
-        ),
-      ]);
+      const grants = JSON.stringify(rightsFor({ role: b.role, rights }));
+      if (!old)
+        await invite(env, sql, w, session, account, b.role, grants, now);
+      else
+        await env.DB.batch([
+          guard("(" + member + ") IN ('owner','admin')", w, u),
+          clear,
+          sql(
+            "UPDATE workspace_members SET role=?,status=?,updated_at=?,rights=? WHERE workspace_id=? AND user_id=? AND role!='owner'",
+            b.role,
+            b.status,
+            now,
+            grants,
+            w,
+            user.id,
+          ),
+          sql(
+            "UPDATE invitations SET status='revoked',proof=NULL WHERE workspace_id=? AND inviter_id=? AND status IN ('pending','sending') AND NOT EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=? AND role IN ('admin','owner') AND status=1)",
+            w,
+            user.id,
+            w,
+            user.id,
+          ),
+        ]);
     }
     return {
+      pending: (
+        await sql(
+          "SELECT id,email,role,rights,expires_at FROM invitations WHERE workspace_id=? AND status='pending' AND expires_at>? AND (" +
+            member +
+            ") IN ('owner','admin') ORDER BY created_at DESC",
+          w,
+          now,
+          w,
+          u,
+        ).all()
+      ).results,
       members: (
         await sql(
           "SELECT account,nickname,role,m.status,m.rights,m.user_id FROM workspace_members m JOIN users ON users.id=m.user_id WHERE workspace_id=? AND (" +
@@ -461,6 +550,7 @@ async function route(request, env) {
       ...accountProfile(session),
       membership,
       books: result.at(-1).results,
+      invitations: (await inbox(sql, session.account, now).all()).results,
     };
   }
   permit(op.account_id === u && op.workspace_id === w);
@@ -570,6 +660,9 @@ export default {
   async scheduled(event, env) {
     const before = Date.now() - 180 * 86400000;
     const statements = [
+      env.DB.prepare("DELETE FROM invitations WHERE expires_at<=?").bind(
+        Date.now(),
+      ),
       env.DB.prepare("DELETE FROM otp_requests WHERE created_at<=?").bind(
         Date.now() - 86400000,
       ),

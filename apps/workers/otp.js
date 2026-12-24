@@ -3,14 +3,14 @@ const fail = (status, message) => {
   throw Object.assign(Error(message), { status });
 };
 const invalid = () => fail(400, "验证码错误或已失效，请重新获取或核对后输入");
-function generate() {
+export function generate() {
   const a = new Uint32Array(1);
   do {
     crypto.getRandomValues(a);
   } while (a[0] >= 4294000000);
   return String(a[0] % 1000000).padStart(6, "0");
 }
-async function digest(env, values) {
+export async function digest(env, values) {
   if (typeof env.OTP_SECRET !== "string" || env.OTP_SECRET.length < 32)
     fail(503, "验证码服务尚未配置");
   const bytes = await hmac(

@@ -203,14 +203,32 @@ async function sync() {
       await save({ ...state, queue, cursor: rev });
       if (turn !== epoch) return;
     }
-    const before = session.username,
+    const previousInvites = session.invitations,
+      before = session.username,
       previousBooks = session.books;
-    const { db, rev, reset, username, nickname, email, membership, books } =
-      await send();
+    const {
+      db,
+      rev,
+      reset,
+      username,
+      nickname,
+      email,
+      membership,
+      books,
+      invitations,
+    } = await send();
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
     let changed = false;
+    if (
+      invitations &&
+      session.invitations === previousInvites &&
+      JSON.stringify(previousInvites) !== JSON.stringify(invitations)
+    ) {
+      session.invitations = invitations;
+      changed = true;
+    }
     if (
       username &&
       session.username === before &&
