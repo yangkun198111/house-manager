@@ -1,5 +1,11 @@
 name: iOS simulator
-on: [pull_request, workflow_dispatch]
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    paths:
+      - 'apps/ios/**'
+      - '.github/workflows/ios-check.yml'
 permissions:
   contents: read
 jobs:
