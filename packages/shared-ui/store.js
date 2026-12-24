@@ -71,6 +71,8 @@ async function post(path, body = {}, authRequired = true, retry = true) {
   if (!res.ok)
     throw Object.assign(Error(data.error || "同步失败"), {
       status: res.status,
+      code: data.code,
+      membership: data.membership,
     });
   return data;
 }
@@ -138,11 +140,27 @@ function save(next) {
   writes = task.catch(() => {});
   return task;
 }
+function currentBook() {
+  return session?.books.find((b) => b.id === scope?.workspace_id);
+}
+async function updateMembership(membership) {
+  const book = currentBook();
+  if (
+    !book ||
+    !membership ||
+    (book.role === membership.role && book.rights === membership.rights)
+  )
+    return;
+  Object.assign(book, membership);
+  modal.close();
+  await storage.set("session", session);
+}
 async function commit(changes) {
   const turn = epoch;
   check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
   check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
   changes = changes.map(([k, r]) => [k, clean(k, r)]);
+  check(mayWrite(currentBook(), state.db, changes), "没有此项操作权限");
   const db = apply(state.db, changes, Date.now());
   const op = {
     ...scope,
@@ -162,7 +180,7 @@ async function commit(changes) {
   render();
 }
 async function sync() {
-  if (!session || busy || blocked) return;
+  if (!session || busy || (blocked && !state?.denied)) return;
   const turn = epoch;
   busy = true;
   statusText();
@@ -185,7 +203,9 @@ async function sync() {
       await save({ ...state, queue, cursor: rev });
       if (turn !== epoch) return;
     }
-    const { db, rev, reset, username } = await send();
+    const { db, rev, reset, username, membership } = await send();
+    if (turn !== epoch) return;
+    await updateMembership(membership);
     if (turn !== epoch) return;
     if (username && username !== session.username) {
       session.username = username;
@@ -209,12 +229,27 @@ async function sync() {
       if (turn !== epoch) return;
       backup = now;
     }
-    await save({ ...state, db: merged, cursor: rev, last: now, backup });
+    await save({
+      ...state,
+      denied: false,
+      db: merged,
+      cursor: rev,
+      last: now,
+      backup,
+    });
     if (turn !== epoch) return;
+    blocked = false;
     warning = "";
     reminders();
   } catch (e) {
     if (turn !== epoch) return;
+    if (e.status === 403 && e.code === "WRITE_DENIED") {
+      warning = e.message;
+      blocked = true;
+      state.denied = true;
+      await updateMembership(e.membership);
+      return;
+    }
     if (e.status === 403) {
       const key = partition(scope);
       await storage.remove(key);
@@ -257,10 +292,13 @@ async function sync() {
 function refreshRentAtMidnight() {
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
-  setTimeout(() => {
-    if (session && page === 1) render();
-    refreshRentAtMidnight();
-  }, midnight.getTime() - Date.now() + 100);
+  setTimeout(
+    () => {
+      if (session && page === 1) render();
+      refreshRentAtMidnight();
+    },
+    midnight.getTime() - Date.now() + 100,
+  );
 }
 refreshRentAtMidnight();
 window.addEventListener("online", sync);
@@ -276,4 +314,6 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) sync();
 });
 if (!native && "serviceWorker" in navigator)
-  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
+  navigator.serviceWorker
+    .register("/sw.js", { updateViaCache: "none" })
+    .catch(() => {});

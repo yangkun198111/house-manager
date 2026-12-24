@@ -153,3 +153,39 @@ export function apply(db, changes, now) {
   validate(out);
   return out;
 }
+
+// View access is common to every active member. Management always includes all business rights.
+export const permissionLabels = {
+  houses: "房源维护",
+  lease: "签约",
+  collect: "收租",
+  checkout: "退租",
+  repairs: "维修登记",
+  trash: "删除与恢复",
+  export: "导出数据",
+};
+export const permissionKeys = Object.keys(permissionLabels);
+export const writeKeys = permissionKeys.filter((k) => k !== "export");
+export function rightsFor(book) {
+  if (!book) return [];
+  if (book.role === "owner" || book.role === "admin") return permissionKeys;
+  if (book.role !== "member") return [];
+  const list =
+    typeof book.rights === "string" ? JSON.parse(book.rights) : book.rights;
+  return Array.isArray(list)
+    ? permissionKeys.filter((k) => list.includes(k))
+    : [];
+}
+export function allows(book, key) {
+  const rights = rightsFor(book);
+  return key === "import"
+    ? writeKeys.every((k) => rights.includes(k))
+    : rights.includes(key);
+}
+export function permissionSummary(book) {
+  if (book.role === "owner") return "全部业务权限 · 管理成员 · 账本所有者";
+  if (book.role === "admin") return "全部业务权限 · 管理成员";
+  const items = rightsFor(book).map((k) => permissionLabels[k]);
+  if (allows(book, "import")) items.push("导入与恢复备份");
+  return items.length ? "查看 · " + items.join(" · ") : "仅查看";
+}

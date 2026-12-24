@@ -1,7 +1,14 @@
 import { validEmail } from "./delivery.js";
 import { sendCode, verifyCode } from "./otp.js";
-import { types, apply, canManage, check } from "../../packages/domain/index.js";
-import { clean } from "../../packages/contracts/index.js";
+import {
+  types,
+  apply,
+  canManage,
+  check,
+  permissionKeys,
+  rightsFor,
+} from "../../packages/domain/index.js";
+import { clean, mayWrite } from "../../packages/contracts/index.js";
 
 const id = () => crypto.randomUUID();
 const bytes = (s) => new TextEncoder().encode(s);
@@ -38,7 +45,7 @@ const auth = (ok) => requireThat(ok, 401, "请重新登录");
 const permit = (ok) => requireThat(ok, 403, "账本权限已失效");
 const conflict = () => requireThat(false, 409, "版本冲突，请核对云端数据");
 const selectBooks =
-  "SELECT w.id,w.name,m.role FROM workspaces w JOIN workspace_members m ON w.id=m.workspace_id WHERE m.user_id=? AND m.status=1 ORDER BY w.created_at";
+  "SELECT w.id,w.name,m.role,m.rights FROM workspaces w JOIN workspace_members m ON w.id=m.workspace_id WHERE m.user_id=? AND m.status=1 ORDER BY w.created_at";
 async function route(request, env) {
   const now = Date.now(),
     path = new URL(request.url).pathname;
@@ -176,7 +183,7 @@ async function route(request, env) {
             now,
           ),
           sql(
-            "INSERT INTO workspace_members VALUES(?,?,?,1,?)",
+            "INSERT INTO workspace_members(workspace_id,user_id,role,status,updated_at) VALUES(?,?,?,1,?)",
             w,
             uid,
             "owner",
@@ -241,7 +248,7 @@ async function route(request, env) {
           now,
         ),
         sql(
-          "INSERT INTO workspace_members VALUES(?,?,?,1,?)",
+          "INSERT INTO workspace_members(workspace_id,user_id,role,status,updated_at) VALUES(?,?,?,1,?)",
           w,
           u,
           "owner",
@@ -272,23 +279,43 @@ async function route(request, env) {
           [0, 1].includes(b.status),
         "账号或角色无效",
       );
+      const old = await sql(
+        "SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=?",
+        w,
+        user.id,
+      ).first();
+      permit(old?.role !== "owner");
+      requireThat(
+        !b.createOnly || !old,
+        409,
+        "此账号已加入，请从成员列表编辑权限",
+      );
+      const rights =
+        b.rights ?? (old?.role === "member" ? JSON.parse(old.rights) : []);
+      check(
+        Array.isArray(rights) &&
+          rights.length <= permissionKeys.length &&
+          rights.every((k) => permissionKeys.includes(k)),
+        "权限选项无效",
+      );
       await env.DB.batch([
         guard("(" + member + ") IN ('owner','admin')", w, u),
         clear,
         sql(
-          "INSERT INTO workspace_members VALUES(?,?,?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=excluded.role,status=excluded.status,updated_at=excluded.updated_at WHERE workspace_members.role!='owner'",
+          "INSERT INTO workspace_members(workspace_id,user_id,role,status,updated_at,rights) VALUES(?,?,?,?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=excluded.role,status=excluded.status,updated_at=excluded.updated_at,rights=excluded.rights WHERE workspace_members.role!='owner'",
           w,
           user.id,
           b.role,
           b.status,
           now,
+          JSON.stringify(rightsFor({ role: b.role, rights })),
         ),
       ]);
     }
     return {
       members: (
         await sql(
-          "SELECT account,role,m.status FROM workspace_members m JOIN users ON users.id=m.user_id WHERE workspace_id=? AND (" +
+          "SELECT account,role,m.status,m.rights,m.user_id FROM workspace_members m JOIN users ON users.id=m.user_id WHERE workspace_id=? AND (" +
             member +
             ") IN ('owner','admin')",
           w,
@@ -311,7 +338,11 @@ async function route(request, env) {
   ).first();
   const reset = cursor === 0 || cursor < meta.floor || cursor > meta.rev;
   const result = await env.DB.batch([
-    sql(member, w, u),
+    sql(
+      "SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1",
+      w,
+      u,
+    ),
     sql("SELECT rev,floor FROM workspaces WHERE id=?", w),
     ...types.map((k) =>
       sql(
@@ -322,6 +353,7 @@ async function route(request, env) {
     ),
   ]);
   permit(result[0].results.length);
+  const membership = result[0].results[0];
   const { rev, floor } = result[1].results[0];
   if (floor !== meta.floor) conflict();
   const db = Object.fromEntries(
@@ -335,7 +367,7 @@ async function route(request, env) {
     const username = account.includes("@")
       ? account.split("@")[0]
       : "****" + account.slice(-4);
-    return { rev, reset, db, username };
+    return { rev, reset, db, username, membership };
   }
   permit(op.account_id === u && op.workspace_id === w);
   check(
@@ -353,12 +385,22 @@ async function route(request, env) {
   if (seen) return { rev: seen.rev };
   if (cursor !== rev) conflict();
   const changes = op.changes.map(([k, r]) => [k, clean(k, r)]);
+  if (!mayWrite(membership, db, changes))
+    throw Object.assign(Error("操作权限已变更，未上传的修改已保留"), {
+      status: 403,
+      code: "WRITE_DENIED",
+      membership,
+    });
   const next = apply(db, changes, now);
   const batch = [
     guard(
-      "EXISTS(" + member + ") AND (SELECT rev FROM workspaces WHERE id=?)=?",
+      "EXISTS(" +
+        member +
+        " AND role=? AND rights=?) AND (SELECT rev FROM workspaces WHERE id=?)=?",
       w,
       u,
+      membership.role,
+      membership.rights,
       w,
       rev,
     ),
@@ -416,6 +458,9 @@ export default {
         (collision ? 409 : /SQLITE|D1_ERROR/i.test(e.message) ? 500 : 400);
       return Response.json(
         {
+          ...(e.code === "WRITE_DENIED"
+            ? { code: e.code, membership: e.membership }
+            : {}),
           error: e.status
             ? e.message
             : collision

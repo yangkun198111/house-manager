@@ -1,4 +1,5 @@
 async function exportData(csv) {
+  check(allowed("export"), "没有导出权限");
   const now = Date.now(),
     body = encodeFile(scope, state.db, csv, now);
   const name =
@@ -17,6 +18,7 @@ async function exportData(csv) {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 async function importData(text) {
+  check(allowed("import"), "没有导入权限");
   const changes = decodeFile(scope, text);
   dialog(
     "确认合并",
@@ -25,32 +27,126 @@ async function importData(text) {
     "确认导入",
   );
 }
-async function members() {
-  const endpoint = scope.workspace_id + "/members";
-  const { members: list } = await post(endpoint);
+const rightHelp = {
+  houses: "新增或修改房屋档案",
+  lease: "登记租客并签订新合同",
+  collect: "确认租金入账并更新交租日",
+  checkout: "结清尾款、归档合同并释放房源",
+  repairs: "新增或修改维修记录",
+  trash: "删除或恢复有维护权限的房源和维修记录",
+  export: "将本账本数据导出为 JSON 或 CSV",
+};
+function memberEditor(m) {
+  const existing = !!m;
+  const preset =
+    m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
+  const identity = existing
+    ? "<b>" + esc(m.account) + "</b>"
+    : input("account", "已注册的手机号或邮箱");
+  const options = permissionKeys
+    .map(
+      (k) =>
+        `<label class="grant"><input type="checkbox" name="${k}" ${allows(m, k) ? "checked" : ""}><span>${permissionLabels[k]}<small>${rightHelp[k]}</small></span></label>`,
+    )
+    .join("");
   dialog(
-    "成员管理",
-    list
-      .map((m) =>
-        row(
-          esc(m.account),
-          roles[m.role],
-          m.role === "owner"
-            ? ""
-            : button("toggle", m.status ? "停用" : "启用", JSON.stringify(m)),
-        ),
-      )
-      .join("") +
-      input("account", "已注册的手机或邮箱") +
-      select("role", "角色", [
-        ["member", "成员"],
-        ["admin", "管理员"],
-      ]),
+    existing ? "编辑权限" : "添加成员",
+    identity +
+      select(
+        "preset",
+        "权限方案",
+        [
+          ["view", "仅查看"],
+          ["custom", "自定义权限"],
+          ["admin", "管理员 · 全部业务和成员管理"],
+        ],
+        preset,
+      ) +
+      "<small>所有启用的成员都能查看本账本全部房源、合同、流水和维修记录。</small>" +
+      '<div class="grants">' +
+      options +
+      '</div><small id="grantNote"></small>' +
+      button("members", "返回成员列表"),
     async (v) => {
-      await post(endpoint, { ...v, status: 1 });
+      const admin = v.preset === "admin";
+      const rights = admin
+        ? permissionKeys
+        : permissionKeys.filter((k) => v[k] === "on");
+      check(
+        !rights.includes("trash") ||
+          rights.includes("houses") ||
+          rights.includes("repairs"),
+        "删除与恢复需同时勾选房源维护或维修登记",
+      );
+      await post(scope.workspace_id + "/members", {
+        account: m?.account || v.account.trim(),
+        role: admin ? "admin" : "member",
+        status: m?.status ?? 1,
+        rights,
+        createOnly: !existing,
+      });
       await members();
     },
-    "添加或更新成员",
+    existing ? "保存权限" : "确认添加",
+  );
+  const form = modal.querySelector("form"),
+    presetInput = form.elements.preset;
+  function refresh(reset) {
+    const admin = presetInput.value === "admin";
+    for (const key of permissionKeys) {
+      const box = form.elements[key];
+      if (admin || presetInput.value === "view") box.checked = admin;
+      else if (reset) box.checked = false;
+      box.disabled = admin;
+    }
+    const bulk = writeKeys.every((k) => form.elements[k].checked);
+    form.querySelector("#grantNote").textContent = admin
+      ? "可管理其他成员及管理员，不能修改所有者或自己。"
+      : bulk
+        ? "已勾选全部业务写入权限，可导入数据、覆盖历史记录和恢复备份。"
+        : "勾选需要的操作。全部业务写入权限开启后，才可导入或恢复备份。";
+  }
+  presetInput.onchange = () => refresh(true);
+  for (const k of permissionKeys)
+    form.elements[k].onchange = () => {
+      presetInput.value = permissionKeys.some(
+        (key) => form.elements[key].checked,
+      )
+        ? "custom"
+        : "view";
+      refresh(false);
+    };
+  refresh(false);
+}
+async function members() {
+  const { members: list } = await post(scope.workspace_id + "/members");
+  dialog(
+    "成员管理",
+    primary("addMember", "添加成员") +
+      list
+        .map((m) => {
+          const own = m.user_id === scope.account_id;
+          const locked = own || m.role === "owner";
+          const detail = (m.status ? "" : "已停用 · ") + permissionSummary(m);
+          return (
+            '<section class="member"><b>' +
+            esc(m.account) +
+            (own ? "（我）" : "") +
+            "</b><small>" +
+            detail +
+            "</small>" +
+            (locked
+              ? ""
+              : button("editMember", "编辑权限", JSON.stringify(m)) +
+                button(
+                  "toggle",
+                  m.status ? "停用" : "启用",
+                  JSON.stringify(m),
+                )) +
+            "</section>"
+          );
+        })
+        .join(""),
   );
 }
 function bindingField(form, force = false) {
@@ -222,10 +318,16 @@ async function act(a, id) {
       return sync();
     case "members":
       return members();
+    case "addMember":
+      return memberEditor();
+    case "editMember":
+      return memberEditor(JSON.parse(id));
     case "toggle": {
       const m = JSON.parse(id);
       await post(scope.workspace_id + "/members", {
-        ...m,
+        account: m.account,
+        role: m.role,
+        rights: rightsFor(m),
         status: 1 - m.status,
       });
       return members();
@@ -233,18 +335,23 @@ async function act(a, id) {
     case "resolve":
       return dialog(
         "同步已暂停",
-        `<p>本机有 ${state.queue.length} 条操作未同步。请先导出本机副本，再决定是否放弃这些操作。</p>` +
+        `<p>本机有 ${state.queue.length} 条操作未同步。${allowed("export") ? "请先导出本机副本。" : "可联系管理员调整权限。"}放弃后无法恢复。</p>` +
           button("json", "导出本机副本"),
         async () => {
-          const { db, rev } = await post(scope.workspace_id + "/sync", {
-            ...scope,
-            cursor: 0,
-            clock: Date.now(),
-          });
+          const { db, rev, membership } = await post(
+            scope.workspace_id + "/sync",
+            {
+              ...scope,
+              cursor: 0,
+              clock: Date.now(),
+            },
+          );
           validate(db);
+          await updateMembership(membership);
           await save({
             ...state,
             queue: [],
+            denied: false,
             cursor: rev,
             db,
             last: Date.now(),

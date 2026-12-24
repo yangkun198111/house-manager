@@ -22,8 +22,31 @@ const esc = (x) =>
 const yuan = (n) =>
   (n / 100).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
-const button = (a, label, id = "", cls = "") =>
-  `<button type="button" data-a="${a}" data-id="${esc(id)}" class="${cls}">${label}</button>`;
+function allowed(key) {
+  return allows(currentBook(), key);
+}
+function button(a, label, id = "", cls = "") {
+  const key = {
+    contract: "lease",
+    pay: "collect",
+    close: "checkout",
+    delete: "trash",
+    restore: "trash",
+    import: "import",
+    restoreBackup: "import",
+    csv: "export",
+    json: "export",
+  }[a];
+  if (key && !allowed(key)) return "";
+  if (
+    !id &&
+    ((a === "house" && !allowed("houses")) ||
+      (a === "repair" && !allowed("repairs")))
+  )
+    return "";
+  if (a === "restore" && !allowed(id.split(":")[0])) return "";
+  return `<button type="button" data-a="${a}" data-id="${esc(id)}" class="${cls}">${label}</button>`;
+}
 const primary = (a, label, id) => button(a, label, id, "primary");
 const blank = (t) => `<div class="blank">${t}</div>`;
 const nameOf = (k, id) => esc(state.db[k].find((r) => r.uuid === id)?.name);
@@ -96,7 +119,7 @@ function render() {
       : esc(book.name) + " · " + identity + " · " + book.id.slice(0, 5) + " ⌄";
   main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", switcherLabel)}</header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
- ${blocked ? button("resolve", "同步暂停 · 核对版本冲突", "", "alert") : ""}
+ ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
  <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav>`;
   statusText();
@@ -235,7 +258,7 @@ function settings() {
   return (
     row(
       esc(book.name) + " · " + roles[book.role],
-      "账本 " + book.id,
+      "我的权限 · " + permissionSummary(book) + "<br>账本 " + book.id,
       button("books", "切换"),
     ) +
     row(
@@ -250,21 +273,27 @@ function settings() {
       ? ""
       : row(
           "成员管理",
-          "添加成员、调整角色或停用",
+          "添加成员、勾选操作权限或停用",
           button("members", "管理"),
         )) +
     row("回收站", "保留 180 天", button("trash", "查看")) +
-    row(
-      "数据导出",
-      "文件含个人信息，请妥善保管",
-      button("json", "JSON") + button("csv", "CSV"),
-    ) +
-    row(
-      "导入与备份",
-      "每 7 天覆盖 · " +
-        (state.backup ? new Date(state.backup).toLocaleDateString() : "未备份"),
-      button("import", "导入") + button("restoreBackup", "读取备份"),
-    ) +
+    (allowed("export")
+      ? row(
+          "数据导出",
+          "文件含个人信息，请妥善保管",
+          button("json", "JSON") + button("csv", "CSV"),
+        )
+      : "") +
+    (allowed("import")
+      ? row(
+          "导入与备份",
+          "每 7 天覆盖 · " +
+            (state.backup
+              ? new Date(state.backup).toLocaleDateString()
+              : "未备份"),
+          button("import", "导入") + button("restoreBackup", "读取备份"),
+        )
+      : "") +
     row(
       "到期提醒",
       native ? "系统通知 · 隐藏明细" : "浏览器仅提供应用内提醒",
@@ -328,6 +357,16 @@ function edit(kind, id) {
         ],
         r?.payer,
       );
+  if (!allowed(kind)) {
+    dialog(
+      house ? "房源档案 · 只读" : "维修记录 · 只读",
+      body + input("remark", "备注", r?.remark, "text", false),
+    );
+    modal
+      .querySelectorAll("input, select")
+      .forEach((el) => (el.disabled = true));
+    return;
+  }
   dialog(
     house ? "房源档案" : r ? "维修记录" : "添加维修",
     body +

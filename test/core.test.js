@@ -203,7 +203,12 @@ test("成员撤权立即生效，过期删除强制重拉", async () => {
   const { register, sync, DB, call } = fixture();
   const a = await register("owner@example.org"),
     b = await register("user@example.org");
-  const m = { account: "user@example.org", role: "member", status: 1 };
+  const m = {
+    account: "user@example.org",
+    role: "member",
+    status: 1,
+    rights: ["houses"],
+  };
   const endpoint = a.workspace_id + "/members";
   await call(endpoint, m, a.access_token);
   const shared = { ...b, workspace_id: a.workspace_id };
@@ -221,6 +226,92 @@ test("成员撤权立即生效，过期删除强制重拉", async () => {
   assert.equal(result.db.houses.length, 0);
 });
 
+test("新成员只读；按实际字段区分收租、退租和篡改合约", async () => {
+  const { register, sync, call } = fixture();
+  const owner = await register("owner@example.org"),
+    guest = await register("guest@example.org");
+  const shared = { ...guest, workspace_id: owner.workspace_id };
+  const path = owner.workspace_id + "/members";
+  const grant = (rights, status = 200) =>
+    call(
+      path,
+      { account: "guest@example.org", role: "member", status: 1, rights },
+      owner.access_token,
+      status,
+    );
+  await sync(owner, create);
+  await grant([]);
+  assert.equal((await sync(shared)).db.houses.length, 1);
+  const paymentRows = payment(contract, id(), "2024-01-31");
+  assert.equal((await sync(shared, paymentRows, 1, 403)).code, "WRITE_DENIED");
+  await grant(["admin"], 400);
+  await grant(["collect"]);
+  const tampered = structuredClone(paymentRows);
+  tampered[0][1].rent_cents++;
+  await sync(shared, tampered, 1, 403);
+  await sync(shared, [paymentRows[1]], 1, 403);
+  await sync(shared, paymentRows, 1);
+  const current = (await sync(shared)).db.contracts[0];
+  const closeRows = payment(current, id(), "2024-02-01", 50);
+  await sync(shared, closeRows, 2, 403);
+  await grant(["checkout"]);
+  await sync(shared, closeRows, 2);
+  await grant([]);
+  const stale = await sync(
+    shared,
+    [["houses", { ...house, name: "越权" }]],
+    3,
+    403,
+  );
+  assert.equal(stale.membership.rights, "[]");
+  assert.equal((await sync(owner)).db.houses[0].name, house.name);
+});
+test("单项授权、删除恢复、停用、管理员边界", async () => {
+  const { register, sync, call } = fixture();
+  const a = await register("a@example.org"),
+    b = await register("b@example.org");
+  const shared = { ...b, workspace_id: a.workspace_id };
+  const path = a.workspace_id + "/members";
+  const m = { account: "b@example.org", role: "member", status: 1 };
+  const grant = (rights) => call(path, { ...m, rights }, a.access_token);
+  await grant(["houses"]);
+  await sync(shared, [["houses", house]]);
+  const del = [["houses", { ...house, is_deleted: 1 }]];
+  await sync(shared, del, 1, 403);
+  await grant(["houses", "trash"]);
+  await sync(shared, del, 1);
+  await sync(shared, [["houses", house]], 2);
+  await grant(["repairs"]);
+  await sync(shared, create.slice(1), 3, 403);
+  await sync(
+    shared,
+    [
+      [
+        "repairs",
+        {
+          uuid: id(),
+          house_id: house.uuid,
+          item: "锁",
+          remark: "",
+          cost_cents: 100,
+          payer: "房东",
+          repair_date: "2024-01-10",
+        },
+      ],
+    ],
+    3,
+  );
+  await grant(["lease"]);
+  await sync(shared, create.slice(1), 4);
+  await call(path, { ...m, role: "admin" }, a.access_token);
+  await call(path, { ...m, account: "a@example.org" }, b.access_token, 403);
+  await call(path, m, b.access_token, 400);
+  const { members } = await call(path, {}, b.access_token);
+  assert.equal(
+    members.find((v) => v.account === "a@example.org").role,
+    "owner",
+  );
+});
 test("QQ、163、Gmail、Hotmail 均可接收邮件，响应不包含验证码", async () => {
   const { call, messages } = fixture();
   for (const domain of ["qq.com", "163.com", "gmail.com", "hotmail.com"]) {

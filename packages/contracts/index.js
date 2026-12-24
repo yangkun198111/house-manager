@@ -1,4 +1,12 @@
-import { check, types, validate } from "../domain/index.js";
+import {
+  check,
+  types,
+  validate,
+  allows,
+  validDate,
+  canCollectRent,
+  payment,
+} from "../domain/index.js";
 export const fields = {
   houses: "name address area base_rent_cents deposit_cents meter_info remark",
   tenants: "name phone id_card remark",
@@ -74,4 +82,67 @@ export function decodeFile(s, text) {
   }
   validate(data);
   return types.flatMap((k) => data[k].map((r) => [k, clean(k, r)]));
+}
+
+// Verify the actual rows, never a client-provided action or role.
+export function mayWrite(book, db, changes) {
+  if (allows(book, "import")) return true;
+  const can = (k) => allows(book, k);
+  const same = (k, a, b) =>
+    JSON.stringify(clean(k, a)) === JSON.stringify(clean(k, b));
+  if (changes.length === 1) {
+    const [k, row] = changes[0];
+    if (!["houses", "repairs"].includes(k) || !can(k)) return false;
+    const prev = db[k].find((r) => r.uuid === row.uuid);
+    if ((prev?.is_deleted ?? 0) !== row.is_deleted)
+      return (
+        !!prev &&
+        can("trash") &&
+        same(k, row, { ...prev, is_deleted: row.is_deleted })
+      );
+    return !row.is_deleted;
+  }
+  if (changes.length !== 2) return false;
+  const contract = changes.find(([k]) => k === "contracts")?.[1];
+  if (!contract || contract.is_deleted) return false;
+  const prev = db.contracts.find((c) => c.uuid === contract.uuid);
+  const tenant = changes.find(([k]) => k === "tenants")?.[1];
+  if (tenant) {
+    return (
+      can("lease") &&
+      !prev &&
+      !tenant.is_deleted &&
+      contract.status === "active" &&
+      contract.next_due_date === contract.start_date &&
+      tenant.uuid === contract.tenant_id &&
+      !db.tenants.some((t) => t.uuid === tenant.uuid)
+    );
+  }
+  const receipt = changes.find(([k]) => k === "rent_records")?.[1];
+  if (
+    !receipt ||
+    !prev ||
+    prev.is_deleted ||
+    prev.status !== "active" ||
+    receipt.is_deleted ||
+    db.rent_records.some((r) => r.uuid === receipt.uuid) ||
+    !validDate(receipt.paid_at)
+  )
+    return false;
+  const closing = contract.status === "closed";
+  if (
+    !can(closing ? "checkout" : "collect") ||
+    (!closing && !canCollectRent(prev, receipt.paid_at))
+  )
+    return false;
+  const expected = payment(
+    prev,
+    receipt.uuid,
+    receipt.paid_at,
+    closing ? receipt.amount_cents : null,
+  );
+  return (
+    same("contracts", contract, expected[0][1]) &&
+    same("rent_records", receipt, expected[1][1])
+  );
 }

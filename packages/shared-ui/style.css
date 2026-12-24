@@ -303,6 +303,47 @@ form .primary {
   width: 100%;
   margin: 15px 0 5px;
 }
+.member {
+  padding: 14px 0;
+  border-bottom: 1px solid #e6edf6;
+  overflow-wrap: anywhere;
+}
+.member button {
+  margin-top: 10px;
+}
+.member small,
+.grant small,
+#grantNote {
+  line-height: 1.5;
+  font-size: 13px;
+}
+.grants {
+  margin: 10px 0;
+}
+.grant {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid #edf1f7;
+  color: #152541;
+  font-weight: 600;
+  cursor: pointer;
+}
+.grant input {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  margin: 0;
+  accent-color: #235fe4;
+}
+.grant small {
+  font-weight: 400;
+  margin: 1px 0 0;
+}
+#grantNote {
+  margin: 10px 0;
+}
 .otp {
   display: flex;
   align-items: center;

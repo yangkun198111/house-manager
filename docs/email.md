@@ -23,7 +23,7 @@ QQ、163 使用 SMTP 授权码。Gmail 使用应用密码。Hotmail 和 Outlook 
 
 ## Workers
 
-新库依次执行 001.sql、002.sql，旧库先备份后仅执行 002.sql 一次。配置 DB、OTP_SECRET、RESEND_API_KEY 和 RESEND_FROM。敏感项使用 Workers Secrets。定时任务会清理超过 24 小时的验证码记录。SMTP 适配器只在本机 Node 服务加载。不要将后端凭证放进前端或移动端。
+新库依次执行 001.sql、002.sql、003.sql，旧库先备份再按顺序补齐未执行的迁移。配置 DB、OTP_SECRET、RESEND_API_KEY 和 RESEND_FROM。敏感项使用 Workers Secrets。定时任务会清理超过 24 小时的验证码记录。SMTP 适配器只在本机 Node 服务加载。不要将后端凭证放进前端或移动端。
 
 ## 验证行为
 

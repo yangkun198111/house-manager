@@ -138,6 +138,29 @@ try {
   await click("注册并建账");
   await idle();
   assert.equal(await accountButton.innerText(), "****0000");
+
+  await click("设置");
+  await click("管理");
+  await click("添加成员");
+  assert.equal(await p.locator("select[name=preset]").inputValue(), "view");
+  await fill("account", username + "@example.org");
+  await p.locator("input[name=collect]").check();
+  assert.equal(await p.locator("select[name=preset]").inputValue(), "custom");
+  await click("确认添加");
+  await p.getByText("查看 · 收租", { exact: true }).waitFor();
+  await click("编辑权限");
+  assert.ok(await p.locator("input[name=collect]").isChecked());
+  await p.locator("select[name=preset]").selectOption("admin");
+  assert.ok(await p.locator("input[name=repairs]").isDisabled());
+  await p.locator("select[name=preset]").selectOption("custom");
+  await p.locator("input[name=repairs]").check();
+  await click("保存权限");
+  await p.getByText("查看 · 维修登记", { exact: true }).waitFor();
+  await click("停用");
+  await p.getByText("已停用 · 查看 · 维修登记", { exact: true }).waitFor();
+  await click("启用");
+  await p.getByText("查看 · 维修登记", { exact: true }).waitFor();
+  await click("关闭");
   console.log("Browser smoke passed");
 } finally {
   server.kill();
