@@ -4,6 +4,7 @@ import { database } from "../scripts/database.js";
 import worker from "../apps/workers/index.js";
 import {
   nextDue,
+  canCollectRent,
   cents,
   empty,
   apply,
@@ -48,6 +49,16 @@ const create = [
   ],
   ["contracts", contract],
 ];
+test("首期可收，后续提前七天开放，逾期可收，结清后关闭", () => {
+  assert.ok(canCollectRent(contract, "2024-01-01"));
+  const c = payment(contract, id(), "2024-01-31")[0][1];
+  assert.equal(canCollectRent(c, "2024-02-21"), false);
+  assert.throws(() => payment(c, id(), "2024-02-21"), /7 天/);
+  assert.ok(canCollectRent(c, "2024-02-22"));
+  assert.ok(canCollectRent(c, "2024-03-01"));
+  assert.equal(canCollectRent({ ...c, status: "closed" }, "2024-03-01"), false);
+  assert.equal(canCollectRent({ ...c, end_date: "2024-02-28" }, "2024-03-01"), false);
+});
 test("月底锚点、闰年和整数金额", () => {
   assert.equal(nextDue("2024-01-31", "2024-01-31", 1), "2024-02-29");
   assert.equal(nextDue("2024-01-31", "2024-02-29", 1), "2024-03-31");

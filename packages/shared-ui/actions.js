@@ -81,14 +81,14 @@ async function act(a, id) {
       const c = active(db).find((r) => r.uuid === id),
         close = a === "close";
       return dialog(
-        close ? "结清退租" : "确认收租",
+        close ? "结清退租" : "是否确定收租？",
         nameOf("houses", c.house_id) +
           (close
             ? input("amount", "实收尾款（元）", 0, "number")
             : ` · 本期 ${c.next_due_date} 起，实收 ¥ ${yuan(c.rent_cents * c.pay_cycle)}`),
         (v) =>
           commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null)),
-        close ? "结清并释放房源" : "确认入账",
+        close ? "结清并释放房源" : "确定收租",
       );
     }
     case "delete":

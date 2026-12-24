@@ -65,7 +65,7 @@ async function route(request, env) {
     request.headers.get("Authorization")?.replace(/^Bearer /, "") || "",
   );
   const session = await sql(
-    "SELECT user_id FROM sessions JOIN users ON users.id=user_id WHERE access=? AND expires>? AND users.status=1",
+    "SELECT user_id,users.account FROM sessions JOIN users ON users.id=user_id WHERE access=? AND expires>? AND users.status=1",
     access,
     now,
   ).first();
@@ -272,7 +272,13 @@ async function route(request, env) {
       result[i + 2].results.map((r) => JSON.parse(r.data)),
     ]),
   );
-  if (!op) return { rev, reset, db };
+  if (!op) {
+    const account = session.account;
+    const username = account.includes("@")
+      ? account.split("@")[0]
+      : "****" + account.slice(-4);
+    return { rev, reset, db, username };
+  }
   permit(op.account_id === u && op.workspace_id === w);
   check(
     /^[a-f0-9-]{36}$/.test(op.op_id) &&

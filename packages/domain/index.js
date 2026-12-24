@@ -101,12 +101,21 @@ export function validate(db) {
       );
   }
 }
+export function canCollectRent(c, today) {
+  return (
+    c.status === "active" &&
+    !c.is_deleted &&
+    c.next_due_date <= c.end_date &&
+    (c.next_due_date === c.start_date || c.next_due_date <= day(today, 7))
+  );
+}
 export function payment(c, uuid, today, settle = null) {
   check(c.status === "active" && !c.is_deleted);
   const start = c.next_due_date;
   const next = nextDue(c.start_date, start, c.pay_cycle);
   const close = settle !== null;
   check(close || start <= c.end_date, "租金已收齐");
+  check(close || canCollectRent(c, today), "交租日前 7 天才可收租");
   const end = next > c.end_date ? c.end_date : day(next, -1);
   const row = {
     uuid,

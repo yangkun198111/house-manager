@@ -185,8 +185,13 @@ async function sync() {
       await save({ ...state, queue, cursor: rev });
       if (turn !== epoch) return;
     }
-    const { db, rev, reset } = await send();
+    const { db, rev, reset, username } = await send();
     if (turn !== epoch) return;
+    if (username && username !== session.username) {
+      session.username = username;
+      await storage.set("session", session);
+      if (turn !== epoch) return;
+    }
     const merged = empty();
     for (const k of types) {
       const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
@@ -248,6 +253,16 @@ async function sync() {
     }
   }
 }
+// Keep a contract left open overnight in step with the local calendar.
+function refreshRentAtMidnight() {
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  setTimeout(() => {
+    if (session && page === 1) render();
+    refreshRentAtMidnight();
+  }, midnight.getTime() - Date.now() + 100);
+}
+refreshRentAtMidnight();
 window.addEventListener("online", sync);
 window.addEventListener("storage", (e) => {
   if (

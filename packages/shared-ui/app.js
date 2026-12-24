@@ -80,7 +80,11 @@ function city() {
 function render() {
   if (!session) return authView();
   const book = session.books.find((w) => w.id === scope.workspace_id);
-  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", esc(book.name) + " · " + roles[book.role] + " · " + book.id.slice(0, 5) + " ⌄")}</header>
+  const identity =
+    book.role === "owner" && session.username
+      ? esc(session.username)
+      : roles[book.role];
+  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", esc(book.name) + " · " + identity + " · " + book.id.slice(0, 5) + " ⌄")}</header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
  ${blocked ? button("resolve", "同步暂停 · 核对版本冲突", "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
@@ -155,7 +159,7 @@ function rents() {
           `${c.start_date} 至 ${c.end_date}<br>¥ ${yuan(c.rent_cents)}/月 · ${c.pay_cycle} 个月一付 · 押金 ¥ ${yuan(c.deposit_cents)}<br>${c.status === "closed" ? "已退租" : c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + c.next_due_date}`,
           c.status === "active"
             ? button("close", "退租", c.uuid) +
-                (c.next_due_date <= c.end_date
+                (canCollectRent(c, localDay())
                   ? primary("pay", "收租", c.uuid)
                   : "")
             : "已归档",
@@ -204,7 +208,7 @@ function repairs() {
         "cost_cents",
       ),
     )}<h3>近 6 个月</h3><div class="chart">${months.map((m, i) => `<div>${yuan(total[i])}<meter min="0" max="${Math.max(1, ...total)}" value="${total[i]}"></meter>${m.slice(5)} 月</div>`).join("")}</div></section>` +
-    group("维修明细", primary("repair", "＋ 记维修")) +
+    group("维修明细", primary("repair", "添加维修")) +
     (list
       .map((r) =>
         row(
@@ -270,7 +274,7 @@ const houseOptions = () =>
 function dialog(title, body, submit, label = "保存") {
   const openedAt = state.cursor;
   modal.innerHTML =
-    group(title, button("dismiss", "关闭")) +
+    group(title, button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form>${body}<div class="error"></div>${submit ? '<button class="primary">' + label + "</button>" : ""}</form>`;
   modal.querySelector("form").onsubmit = async (e) => {
     e.preventDefault();
@@ -315,7 +319,7 @@ function edit(kind, id) {
         r?.payer,
       );
   dialog(
-    house ? "房源档案" : "维修记录",
+    house ? "房源档案" : r ? "维修记录" : "添加维修",
     body +
       input("remark", "备注", r?.remark, "text", false) +
       (r ? button("delete", "移入回收站", kind + ":" + id, "danger") : ""),
