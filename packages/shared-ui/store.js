@@ -1,0 +1,264 @@
+const native = window.HouseBridge || window.webkit?.messageHandlers?.house;
+let session = null,
+  state,
+  scope,
+  epoch = 0,
+  controller,
+  timer,
+  busy = false,
+  warning = "",
+  blocked = false;
+const uid = () => crypto.randomUUID();
+function localDay(d = new Date()) {
+  return new Date(+d - d.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+}
+async function bridge(action, key = "", value = "") {
+  if (window.HouseBridge) return HouseBridge.call(action, key, value);
+  return native.postMessage({ action, key, value });
+}
+const partition = (s) => s.account_id + "_" + s.workspace_id;
+const storage = {
+  async get(k) {
+    return JSON.parse(
+      (native ? await bridge("get", k) : localStorage.getItem("hm:" + k)) ||
+        "null",
+    );
+  },
+  async set(k, v) {
+    const value = JSON.stringify(v);
+    if (native) {
+      check((await bridge("set", k, value)) === "ok", "本机保存失败");
+      return;
+    }
+    localStorage.setItem("hm:" + k, value);
+  },
+  async remove(k) {
+    if (native) check((await bridge("remove", k)) === "ok", "本机清理失败");
+    else localStorage.removeItem("hm:" + k);
+  },
+};
+async function post(path, body = {}, authRequired = true, retry = true) {
+  const current = epoch;
+  const res = await fetch(API + "/api/" + path, {
+    method: "POST",
+    signal: controller?.signal,
+    headers: {
+      "Content-Type": "application/json",
+      ...(authRequired
+        ? { Authorization: "Bearer " + session.access_token }
+        : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (current !== epoch) throw new DOMException("已切换", "AbortError");
+  if (authRequired && res.status === 401 && retry) {
+    const fresh = await post(
+      "refresh",
+      { refresh_token: session.refresh_token },
+      false,
+    );
+    check(fresh.account_id === scope.account_id);
+    Object.assign(session, fresh);
+    if (!fresh.books.some((b) => b.id === scope.workspace_id))
+      throw Object.assign(Error("账本权限已失效"), { status: 403 });
+    await storage.set("session", session);
+    if (current !== epoch) throw new DOMException("已切换", "AbortError");
+    return post(path, body, true, false);
+  }
+  if (!res.ok)
+    throw Object.assign(Error(data.error || "同步失败"), {
+      status: res.status,
+    });
+  return data;
+}
+async function switchTo(next, book) {
+  const turn = ++epoch;
+  main.inert = true;
+  modal.close();
+  controller?.abort();
+  clearTimeout(timer);
+  main.replaceChildren();
+  modal.replaceChildren();
+  session = scope = state = null;
+  filter = query = focusContract = repairHouse = "";
+  toast.hidden = true;
+  await writes;
+  busy = blocked = false;
+  warning = "";
+  if (native && (!next || book)) await bridge("schedule", "", "[]");
+  if (turn !== epoch) return;
+  controller = new AbortController();
+  if (next) {
+    session = next;
+    session.current = book || next.current || next.books[0].id;
+    check(next.books.some((b) => b.id === session.current));
+    scope = { account_id: next.account_id, workspace_id: session.current };
+    const saved = await storage.get(partition(scope));
+    if (turn !== epoch) return;
+    state = saved || { db: empty(), queue: [], cursor: 0 };
+    await storage.set("session", session);
+  } else await storage.remove("session");
+  main.inert = false;
+  page = 0;
+  render();
+  if (next) {
+    reminders();
+    sync();
+  }
+}
+function reminders() {
+  if (!native) return;
+  const dates = new Set();
+  for (const c of active(state.db)) {
+    if (c.next_due_date <= c.end_date) dates.add(day(c.next_due_date, -3));
+    dates.add(day(c.end_date, -60));
+  }
+  bridge(
+    "schedule",
+    "",
+    JSON.stringify(
+      [...new Set([...dates].map((d) => (d < localDay() ? localDay() : d)))]
+        .sort()
+        .slice(0, 60),
+    ),
+  ).catch(showError);
+}
+let writes = Promise.resolve();
+function save(next) {
+  const key = partition(scope),
+    turn = epoch;
+  const task = writes.then(async () => {
+    if (turn !== epoch) return;
+    await storage.set(key, next);
+    if (turn === epoch) state = next;
+  });
+  writes = task.catch(() => {});
+  return task;
+}
+async function commit(changes) {
+  const turn = epoch;
+  check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
+  check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
+  changes = changes.map(([k, r]) => [k, clean(k, r)]);
+  const db = apply(state.db, changes, Date.now());
+  const op = {
+    ...scope,
+    op_id: uid(),
+    created_at: Date.now(),
+    attempt_count: 0,
+    last_error: "",
+    changes,
+  };
+  check(new Blob([JSON.stringify(op)]).size < 88000, "操作数据过大");
+  await save({ ...state, db, queue: [...state.queue, op] });
+  if (turn !== epoch) return;
+  reminders();
+  clearTimeout(timer);
+  timer = setTimeout(sync, 3000);
+  modal.close();
+  render();
+}
+async function sync() {
+  if (!session || busy || blocked) return;
+  const turn = epoch;
+  busy = true;
+  statusText();
+  try {
+    await writes;
+    if (turn !== epoch) return;
+    const url = scope.workspace_id + "/sync";
+    const send = (op) =>
+      post(url, { ...scope, cursor: state.cursor, op, clock: Date.now() });
+    while (state.queue.length) {
+      const [op, ...queue] = state.queue;
+      try {
+        assertScope(scope, op);
+      } catch (e) {
+        blocked = true;
+        throw e;
+      }
+      const { rev } = await send(op);
+      if (turn !== epoch) return;
+      await save({ ...state, queue, cursor: rev });
+      if (turn !== epoch) return;
+    }
+    const { db, rev, reset } = await send();
+    if (turn !== epoch) return;
+    const merged = empty();
+    for (const k of types) {
+      const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
+      for (const r of db[k]) map.set(r.uuid, r);
+      merged[k] = [...map.values()];
+    }
+    validate(merged);
+    const now = Date.now();
+    let backup = state.backup;
+    if (!backup || now - backup >= 604800000) {
+      await storage.set(
+        "backup_" + partition(scope),
+        encodeFile(scope, merged, false, now),
+      );
+      if (turn !== epoch) return;
+      backup = now;
+    }
+    await save({ ...state, db: merged, cursor: rev, last: now, backup });
+    if (turn !== epoch) return;
+    warning = "";
+    reminders();
+  } catch (e) {
+    if (turn !== epoch) return;
+    if (e.status === 403) {
+      const key = partition(scope);
+      await storage.remove(key);
+      await storage.remove("backup_" + key);
+      if (turn !== epoch) return;
+      await switchTo(null);
+      notify("权限失效，已清除此账本的本机数据");
+      return;
+    }
+    if (e.status === 401) {
+      await switchTo(null);
+      notify("会话过期，请重新登录");
+      return;
+    }
+    if (
+      e.status === 409 ||
+      (e.status === 400 && state.queue.length && !e.message.includes("时间"))
+    )
+      blocked = true;
+    warning = e instanceof TypeError ? "离线 · 等待联网" : e.message;
+    if (state.queue.length) {
+      const op = state.queue[0];
+      op.attempt_count++;
+      op.last_error = warning;
+      await save(state);
+    }
+    if (!blocked && turn === epoch && (!e.status || e.status >= 500)) {
+      clearTimeout(timer);
+      timer = setTimeout(sync, 30000);
+    }
+  } finally {
+    if (turn === epoch) {
+      busy = false;
+      if (!modal.open && !document.querySelector("#search:focus")) render();
+      statusText();
+    }
+  }
+}
+window.addEventListener("online", sync);
+window.addEventListener("storage", (e) => {
+  if (
+    !native &&
+    e.key === "hm:session" &&
+    e.newValue !== JSON.stringify(session)
+  )
+    location.reload();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) sync();
+});
+if (!native && "serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});

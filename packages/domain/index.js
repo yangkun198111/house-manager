@@ -1,0 +1,146 @@
+export const types = [
+  "houses",
+  "tenants",
+  "contracts",
+  "rent_records",
+  "repairs",
+];
+export const empty = () => Object.fromEntries(types.map((k) => [k, []]));
+export function check(ok, msg = "数据无效") {
+  if (!ok) throw new Error(msg);
+}
+export function cents(value) {
+  const s = String(value);
+  check(/^\d{1,10}(\.\d{1,2})?$/.test(s), "金额最多两位小数");
+  const [a, b = ""] = s.split(".");
+  return +a * 100 + Number(b.padEnd(2, "0"));
+}
+export function validDate(s) {
+  return (
+    /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0, 10) === s
+  );
+}
+export const day = (s, n) =>
+  new Date(Date.parse(s) + 86400000 * n).toISOString().slice(0, 10);
+export function nextDue(start, from, cycle) {
+  check(validDate(start) && validDate(from) && [1, 3, 6, 12].includes(cycle));
+  const d = new Date(from);
+  d.setUTCMonth(d.getUTCMonth() + cycle + 1, 0);
+  d.setUTCDate(Math.min(d.getUTCDate(), new Date(start).getUTCDate()));
+  return d.toISOString().slice(0, 10);
+}
+export const live = (db, k) => db[k].filter((r) => !r.is_deleted);
+export const active = (db) =>
+  live(db, "contracts").filter((c) => c.status === "active");
+export const canManage = (actor, target) =>
+  ["admin", "owner"].includes(actor) && ["member", "admin"].includes(target);
+export function validate(db) {
+  const ids = {};
+  for (const k of types) {
+    ids[k] = new Set();
+    for (const r of db[k]) {
+      check(
+        /^[a-f0-9-]{36}$/.test(r.uuid) &&
+          !ids[k].has(r.uuid) &&
+          [0, 1].includes(r.is_deleted),
+      );
+      ids[k].add(r.uuid);
+      for (const [field, v] of Object.entries(r)) {
+        if (field.endsWith("_cents"))
+          check(
+            Number.isSafeInteger(v) && v >= 0 && v <= 12000000000000,
+            "金额不正确",
+          );
+        if (typeof v === "string") check(v.length <= 500);
+      }
+      if (k === "houses" || k === "tenants")
+        check(typeof r.name === "string" && r.name.trim(), "请填写名称");
+      if (k === "repairs")
+        check(
+          validDate(r.repair_date) &&
+            r.item &&
+            ["房东", "租客"].includes(r.payer),
+        );
+      if (k === "contracts")
+        check(
+          [r.start_date, r.end_date, r.next_due_date].every(validDate) &&
+            r.start_date <= r.end_date &&
+            r.next_due_date >= r.start_date &&
+            [1, 3, 6, 12].includes(r.pay_cycle) &&
+            ["active", "closed"].includes(r.status) &&
+            r.rent_cents > 0,
+          "合同日期或租金错误",
+        );
+      if (k === "rent_records")
+        check(
+          validDate(r.period_start) &&
+            validDate(r.period_end) &&
+            r.period_start <= r.period_end &&
+            validDate(r.paid_at),
+        );
+    }
+  }
+  const occupied = new Set();
+  for (const c of active(db)) {
+    check(!occupied.has(c.house_id), "该房已出租");
+    occupied.add(c.house_id);
+  }
+  for (const [k, f, target] of [
+    ["contracts", "house_id", "houses"],
+    ["contracts", "tenant_id", "tenants"],
+    ["rent_records", "contract_id", "contracts"],
+    ["repairs", "house_id", "houses"],
+  ]) {
+    const available = new Set(live(db, target).map((r) => r.uuid));
+    for (const r of db[k])
+      check(
+        (r.is_deleted ? ids[target] : available).has(r[f]),
+        "存在关联记录，请先处理关联单据",
+      );
+  }
+}
+export function payment(c, uuid, today, settle = null) {
+  check(c.status === "active" && !c.is_deleted);
+  const start = c.next_due_date;
+  const next = nextDue(c.start_date, start, c.pay_cycle);
+  const close = settle !== null;
+  check(close || start <= c.end_date, "租金已收齐");
+  const end = next > c.end_date ? c.end_date : day(next, -1);
+  const row = {
+    uuid,
+    contract_id: c.uuid,
+    period_start: close ? today : start,
+    period_end: close ? today : end,
+    amount_cents: close ? settle : c.rent_cents * c.pay_cycle,
+    paid_at: today,
+    remark: close ? "退租结清" : "周期收租",
+  };
+  return [
+    [
+      "contracts",
+      { ...c, ...(close ? { status: "closed" } : { next_due_date: next }) },
+    ],
+    ["rent_records", row],
+  ];
+}
+export function apply(db, changes, now) {
+  const out = Object.fromEntries(types.map((k) => [k, db[k].slice()]));
+  for (const [k, input] of changes) {
+    check(types.includes(k));
+    const i = out[k].findIndex((r) => r.uuid === input.uuid),
+      old = out[k][i];
+    const row = {
+      ...input,
+      is_deleted: input.is_deleted ?? 0,
+      deleted_at: input.is_deleted ? old?.deleted_at || now : null,
+      updated_at: now,
+      version: (old?.version || 0) + 1,
+    };
+    if (i < 0) out[k].push(row);
+    else out[k][i] = row;
+  }
+  validate(out);
+  return out;
+}

@@ -1,0 +1,15 @@
+name: Workers
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npx --yes --package typescript@5.8.3 tsc --noEmit --target es2022 --module esnext --allowJs --checkJs apps/workers/index.js packages/contracts/ports.ts
+      - run: npx --yes esbuild@0.25.5 apps/workers/index.js --platform=neutral --format=esm --bundle --outfile=dist/worker.mjs
+      - run: node --check dist/worker.mjs && node --test

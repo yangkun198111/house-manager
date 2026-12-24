@@ -1,1 +1,35 @@
-# house-manager
+# 房管家 House Manager
+
+面向个人房东的离线优先租赁管理工具。当前为 2.0.0-alpha.1 开发版，请使用测试数据。浏览器、本机模拟 API 和 SQLite 可独立运行。原生客户端需先配置 HTTPS API。
+
+## 本机运行
+
+安装 Node.js 24，在仓库根目录执行以下命令，无需安装运行时依赖。
+
+```sh
+node scripts/server.js
+```
+
+打开 [本机首页](http://127.0.0.1:4173/)，注册测试邮箱和至少 8 位密码。默认数据库为根目录的 `local.db`。设置环境变量 `DB_FILE=:memory:` 可运行一次性测试服务。服务仅监听回环地址。`REGISTRATION_CODE` 非空时启用注册码。代码读取进程环境变量，未自动读取 .env。
+
+建议依次试用新增房源、签约、断网收租、联网同步、记录维修、退租以及切换账本。浏览器以 localStorage 保存会话和分区，适合单标签开发验证。请勿在公共设备保存真实租客信息。共享 UI 要求现代浏览器或已更新的 System WebView。
+
+## 检查
+
+```sh
+node scripts/build.js
+node --check dist/app.js
+node --test
+```
+
+浏览器回归需要本地 Chrome 和 Playwright。先用内存数据库启动测试服务，再运行 `node scripts/browser.mjs`，该脚本会注册随机测试账号。CI 另检查 Workers 类型、打包和 iOS 模拟器编译。详见 [.github/workflows](.github/workflows)。
+
+## 目录与交付
+
+- [领域计算](packages/domain/index.js) 处理分、日期、状态和关联约束。
+- [端口](packages/contracts/ports.ts)、[文件格式](packages/contracts/index.js) 和 [迁移](packages/contracts/001.sql) 定义数据边界。
+- [共享 SPA](packages/shared-ui) 由 `node scripts/build.js` 生成到 dist。Web 预览与原生包使用相同产物。
+- [Workers](apps/workers/index.js) 导出 fetch 和 scheduled。将入口打包为 ESM，创建空 D1 数据库，执行 001.sql，绑定名为 DB，并设置每日定时触发器。Web 前后端分域时将 APP_ORIGIN 限定为前端源，原生构建时提供 API_ORIGIN，如 `https://api.example.org`。参考 [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) 和 [Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)。仓库未绑定真实云账户。
+- [Android](apps/android) 需 JDK 17、Gradle 8.11.1、SDK 35。先设置 API_ORIGIN 并生成 dist，再执行 `gradle -p apps/android assembleDebug`。APK 位于 apps/android/app/build/outputs/apk/debug。安装后到设置自检通知与精确闹钟权限。
+- [iOS](apps/ios) 需 macOS、Xcode 与 XcodeGen。生成 dist 后进入 apps/ios 执行 `xcodegen generate`，打开 HouseManager.xcodeproj，设置团队与签名并构建。首次在设置自检时申请通知权限。
+- 阅读 [架构、边界与验收](docs/architecture.md) 和 [迁移与发布说明](docs/release-notes/v2.0.0-alpha.1.md) 后再准备生产发布。

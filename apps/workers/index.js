@@ -1,0 +1,407 @@
+import { types, apply, canManage, check } from "../../packages/domain/index.js";
+import { clean } from "../../packages/contracts/index.js";
+
+const id = () => crypto.randomUUID();
+const bytes = (s) => new TextEncoder().encode(s);
+const hex = (b) =>
+  Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, "0")).join(
+    "",
+  );
+const hash = async (s) => hex(await crypto.subtle.digest("SHA-256", bytes(s)));
+async function derive(password, salt) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    bytes(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  return hex(
+    await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        salt: bytes(salt),
+        iterations: 100000,
+        hash: "SHA-256",
+      },
+      key,
+      256,
+    ),
+  );
+}
+function requireThat(ok, status, message) {
+  if (!ok) throw Object.assign(new Error(message), { status });
+}
+const auth = (ok) => requireThat(ok, 401, "请重新登录");
+const permit = (ok) => requireThat(ok, 403, "账本权限已失效");
+const conflict = () => requireThat(false, 409, "版本冲突，请核对云端数据");
+const selectBooks =
+  "SELECT w.id,w.name,m.role FROM workspaces w JOIN workspace_members m ON w.id=m.workspace_id WHERE m.user_id=? AND m.status=1 ORDER BY w.created_at";
+async function route(request, env) {
+  const now = Date.now(),
+    path = new URL(request.url).pathname;
+  const sql = (q, ...args) =>
+    args.length ? env.DB.prepare(q).bind(...args) : env.DB.prepare(q);
+  const guard = (expr, ...args) =>
+    sql("INSERT INTO guards VALUES((" + expr + "))", ...args);
+  const clear = sql("DELETE FROM guards");
+  const reader = request.body?.getReader(),
+    decoder = new TextDecoder();
+  let raw = "",
+    length = 0;
+  if (reader)
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.length;
+      requireThat(length <= 90000, 413, "操作过大，请拆分");
+      raw += decoder.decode(value, { stream: true });
+    }
+  const b = JSON.parse(raw + decoder.decode() || "{}");
+  const account = String(b.account || "")
+    .trim()
+    .toLowerCase();
+  const access = await hash(
+    request.headers.get("Authorization")?.replace(/^Bearer /, "") || "",
+  );
+  const session = await sql(
+    "SELECT user_id FROM sessions JOIN users ON users.id=user_id WHERE access=? AND expires>? AND users.status=1",
+    access,
+    now,
+  ).first();
+  if (["/api/register", "/api/login", "/api/refresh"].includes(path)) {
+    let uid,
+      steps = [];
+    if (path === "/api/refresh") {
+      const token = await hash(String(b.refresh_token));
+      const old = await sql(
+        "SELECT user_id FROM sessions JOIN users ON users.id=user_id WHERE refresh=? AND renew_until>? AND users.status=1",
+        token,
+        now,
+      ).first();
+      auth(old);
+      uid = old.user_id;
+      steps.push(
+        guard("EXISTS(SELECT 1 FROM sessions WHERE refresh=?)", token),
+        clear,
+        sql("DELETE FROM sessions WHERE refresh=?", token),
+      );
+    } else {
+      check(
+        account.length <= 150 &&
+          /^(?:\+?\d{7,15}|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(account) &&
+          typeof b.password === "string" &&
+          b.password.length >= 8 &&
+          b.password.length <= 128,
+        "请输入手机号或邮箱及 8–128 位密码",
+      );
+      const user = await sql(
+        "SELECT * FROM users WHERE account=?",
+        account,
+      ).first();
+      if (path === "/api/register") {
+        requireThat(
+          !env.REGISTRATION_CODE || b.code === env.REGISTRATION_CODE,
+          400,
+          "注册码错误",
+        );
+        requireThat(!user, 400, "账号已注册");
+        uid = id();
+        const w = id(),
+          salt = id();
+        steps.push(
+          sql(
+            "INSERT INTO users VALUES(?,?,?,?,1,?)",
+            uid,
+            account,
+            await derive(b.password, salt),
+            salt,
+            now,
+          ),
+          sql(
+            "INSERT INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)",
+            w,
+            "我的账本",
+            uid,
+            now,
+          ),
+          sql(
+            "INSERT INTO workspace_members VALUES(?,?,?,1,?)",
+            w,
+            uid,
+            "owner",
+            now,
+          ),
+        );
+      } else {
+        const result = await derive(b.password, user?.salt || id());
+        requireThat(
+          user?.status && user.password_hash === result,
+          401,
+          "账号或密码不正确",
+        );
+        uid = user.id;
+      }
+    }
+    const access_token = id() + id(),
+      refresh_token = id() + id();
+    steps.push(
+      sql(
+        "INSERT INTO sessions VALUES(?,?,?,?,?)",
+        await hash(access_token),
+        await hash(refresh_token),
+        uid,
+        now + 900000,
+        now + 2592000000,
+      ),
+      sql(selectBooks, uid),
+    );
+    const results = await env.DB.batch(steps);
+    return {
+      access_token,
+      refresh_token,
+      account_id: uid,
+      books: results.at(-1).results,
+    };
+  }
+  auth(session);
+  const u = session.user_id;
+  if (path === "/api/logout") {
+    await sql("DELETE FROM sessions WHERE access=?", access).run();
+    return {};
+  }
+  if (path === "/api/books") {
+    if (b.name) {
+      check(typeof b.name === "string" && b.name.trim() && b.name.length <= 40);
+      const w = id();
+      await env.DB.batch([
+        sql(
+          "INSERT INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)",
+          w,
+          b.name,
+          u,
+          now,
+        ),
+        sql(
+          "INSERT INTO workspace_members VALUES(?,?,?,1,?)",
+          w,
+          u,
+          "owner",
+          now,
+        ),
+      ]);
+    }
+    return { books: (await sql(selectBooks, u).all()).results };
+  }
+  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members)$/);
+  check(match);
+  const w = match[1];
+  const member =
+    "SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1";
+  const me = await sql(member, w, u).first();
+  permit(me);
+  if (match[2] === "members") {
+    permit(canManage(me.role, "member"));
+    if (account) {
+      const user = await sql(
+        "SELECT id FROM users WHERE account=? AND status=1",
+        account,
+      ).first();
+      check(
+        user &&
+          user.id !== u &&
+          canManage(me.role, b.role) &&
+          [0, 1].includes(b.status),
+        "账号或角色无效",
+      );
+      await env.DB.batch([
+        guard("(" + member + ") IN ('owner','admin')", w, u),
+        clear,
+        sql(
+          "INSERT INTO workspace_members VALUES(?,?,?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET role=excluded.role,status=excluded.status,updated_at=excluded.updated_at WHERE workspace_members.role!='owner'",
+          w,
+          user.id,
+          b.role,
+          b.status,
+          now,
+        ),
+      ]);
+    }
+    return {
+      members: (
+        await sql(
+          "SELECT account,role,m.status FROM workspace_members m JOIN users ON users.id=m.user_id WHERE workspace_id=? AND (" +
+            member +
+            ") IN ('owner','admin')",
+          w,
+          w,
+          u,
+        ).all()
+      ).results,
+    };
+  }
+  permit(b.account_id === u && b.workspace_id === w);
+  check(
+    Number.isSafeInteger(b.clock) && Math.abs(now - b.clock) < 300000,
+    "请校准设备时间",
+  );
+  const { op, cursor } = b;
+  check(Number.isSafeInteger(cursor) && cursor >= 0);
+  const meta = await sql(
+    "SELECT rev,floor FROM workspaces WHERE id=?",
+    w,
+  ).first();
+  const reset = cursor === 0 || cursor < meta.floor || cursor > meta.rev;
+  const result = await env.DB.batch([
+    sql(member, w, u),
+    sql("SELECT rev,floor FROM workspaces WHERE id=?", w),
+    ...types.map((k) =>
+      sql(
+        "SELECT data FROM " + k + " WHERE workspace_id=? AND rev>?",
+        w,
+        op || reset ? 0 : cursor,
+      ),
+    ),
+  ]);
+  permit(result[0].results.length);
+  const { rev, floor } = result[1].results[0];
+  if (floor !== meta.floor) conflict();
+  const db = Object.fromEntries(
+    types.map((k, i) => [
+      k,
+      result[i + 2].results.map((r) => JSON.parse(r.data)),
+    ]),
+  );
+  if (!op) return { rev, reset, db };
+  permit(op.account_id === u && op.workspace_id === w);
+  check(
+    /^[a-f0-9-]{36}$/.test(op.op_id) &&
+      Array.isArray(op.changes) &&
+      op.changes.length > 0 &&
+      op.changes.length <= 80,
+  );
+  const seen = await sql(
+    "SELECT rev FROM operations WHERE workspace_id=? AND user_id=? AND op_id=?",
+    w,
+    u,
+    op.op_id,
+  ).first();
+  if (seen) return { rev: seen.rev };
+  if (cursor !== rev) conflict();
+  const changes = op.changes.map(([k, r]) => [k, clean(k, r)]);
+  const next = apply(db, changes, now);
+  const batch = [
+    guard(
+      "EXISTS(" + member + ") AND (SELECT rev FROM workspaces WHERE id=?)=?",
+      w,
+      u,
+      w,
+      rev,
+    ),
+    clear,
+    sql("UPDATE workspaces SET rev=rev+1 WHERE id=?", w),
+    sql("INSERT INTO operations VALUES(?,?,?,?)", w, u, op.op_id, rev + 1),
+  ];
+  for (const k of types) {
+    for (const r of next[k]
+      .filter((row) => changes.some(([t, v]) => t === k && row.uuid === v.uuid))
+      .sort(
+        (a, b) => Number(a.status === "active") - Number(b.status === "active"),
+      )) {
+      batch.push(
+        sql(
+          "INSERT INTO " +
+            k +
+            "(workspace_id,uuid,rev,data) VALUES(?,?,?,?) ON CONFLICT(workspace_id,uuid) DO UPDATE SET rev=excluded.rev,data=excluded.data",
+          w,
+          r.uuid,
+          rev + 1,
+          JSON.stringify(r),
+        ),
+      );
+    }
+  }
+  await env.DB.batch(batch);
+  return { rev: rev + 1 };
+}
+export default {
+  async fetch(request, env) {
+    const headers = {
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Headers": "authorization,content-type",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+    };
+    const origin = request.headers.get("origin");
+    if (
+      [
+        "https://appassets.androidplatform.net",
+        "null",
+        env.APP_ORIGIN,
+      ].includes(origin) &&
+      origin
+    )
+      headers["Access-Control-Allow-Origin"] = origin;
+    if (request.method === "OPTIONS") return new Response(null, { headers });
+    try {
+      check(request.method === "POST");
+      return Response.json(await route(request, env), { headers });
+    } catch (e) {
+      const collision = /constraint|guards/i.test(e.message);
+      const status =
+        e.status ||
+        (collision ? 409 : /SQLITE|D1_ERROR/i.test(e.message) ? 500 : 400);
+      return Response.json(
+        {
+          error: e.status
+            ? e.message
+            : collision
+              ? "数据冲突"
+              : status === 500
+                ? "数据库异常"
+                : "请求或关联数据无效",
+        },
+        { status, headers },
+      );
+    }
+  },
+  async scheduled(event, env) {
+    const before = Date.now() - 180 * 86400000;
+    const statements = [
+      env.DB.prepare("DELETE FROM sessions WHERE renew_until<?").bind(
+        Date.now(),
+      ),
+    ];
+    for (const k of [...types].reverse()) {
+      let where = "is_deleted=1 AND deleted_at<?";
+      for (const [parent, child, field] of [
+        ["houses", "contracts", "house_id"],
+        ["houses", "repairs", "house_id"],
+        ["contracts", "rent_records", "contract_id"],
+        ["tenants", "contracts", "tenant_id"],
+      ]) {
+        if (k === parent)
+          where +=
+            " AND NOT EXISTS(SELECT 1 FROM " +
+            child +
+            " c WHERE c.workspace_id=" +
+            k +
+            ".workspace_id AND c." +
+            field +
+            "=" +
+            k +
+            ".uuid)";
+      }
+      statements.push(
+        env.DB.prepare(
+          "UPDATE workspaces SET rev=rev+1,floor=rev+1 WHERE id IN (SELECT workspace_id FROM " +
+            k +
+            " WHERE " +
+            where +
+            ")",
+        ).bind(before),
+        env.DB.prepare("DELETE FROM " + k + " WHERE " + where).bind(before),
+      );
+    }
+    await env.DB.batch(statements);
+  },
+};
