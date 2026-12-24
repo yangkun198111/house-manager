@@ -452,3 +452,26 @@ test("SMTP 配置使用加密连接，支持授权码及 OAuth2", async () => {
     "OAuth2",
   );
 });
+
+test("昵称只影响当前账号，刷新会话后保留，留空恢复默认名", async () => {
+  const { register, call, sync } = fixture();
+  const a = await register("first@example.org"),
+    b = await register("second@example.org");
+  const profile = {
+    nickname: "  林间小屋  ",
+    user_id: b.account_id,
+    account: "second@example.org",
+  };
+  await call("profile", profile, "", 401);
+  await call("profile", { nickname: "a".repeat(25) }, a.access_token, 400);
+  const updated = await call("profile", profile, a.access_token);
+  assert.equal(updated.email, "first@example.org");
+  assert.equal(updated.username, "林间小屋");
+  assert.equal((await sync(a)).username, "林间小屋");
+  assert.equal((await sync(b)).username, "second");
+  const fresh = await call("refresh", a);
+  assert.equal(fresh.username, "林间小屋");
+  assert.equal(fresh.books[0].id, a.workspace_id);
+  const reset = await call("profile", { nickname: "" }, fresh.access_token);
+  assert.equal(reset.username, "first");
+});

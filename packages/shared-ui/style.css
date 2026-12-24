@@ -303,6 +303,28 @@ form .primary {
   width: 100%;
   margin: 15px 0 5px;
 }
+.profile {
+  padding: 14px;
+  background: #f5f7fa;
+  border-radius: 12px;
+}
+.profile > small {
+  margin: 0;
+  color: #526a8c;
+}
+.profile article {
+  margin: 4px 0 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.profile article b {
+  font-size: 18px;
+}
+.profile + p {
+  color: #566980;
+  font-size: 14px;
+}
 .member {
   padding: 14px 0;
   border-bottom: 1px solid #e6edf6;

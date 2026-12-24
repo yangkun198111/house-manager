@@ -84,15 +84,21 @@ try {
   await verify("register", username + "@example.org");
   await click("注册并建账");
   await idle();
-  const accountButton = p.locator('header [data-a="books"]');
+  const accountButton = p.locator('header [data-a="account"]');
   assert.equal(await accountButton.innerText(), username);
   await accountButton.click();
-  await p.getByRole("heading", { name: "切换账本" }).waitFor();
-  assert.equal(
-    await p.locator("dialog article small").first().innerText(),
-    "所有者",
-  );
+  await p.getByRole("heading", { name: "切换账号" }).waitFor();
+  await p.getByText("我的账号", { exact: true }).waitFor();
+  await click("修改昵称");
+  const nickname = "小院管家";
+  await fill("nickname", nickname);
+  await click("保存昵称");
+  await p.locator("dialog").getByText(nickname, { exact: true }).waitFor();
   await click("关闭");
+  assert.equal(await accountButton.innerText(), nickname);
+  await p.reload();
+  await idle();
+  assert.equal(await accountButton.innerText(), nickname);
   await p.context().setOffline(true);
   await click("＋ 新增房源");
   await fill("name", "测试房源");
@@ -116,7 +122,7 @@ try {
   await p.reload();
   await idle();
   await click("维修");
-  assert.equal(await accountButton.innerText(), username);
+  assert.equal(await accountButton.innerText(), nickname);
   await click("添加维修");
   await fill("item", "门锁");
   await fill("cost", "33.01");
@@ -124,7 +130,7 @@ try {
   await click("待同步 1");
   await idle();
   await click("收租");
-  assert.equal(await accountButton.innerText(), username);
+  assert.equal(await accountButton.innerText(), nickname);
   assert.equal(await pay.count(), 0);
   await click("退租");
   await click("结清并释放房源");
@@ -138,20 +144,28 @@ try {
     390,
   );
   await click("设置");
-  assert.equal(await accountButton.innerText(), username);
+  assert.equal(await accountButton.innerText(), nickname);
   assert.doesNotMatch(
     await p.locator("main").innerText(),
     /[a-f0-9]{8}-[a-f0-9]{4}-/,
   );
-  await click("切换");
+  await click("管理账本");
+  await p.getByRole("heading", { name: "管理账本" }).waitFor();
+  assert.equal(
+    await p.locator("dialog article small").first().innerText(),
+    "所有者",
+  );
   await fill("name", "二号");
   await click("创建账本");
   await p.getByRole("heading", { name: "资产总览" }).waitFor();
   await idle();
   assert.equal(await p.getByText("测试房源").count(), 0);
-  assert.equal(await accountButton.innerText(), username);
+  assert.equal(await accountButton.innerText(), nickname);
   await click("设置");
-  await click("退出并切换账号");
+  await click("切换账号");
+  await click("使用其他账号登录");
+  await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
+  assert.equal(await p.locator('[name="account"]').inputValue(), "");
   await click("注册新账号");
   await fill("account", "second@example.org");
   await fill("password", password);

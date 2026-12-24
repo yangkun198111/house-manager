@@ -204,6 +204,47 @@ async function requestCode() {
     updateSendButton();
   }
 }
+function accountPanel() {
+  const pending = state.queue.length;
+  const description = pending
+    ? "当前账本有 " +
+      pending +
+      " 条待同步操作，切换后仍保存在本机，重新登录原账号后继续同步。"
+    : "切换后将退出当前账号，请用另一个邮箱登录。";
+  dialog(
+    "切换账号",
+    '<section class="profile"><small>我的账号</small>' +
+      row(
+        esc(session.username || "…"),
+        esc(session.email || ""),
+        button("rename", "修改昵称"),
+      ) +
+      "</section><p>" +
+      description +
+      "</p>" +
+      primary("logout", "使用其他账号登录"),
+  );
+}
+function renameProfile() {
+  dialog(
+    "修改昵称",
+    '<label>我的账号<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
+      esc(session.nickname ?? session.username ?? "") +
+      '" placeholder="输入昵称"></label>' +
+      "<small>最多 24 个字符。留空保存可恢复默认用户名，登录邮箱保持不变。</small>",
+    async ({ nickname }) => {
+      const current = session;
+      const profile = await post("profile", { nickname: nickname.trim() });
+      if (current !== session) return;
+      Object.assign(current, profile);
+      await storage.set("session", current);
+      if (current !== session) return;
+      render();
+      accountPanel();
+    },
+    "保存昵称",
+  );
+}
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
@@ -269,6 +310,10 @@ async function act(a, id) {
           )
           .join("") || blank("回收站为空"),
       );
+    case "account":
+      return accountPanel();
+    case "rename":
+      return renameProfile();
     case "books": {
       if (navigator.onLine)
         try {
@@ -280,7 +325,7 @@ async function act(a, id) {
           if (!(e instanceof TypeError)) throw e;
         }
       return dialog(
-        "切换账本",
+        "管理账本",
         session.books
           .map((w) =>
             row(
@@ -387,6 +432,7 @@ async function act(a, id) {
       );
     case "logout": {
       const token = session.access_token;
+      sessionStorage.removeItem("draft");
       await switchTo(null);
       fetch(API + "/api/logout", {
         method: "POST",

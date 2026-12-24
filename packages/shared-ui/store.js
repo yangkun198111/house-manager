@@ -203,12 +203,20 @@ async function sync() {
       await save({ ...state, queue, cursor: rev });
       if (turn !== epoch) return;
     }
-    const { db, rev, reset, username, membership } = await send();
+    const before = session.username;
+    const { db, rev, reset, username, nickname, email, membership } =
+      await send();
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
-    if (username && username !== session.username) {
-      session.username = username;
+    if (
+      username &&
+      session.username === before &&
+      (username !== session.username ||
+        nickname !== session.nickname ||
+        email !== session.email)
+    ) {
+      Object.assign(session, { username, nickname, email });
       await storage.set("session", session);
       if (turn !== epoch) return;
     }

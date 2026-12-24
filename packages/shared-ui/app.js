@@ -111,7 +111,7 @@ function city() {
 function render() {
   if (!session) return authView();
   const switcherLabel = esc(session.username || "…");
-  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", switcherLabel)}</header>
+  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("account", switcherLabel)}</header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
@@ -253,7 +253,7 @@ function settings() {
     row(
       esc(book.name) + " · " + roles[book.role],
       "我的权限 · " + permissionSummary(book),
-      button("books", "切换"),
+      button("books", "管理账本"),
     ) +
     row(
       "同步与权限",
@@ -293,7 +293,7 @@ function settings() {
       native ? "系统通知 · 隐藏明细" : "浏览器仅提供应用内提醒",
       button("permissions", "自检"),
     ) +
-    button("logout", "退出并切换账号", "", "alert")
+    button("account", "切换账号", "", "alert")
   );
 }
 function input(name, label, value = "", type = "text", required = true) {

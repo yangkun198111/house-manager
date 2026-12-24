@@ -33,6 +33,16 @@ export function database(path = ":memory:") {
         "PRAGMA user_version=3;COMMIT;",
     );
   }
+  if (db.prepare("PRAGMA user_version").get().user_version === 3) {
+    db.exec(
+      "BEGIN;" +
+        readFileSync(
+          new URL("../packages/contracts/004.sql", import.meta.url),
+          "utf8",
+        ) +
+        "PRAGMA user_version=4;COMMIT;",
+    );
+  }
   return {
     db,
     prepare(q) {

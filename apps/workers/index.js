@@ -44,6 +44,14 @@ function requireThat(ok, status, message) {
 const auth = (ok) => requireThat(ok, 401, "请重新登录");
 const permit = (ok) => requireThat(ok, 403, "账本权限已失效");
 const conflict = () => requireThat(false, 409, "版本冲突，请核对云端数据");
+function accountProfile({ account, nickname }) {
+  const email = account.includes("@") ? account : "";
+  return {
+    email,
+    nickname: nickname || "",
+    username: nickname || email.split("@")[0] || "旧账号",
+  };
+}
 const selectBooks =
   "SELECT w.id,w.name,m.role,m.rights FROM workspaces w JOIN workspace_members m ON w.id=m.workspace_id WHERE m.user_id=? AND m.status=1 ORDER BY w.created_at";
 async function route(request, env) {
@@ -177,7 +185,7 @@ async function route(request, env) {
     request.headers.get("Authorization")?.replace(/^Bearer /, "") || "",
   );
   const session = await sql(
-    "SELECT user_id,users.account FROM sessions JOIN users ON users.id=user_id WHERE access=? AND expires>? AND users.status=1",
+    "SELECT user_id,users.account,users.nickname FROM sessions JOIN users ON users.id=user_id WHERE access=? AND expires>? AND users.status=1",
     access,
     now,
   ).first();
@@ -252,6 +260,7 @@ async function route(request, env) {
         now + 900000,
         now + 2592000000,
       ),
+      sql("SELECT account,nickname FROM users WHERE id=?", uid),
       sql(selectBooks, uid),
     );
     const results = await env.DB.batch(steps);
@@ -259,12 +268,29 @@ async function route(request, env) {
       access_token,
       refresh_token,
       account_id: uid,
-      ...(path !== "/api/refresh" ? { username: account.split("@")[0] } : {}),
+      ...accountProfile(results.at(-2).results[0]),
       books: results.at(-1).results,
     };
   }
   auth(session);
   const u = session.user_id;
+  if (path === "/api/profile") {
+    requireThat(typeof b.nickname === "string", 400, "请填写昵称");
+    const nickname = b.nickname.trim();
+    requireThat(
+      nickname.length <= 24 &&
+        !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(nickname),
+      400,
+      "昵称最多 24 个字符，不能包含控制字符",
+    );
+    const profile = await sql(
+      "UPDATE users SET nickname=? WHERE id=? AND status=1 RETURNING account,nickname",
+      nickname,
+      u,
+    ).first();
+    auth(profile);
+    return accountProfile(profile);
+  }
   if (path === "/api/logout") {
     await sql("DELETE FROM sessions WHERE access=?", access).run();
     return {};
@@ -398,9 +424,7 @@ async function route(request, env) {
     ]),
   );
   if (!op) {
-    const account = session.account;
-    const username = account.includes("@") ? account.split("@")[0] : "旧账号";
-    return { rev, reset, db, username, membership };
+    return { rev, reset, db, ...accountProfile(session), membership };
   }
   permit(op.account_id === u && op.workspace_id === w);
   check(
