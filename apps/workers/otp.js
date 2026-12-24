@@ -71,6 +71,7 @@ export async function sendCode(env, sql, account, address, purpose, ip) {
   return { sent: true, retry_after: 60, expires_in: 300 };
 }
 export async function verifyCode(env, sql, account, address, purpose, code) {
+  if (!code) fail(400, "请刷新登录或注册页面，发送并填写邮箱验证码");
   if (typeof code !== "string" || !/^\d{6}$/.test(code)) invalid();
   const key = await digest(env, ["account", account, address, purpose]);
   const row = await sql(

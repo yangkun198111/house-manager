@@ -56,6 +56,15 @@ try {
     await p.getByText(/秒后重发/).waitFor();
     await fill("otp", msg.code);
   };
+  await p.getByLabel("邮箱验证码").waitFor();
+  await p.getByRole("button", { name: "发送验证码" }).waitFor();
+  await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await p.context().setOffline(true);
+  await p.reload();
+  await p.getByLabel("邮箱验证码").waitFor();
+  await p.getByRole("button", { name: "发送验证码" }).waitFor();
+  await p.context().setOffline(false);
+  await p.reload();
   await click("注册新账号");
   const username = "owner" + Date.now();
   await fill("account", username + "@example.org");
