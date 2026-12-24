@@ -32,6 +32,10 @@ if (
 ) {
   env.deliver = await smtpDelivery(process.env);
 }
+const localSender =
+  process.platform === "win32" && !env.deliver && !env.RESEND_API_KEY
+    ? await (await import("./windows-mail.js")).loadLocalSender()
+    : null;
 const purge = () => worker.scheduled(null, { DB }).catch(console.error);
 await purge();
 setInterval(purge, 86400000).unref();
@@ -40,6 +44,20 @@ createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname.startsWith("/api/")) {
+      let context = env;
+      if (localSender && url.pathname === "/api/send-code") {
+        try {
+          context = { ...env, deliver: await localSender() };
+        } catch {
+          res.writeHead(503, {
+            "Content-Type": "application/json; charset=utf-8",
+          });
+          res.end(
+            JSON.stringify({ error: "发件凭据不可用，请重新配置发件邮箱" }),
+          );
+          return;
+        }
+      }
       const r = await worker.fetch(
         new Request(url, {
           method: req.method,
@@ -48,7 +66,7 @@ createServer(async (req, res) => {
             ? { body: Readable.toWeb(req), duplex: "half" }
             : {}),
         }),
-        env,
+        context,
       );
       res.writeHead(r.status, Object.fromEntries(r.headers));
       res.end(await r.text());

@@ -2,6 +2,12 @@
 
 手机号是登录标识，系统只验证邮箱的控制权，不核验 SIM 卡归属。QQ、163、Gmail、Hotmail 以及其他正常邮箱都能作为收件地址。服务端只需要一个发件通道。
 
+## Windows 本机发件窗口
+
+安装 Node.js 和依赖后，在项目根目录使用 PowerShell 7 运行 `pwsh -NoProfile -File scripts/setup-mail.ps1`。输入发件地址及授权码，点击“验证并保存”。窗口会检查 SMTP 登录，验证成功再保存到受 Windows 当前用户保护的 .env.smtp.dpapi。不会发送测试邮件。下次请求验证码时自动读取。已有环境变量或 .env 中的 SMTP、Resend 配置优先。仍需配置 OTP_SECRET。
+
+QQ、163 使用 SMTP 授权码。Gmail 使用应用密码。Hotmail 和 Outlook 使用具备 SMTP.Send 权限的 OAuth2 访问令牌，需要在过期后更新。不要提交授权码或使用邮箱网页登录密码。
+
 ## 本机设置
 
 1. 安装 Node.js 24 和 npm，在项目根目录执行 `npm ci`。如果项目里还没有 .env，复制 .env.example 为 .env。不要覆盖已有配置。
