@@ -43,7 +43,12 @@ export async function deliver(env, address, purpose, code) {
 }
 
 export function mailContent(purpose, code) {
-  const action = purpose === "register" ? "注册" : "登录";
+  const action =
+    purpose === "register"
+      ? "注册"
+      : purpose === "migrate"
+        ? "迁移邮箱"
+        : "登录";
   return {
     subject: "房管家" + action + "验证码",
     text:

@@ -42,7 +42,7 @@ function memberEditor(m) {
     m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
   const identity = existing
     ? "<b>" + esc(m.account) + "</b>"
-    : input("account", "已注册的手机号或邮箱");
+    : input("account", "已注册的邮箱", "", "email");
   const options = permissionKeys
     .map(
       (k) =>
@@ -149,17 +149,6 @@ async function members() {
         .join(""),
   );
 }
-function bindingField(form, force = false) {
-  const field = form.elements.email;
-  const show =
-    force ||
-    (form.dataset.register === "true" &&
-      /^\+?\d+$/.test(form.elements.account.value.trim()));
-  field.parentElement.hidden = !show;
-  field.disabled = !show;
-  field.required = show;
-  if (!show) field.value = "";
-}
 const resendTimes = new Map();
 let otpTimer;
 function updateSendButton() {
@@ -178,8 +167,9 @@ async function requestCode() {
   const form = document.querySelector("#auth");
   const account = form.elements.account.value.trim().toLowerCase();
   const btn = form.querySelector("[data-a=sendCode]");
-  if (!account) return form.elements.account.reportValidity();
-  if (btn.disabled || !form.elements.email.reportValidity()) return;
+  if (btn.disabled || !form.elements.account.reportValidity()) return;
+  const migrate = form.dataset.migrate === "true";
+  if (migrate && !form.elements.legacy.reportValidity()) return;
   const purpose = form.dataset.register === "true" ? "register" : "login";
   btn.disabled = true;
   form.elements.otp.value = "";
@@ -187,12 +177,12 @@ async function requestCode() {
   btn.textContent = "发送中…";
   try {
     const result = await post(
-      "send-code",
+      migrate ? "migrate-email-code" : "send-code",
       {
         account,
         purpose,
         code: form.elements.code?.value,
-        email: form.elements.email.value,
+        legacy: form.elements.legacy?.value,
         password:
           purpose === "login" ? form.elements.password.value : undefined,
       },
@@ -207,10 +197,6 @@ async function requestCode() {
       notify("验证邮件已发送，5 分钟内有效");
     }
   } catch (e) {
-    if (form.isConnected && e.status === 428) {
-      bindingField(form, true);
-      form.elements.email.focus();
-    }
     if (form.isConnected)
       notify(e instanceof TypeError ? "无法发送，请检查网络" : e.message);
   } finally {
@@ -221,7 +207,10 @@ async function requestCode() {
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
-  if (a === "login" || a === "register") return authView(a === "register");
+  if (a === "login" || a === "register") {
+    if (location.hash === "#migrate-email") location.hash = "";
+    return authView(a === "register");
+  }
   if (!session) return;
   const db = state.db;
   switch (a) {
@@ -296,7 +285,7 @@ async function act(a, id) {
           .map((w) =>
             row(
               esc(w.name),
-              roles[w.role] + " · " + w.id.slice(0, 5),
+              roles[w.role],
               button(
                 "switch",
                 w.id === scope.workspace_id ? "当前" : "切换",
@@ -412,7 +401,6 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("input", (e) => {
   if (e.target.name === "account" && e.target.form?.id === "auth") {
-    bindingField(e.target.form);
     e.target.form.elements.otp.value = "";
     updateSendButton();
   }
@@ -433,6 +421,14 @@ document.addEventListener("submit", async (e) => {
   const btn = e.target.querySelector(".primary");
   btn.disabled = true;
   try {
+    if (e.target.dataset.migrate === "true") {
+      await post("migrate-email", v, false);
+      sessionStorage.setItem("draft", v.account);
+      location.hash = "";
+      authView();
+      notify("迁移成功，请使用邮箱登录");
+      return;
+    }
     const result = await post(register ? "register" : "login", v, false);
     sessionStorage.removeItem("draft");
     await switchTo(result);
@@ -448,6 +444,9 @@ document.addEventListener("submit", async (e) => {
   } finally {
     btn.disabled = false;
   }
+});
+window.addEventListener("hashchange", () => {
+  if (!session) authView();
 });
 storage
   .get("session")

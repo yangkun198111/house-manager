@@ -70,13 +70,68 @@ async function route(request, env) {
   const account = String(b.account || "")
     .trim()
     .toLowerCase();
-  const verificationEmail = async (purpose) => {
+  // Legacy conversion is separate from sign-in and never issues a session.
+  if (path === "/api/migrate-email-code" || path === "/api/migrate-email") {
+    const legacy = String(b.legacy || "").trim();
     requireThat(
-      account.length <= 150 &&
-        (/^\+?\d{7,15}$/.test(account) || validEmail(account)),
+      /^\+?\d{7,15}$/.test(legacy) &&
+        validEmail(account) &&
+        typeof b.password === "string" &&
+        b.password.length >= 8 &&
+        b.password.length <= 128,
       400,
-      "请填写有效的手机号或邮箱",
+      "请填写原账号、原密码和有效邮箱",
     );
+    const user = await sql(
+      "SELECT * FROM users WHERE account=? AND status=1",
+      legacy,
+    ).first();
+    const result = await derive(b.password, user?.salt || id());
+    requireThat(
+      user && user.password_hash === result,
+      401,
+      "原账号或密码不正确",
+    );
+    requireThat(
+      !user.verification_email || user.verification_email === account,
+      400,
+      "请使用此前绑定的邮箱",
+    );
+    requireThat(
+      !(await sql("SELECT 1 FROM users WHERE account=?", account).first()),
+      409,
+      "邮箱已注册，请勿合并不同账号",
+    );
+    if (path.endsWith("-code"))
+      return sendCode(
+        env,
+        sql,
+        user.id,
+        account,
+        "migrate",
+        request.headers.get("CF-Connecting-IP") || "local",
+      );
+    await verifyCode(env, sql, user.id, account, "migrate", b.otp);
+    await env.DB.batch([
+      guard(
+        "EXISTS(SELECT 1 FROM users WHERE id=? AND account=? AND status=1 AND (verification_email IS NULL OR verification_email=?))",
+        user.id,
+        legacy,
+        account,
+      ),
+      clear,
+      sql(
+        "UPDATE users SET account=?,verification_email=? WHERE id=?",
+        account,
+        account,
+        user.id,
+      ),
+      sql("DELETE FROM sessions WHERE user_id=?", user.id),
+    ]);
+    return { migrated: true };
+  }
+  const verificationEmail = async (purpose) => {
+    requireThat(validEmail(account), 400, "请填写有效邮箱");
     const login = purpose === "login";
     requireThat(login || purpose === "register", 400, "无效的验证码用途");
     const user = await sql(
@@ -105,14 +160,7 @@ async function route(request, env) {
       );
       requireThat(!user, 400, "账号已注册");
     }
-    const address = account.includes("@")
-      ? account
-      : user?.verification_email ||
-        String(b.email || "")
-          .trim()
-          .toLowerCase();
-    requireThat(validEmail(address), 428, "请填写用于接收验证码的绑定邮箱");
-    return { address, user };
+    return { address: account, user };
   };
   if (path === "/api/send-code") {
     const { address } = await verificationEmail(b.purpose);
@@ -152,12 +200,11 @@ async function route(request, env) {
       );
     } else {
       check(
-        account.length <= 150 &&
-          /^(?:\+?\d{7,15}|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(account) &&
+        validEmail(account) &&
           typeof b.password === "string" &&
           b.password.length >= 8 &&
           b.password.length <= 128,
-        "请输入手机号或邮箱及 8–128 位密码",
+        "请输入邮箱及 8–128 位密码",
       );
       const { address, user } = await verificationEmail(path.slice(5));
       await verifyCode(env, sql, account, address, path.slice(5), b.otp);
@@ -191,20 +238,6 @@ async function route(request, env) {
           ),
         );
       } else {
-        if (!user.verification_email) {
-          steps.push(
-            guard(
-              "EXISTS(SELECT 1 FROM users WHERE id=? AND verification_email IS NULL AND status=1)",
-              user.id,
-            ),
-            clear,
-            sql(
-              "UPDATE users SET verification_email=? WHERE id=?",
-              address,
-              user.id,
-            ),
-          );
-        }
         uid = user.id;
       }
     }
@@ -226,6 +259,7 @@ async function route(request, env) {
       access_token,
       refresh_token,
       account_id: uid,
+      ...(path !== "/api/refresh" ? { username: account.split("@")[0] } : {}),
       books: results.at(-1).results,
     };
   }
@@ -285,6 +319,7 @@ async function route(request, env) {
         user.id,
       ).first();
       permit(old?.role !== "owner");
+      check(old || validEmail(account), "请使用已注册的邮箱添加成员");
       requireThat(
         !b.createOnly || !old,
         409,
@@ -364,9 +399,7 @@ async function route(request, env) {
   );
   if (!op) {
     const account = session.account;
-    const username = account.includes("@")
-      ? account.split("@")[0]
-      : "****" + account.slice(-4);
+    const username = account.includes("@") ? account.split("@")[0] : "旧账号";
     return { rev, reset, db, username, membership };
   }
   permit(op.account_id === u && op.workspace_id === w);

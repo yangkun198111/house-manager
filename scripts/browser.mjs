@@ -56,6 +56,16 @@ try {
     await p.getByText(/秒后重发/).waitFor();
     await fill("otp", msg.code);
   };
+  await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
+  assert.equal(await p.getByLabel("邮箱地址").getAttribute("type"), "email");
+  assert.equal(await p.getByText(/手机号|绑定邮箱/).count(), 0);
+  await fill("account", "13800000000");
+  assert.equal(
+    await p
+      .locator("input[name=account]")
+      .evaluate((el) => el.validity.typeMismatch),
+    true,
+  );
   await p.getByLabel("邮箱验证码").waitFor();
   await p.getByRole("button", { name: "发送验证码" }).waitFor();
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -66,6 +76,7 @@ try {
   await p.context().setOffline(false);
   await p.reload();
   await click("注册新账号");
+  await p.getByRole("heading", { name: "邮箱注册" }).waitFor();
   const username = "owner" + Date.now();
   await fill("account", username + "@example.org");
   const password = crypto.randomUUID();
@@ -77,6 +88,10 @@ try {
   assert.equal(await accountButton.innerText(), username);
   await accountButton.click();
   await p.getByRole("heading", { name: "切换账本" }).waitFor();
+  assert.equal(
+    await p.locator("dialog article small").first().innerText(),
+    "所有者",
+  );
   await click("关闭");
   await p.context().setOffline(true);
   await click("＋ 新增房源");
@@ -101,6 +116,7 @@ try {
   await p.reload();
   await idle();
   await click("维修");
+  assert.equal(await accountButton.innerText(), username);
   await click("添加维修");
   await fill("item", "门锁");
   await fill("cost", "33.01");
@@ -108,6 +124,7 @@ try {
   await click("待同步 1");
   await idle();
   await click("收租");
+  assert.equal(await accountButton.innerText(), username);
   assert.equal(await pay.count(), 0);
   await click("退租");
   await click("结清并释放房源");
@@ -121,6 +138,11 @@ try {
     390,
   );
   await click("设置");
+  assert.equal(await accountButton.innerText(), username);
+  assert.doesNotMatch(
+    await p.locator("main").innerText(),
+    /[a-f0-9]{8}-[a-f0-9]{4}-/,
+  );
   await click("切换");
   await fill("name", "二号");
   await click("创建账本");
@@ -131,13 +153,12 @@ try {
   await click("设置");
   await click("退出并切换账号");
   await click("注册新账号");
-  await fill("account", "13800000000");
+  await fill("account", "second@example.org");
   await fill("password", password);
-  await fill("email", "phone@example.org");
-  await verify("register", "phone@example.org");
+  await verify("register", "second@example.org");
   await click("注册并建账");
   await idle();
-  assert.equal(await accountButton.innerText(), "****0000");
+  assert.equal(await accountButton.innerText(), "second");
 
   await click("设置");
   await click("管理");

@@ -76,19 +76,21 @@ function statusText() {
         (state.queue.length ? "待同步 " + state.queue.length : "已同步");
 }
 function authView(register = false) {
+  const migrate = !register && location.hash === "#migrate-email";
+  const draft = sessionStorage.getItem("draft") || "";
+  if (!draft.includes("@")) sessionStorage.removeItem("draft");
   main.innerHTML = `<section class="login"><div class="brand">${icon(4)} 房管家</div>
  <div class="hero"><h1>${register ? "创建你的账本" : "管理我的房源"}</h1><p>房屋档案 · 租金流水 · 到期提醒</p>${city()}</div>
- <form id="auth" data-register="${register}"><h2>${register ? "注册账号" : "账号登录"}</h2>
- ${input("account", "手机号或邮箱", sessionStorage.getItem("draft") || "")}
- <label id="binding" hidden>绑定邮箱<input type="email" name="email" autocomplete="email" disabled placeholder="用于接收登录验证码"></label>
+ <form id="auth" data-register="${register}" data-migrate="${migrate}"><h2>${migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
+ ${migrate ? "<small>验证后保留原账本，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
+ <label>邮箱地址<input name="account" type="email" autocomplete="username" required maxlength="150" placeholder="请输入邮箱地址" value="${esc(draft.includes("@") ? draft : "")}"></label>
  ${input("password", "密码（至少 8 位）", "", "password")}
  ${register ? input("code", "邀请码（受邀注册时填写）", "", "text", false) : ""}
  <label for="otp">邮箱验证码</label>
  <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
  ${button("sendCode", "发送验证码")}</div>
- <button class="primary">${register ? "注册并建账" : "登录"}</button>
- ${button(register ? "login" : "register", register ? "返回登录" : "注册新账号")}</form></section>`;
-  bindingField(document.querySelector("#auth"));
+ <button class="primary">${migrate ? "确认迁移" : register ? "注册并建账" : "登录"}</button>
+ ${button(register || migrate ? "login" : "register", register || migrate ? "返回登录" : "注册新账号")}</form></section>`;
   updateSendButton();
 }
 function city() {
@@ -108,15 +110,7 @@ function city() {
 }
 function render() {
   if (!session) return authView();
-  const book = session.books.find((w) => w.id === scope.workspace_id);
-  const identity =
-    book.role === "owner" && session.username
-      ? esc(session.username)
-      : roles[book.role];
-  const switcherLabel =
-    page === 0
-      ? esc(session.username || "…")
-      : esc(book.name) + " · " + identity + " · " + book.id.slice(0, 5) + " ⌄";
+  const switcherLabel = esc(session.username || "…");
   main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("books", switcherLabel)}</header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
@@ -258,7 +252,7 @@ function settings() {
   return (
     row(
       esc(book.name) + " · " + roles[book.role],
-      "我的权限 · " + permissionSummary(book) + "<br>账本 " + book.id,
+      "我的权限 · " + permissionSummary(book),
       button("books", "切换"),
     ) +
     row(

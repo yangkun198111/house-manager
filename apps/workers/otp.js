@@ -22,7 +22,10 @@ async function digest(env, values) {
   ).join("");
 }
 export async function sendCode(env, sql, account, address, purpose, ip) {
-  if (!validEmail(address) || !["login", "register"].includes(purpose))
+  if (
+    !validEmail(address) ||
+    !["login", "register", "migrate"].includes(purpose)
+  )
     fail(400, "请填写有效邮箱");
   if (!configured(env)) fail(503, "邮件验证码服务尚未配置");
   const target = await digest(env, ["destination", address]);

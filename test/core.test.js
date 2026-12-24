@@ -323,34 +323,71 @@ test("QQ、163、Gmail、Hotmail 均可接收邮件，响应不包含验证码",
     await call("send-code", { account, purpose: "register" }, "", 429);
   }
 });
-test("旧手机首次验证后固定收件地址，登录验证码只能用一次", async () => {
-  const { call, DB, messages } = fixture();
-  const account = "13800000000",
-    email = "bound@qq.com",
-    password = "password123";
-  const signup = { account, email, password, purpose: "register" };
-  await call("send-code", signup);
-  await call("register", { ...signup, otp: messages.at(-1).code });
-  DB.db.exec(
-    "UPDATE users SET verification_email=NULL;UPDATE otp_requests SET created_at=created_at-61000",
-  );
+test("只允许邮箱注册、发码和登录，登录验证码不可重复使用", async () => {
+  const { call, DB, messages, register } = fixture();
+  const password = "dummy-password",
+    phone = "13800000000",
+    account = "owner@example.org";
+  for (const purpose of ["register", "login"]) {
+    await call(
+      "send-code",
+      { purpose, account: phone, password, email: account },
+      "",
+      400,
+    );
+    await call(purpose, { account: phone, password, otp: "123456" }, "", 400);
+  }
+  assert.equal(messages.length, 0);
+  const first = await register(account);
+  DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
   const login = { account, password, purpose: "login" };
-  await call("send-code", login, "", 428);
+  await call("send-code", { ...login, password: "incorrect" }, "", 401);
+  await call("send-code", { ...login, email: "other@example.org" });
+  assert.equal(messages.at(-1).address, account);
+  const otp = messages.at(-1).code;
+  const session = await call("login", { ...login, otp });
+  assert.equal(session.account_id, first.account_id);
+  assert.equal(session.username, "owner");
+  await call("login", { ...login, otp }, "", 400);
+});
+test("旧账号迁移需原密码与新邮箱验证码，保留原账号和账本", async () => {
+  const { register, call, messages, DB } = fixture();
+  const previous = await register("previous@example.org");
+  const legacy = "13800000000",
+    account = "new@example.org",
+    password = "dummy-password";
+  DB.db
+    .prepare("UPDATE users SET account=?,verification_email=NULL WHERE id=?")
+    .run(legacy, previous.account_id);
+  const data = { legacy, account, password };
   await call(
-    "send-code",
-    { ...login, email, password: "bad-password" },
+    "migrate-email-code",
+    { ...data, password: "wrong-pass" },
     "",
     401,
   );
-  await call("send-code", { ...login, email });
+  await call("migrate-email-code", data);
   const otp = messages.at(-1).code;
-  await call("login", { ...login, email: "other@example.org", otp }, "", 400);
-  await call("login", { ...login, email, otp });
-  await call("login", { ...login, otp }, "", 400);
+  assert.equal(messages.at(-1).purpose, "migrate");
+  await call(
+    "migrate-email",
+    { ...data, account: "other@example.org", otp },
+    "",
+    400,
+  );
+  assert.deepEqual(await call("migrate-email", { ...data, otp }), {
+    migrated: true,
+  });
+  await call("books", {}, previous.access_token, 401);
   DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
-  await call("send-code", { ...login, email: "other@example.org" });
-  assert.equal(messages.at(-1).address, email);
-  await call("login", { ...login, otp: messages.at(-1).code });
+  await call("send-code", { account, password, purpose: "login" });
+  const current = await call("login", {
+    account,
+    password,
+    otp: messages.at(-1).code,
+  });
+  assert.equal(current.account_id, previous.account_id);
+  assert.equal(current.books[0].id, previous.workspace_id);
 });
 test("错误五次、过期、跨账号和未配置发信均拒绝", async () => {
   const { call, DB, issue, env } = fixture();
