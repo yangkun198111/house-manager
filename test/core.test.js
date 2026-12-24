@@ -475,3 +475,43 @@ test("昵称只影响当前账号，刷新会话后保留，留空恢复默认�
   const reset = await call("profile", { nickname: "" }, fresh.access_token);
   assert.equal(reset.username, "first");
 });
+
+test("账本名与昵称独立同步，只有所有者能改账本名称", async () => {
+  const { register, sync, call } = fixture();
+  const owner = await register("owner@example.org"),
+    guest = await register("guest@example.org");
+  const shared = { ...guest, workspace_id: owner.workspace_id };
+  const change = { renameId: owner.workspace_id, name: " 南巷公寓 " };
+  const endpoint = owner.workspace_id + "/members";
+  await call("profile", { nickname: "小院管家" }, owner.access_token);
+  await call("profile", { nickname: "维修师傅" }, guest.access_token);
+  for (const role of ["member", "admin"]) {
+    const { members } = await call(
+      endpoint,
+      { account: "guest@example.org", role, status: 1 },
+      owner.access_token,
+    );
+    assert.equal(
+      members.find((r) => r.user_id === guest.account_id).nickname,
+      "维修师傅",
+    );
+    await call("books", change, guest.access_token, 403);
+  }
+  const before = await sync(shared);
+  const sharedBook = before.books.find((w) => w.id === owner.workspace_id);
+  assert.equal(sharedBook.ownerNickname, "小院管家");
+  assert.equal(before.username, "维修师傅");
+  assert.equal(sharedBook.name, "我的账本");
+  await call("books", { ...change, name: "   " }, owner.access_token, 400);
+  const result = await call("books", change, owner.access_token);
+  assert.equal(result.books.length, 1);
+  assert.equal(result.books[0].name, "南巷公寓");
+  assert.equal(result.profile.username, "小院管家");
+  await call("profile", { nickname: "新昵称" }, owner.access_token);
+  const after = await sync(shared);
+  const book = after.books.find((w) => w.id === owner.workspace_id);
+  assert.equal(book.name, "南巷公寓");
+  assert.equal(book.ownerNickname, "新昵称");
+  assert.equal(after.rev, before.rev);
+  assert.equal((await call("refresh", owner)).books[0].name, "南巷公寓");
+});

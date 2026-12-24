@@ -52,8 +52,10 @@ function accountProfile({ account, nickname }) {
     username: nickname || email.split("@")[0] || "旧账号",
   };
 }
-const selectBooks =
-  "SELECT w.id,w.name,m.role,m.rights FROM workspaces w JOIN workspace_members m ON w.id=m.workspace_id WHERE m.user_id=? AND m.status=1 ORDER BY w.created_at";
+const selectBooks = `SELECT w.id,w.name,m.role,m.rights,owner.nickname AS ownerNickname
+  FROM workspaces w JOIN workspace_members m ON w.id=m.workspace_id
+  JOIN users owner ON owner.id=w.owner_id
+  WHERE m.user_id=? AND m.status=1 ORDER BY w.created_at,w.id`;
 async function route(request, env) {
   const now = Date.now(),
     path = new URL(request.url).pathname;
@@ -296,27 +298,54 @@ async function route(request, env) {
     return {};
   }
   if (path === "/api/books") {
-    if (b.name) {
-      check(typeof b.name === "string" && b.name.trim() && b.name.length <= 40);
-      const w = id();
-      await env.DB.batch([
-        sql(
-          "INSERT INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)",
-          w,
-          b.name,
+    let createdId;
+    if (b.renameId !== undefined || b.name !== undefined) {
+      const name = typeof b.name === "string" ? b.name.trim() : "";
+      requireThat(
+        name.length > 0 &&
+          name.length <= 40 &&
+          !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name),
+        400,
+        "请填写 1–40 个字符的账本名",
+      );
+      if (b.renameId !== undefined) {
+        requireThat(typeof b.renameId === "string", 400, "请选择账本");
+        const updated = await sql(
+          `UPDATE workspaces SET name=? WHERE id=? AND owner_id=?
+          AND EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=workspaces.id
+          AND user_id=? AND role='owner' AND status=1) RETURNING id`,
+          name,
+          b.renameId,
           u,
-          now,
-        ),
-        sql(
-          "INSERT INTO workspace_members(workspace_id,user_id,role,status,updated_at) VALUES(?,?,?,1,?)",
-          w,
           u,
-          "owner",
-          now,
-        ),
-      ]);
+        ).first();
+        requireThat(updated, 403, "只有账本所有者可以改名");
+      } else {
+        const w = id();
+        await env.DB.batch([
+          sql(
+            "INSERT INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)",
+            w,
+            name,
+            u,
+            now,
+          ),
+          sql(
+            "INSERT INTO workspace_members(workspace_id,user_id,role,status,updated_at) VALUES(?,?,?,1,?)",
+            w,
+            u,
+            "owner",
+            now,
+          ),
+        ]);
+        createdId = w;
+      }
     }
-    return { books: (await sql(selectBooks, u).all()).results };
+    return {
+      books: (await sql(selectBooks, u).all()).results,
+      profile: accountProfile(session),
+      createdId,
+    };
   }
   const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members)$/);
   check(match);
@@ -376,7 +405,7 @@ async function route(request, env) {
     return {
       members: (
         await sql(
-          "SELECT account,role,m.status,m.rights,m.user_id FROM workspace_members m JOIN users ON users.id=m.user_id WHERE workspace_id=? AND (" +
+          "SELECT account,nickname,role,m.status,m.rights,m.user_id FROM workspace_members m JOIN users ON users.id=m.user_id WHERE workspace_id=? AND (" +
             member +
             ") IN ('owner','admin')",
           w,
@@ -412,6 +441,7 @@ async function route(request, env) {
         op || reset ? 0 : cursor,
       ),
     ),
+    ...(!op ? [sql(selectBooks, u)] : []),
   ]);
   permit(result[0].results.length);
   const membership = result[0].results[0];
@@ -424,7 +454,14 @@ async function route(request, env) {
     ]),
   );
   if (!op) {
-    return { rev, reset, db, ...accountProfile(session), membership };
+    return {
+      rev,
+      reset,
+      db,
+      ...accountProfile(session),
+      membership,
+      books: result.at(-1).results,
+    };
   }
   permit(op.account_id === u && op.workspace_id === w);
   check(

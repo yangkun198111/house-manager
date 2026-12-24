@@ -308,6 +308,36 @@ form .primary {
   background: #f5f7fa;
   border-radius: 12px;
 }
+main > .profile {
+  background: white;
+  box-shadow: 0 2px 6px #0b234807;
+}
+.bookGroup h3 {
+  font-size: 15px;
+  margin: 18px 0 6px;
+}
+.bookGroup article {
+  border: 1px solid #e6edf6;
+  box-shadow: none;
+  padding: 12px;
+  margin: 6px 0;
+}
+.bookGroup article div:last-child {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: none;
+}
+.bookGroup button + button {
+  margin: 0;
+}
+.bookGroup button {
+  padding: 7px 9px;
+}
+.bookGroup + label {
+  display: block;
+  margin-top: 18px;
+}
 .profile > small {
   margin: 0;
   color: #526a8c;

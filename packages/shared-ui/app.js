@@ -250,8 +250,9 @@ function repairs() {
 function settings() {
   const book = session.books.find((b) => b.id === scope.workspace_id);
   return (
+    profileCard("settings") +
     row(
-      esc(book.name) + " · " + roles[book.role],
+      esc(bookTitle(book)) + " · " + roles[book.role],
       "我的权限 · " + permissionSummary(book),
       button("books", "管理账本"),
     ) +

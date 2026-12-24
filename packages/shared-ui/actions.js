@@ -41,7 +41,7 @@ function memberEditor(m) {
   const preset =
     m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
   const identity = existing
-    ? "<b>" + esc(m.account) + "</b>"
+    ? "<b>" + esc(memberName(m)) + "</b><small>" + esc(m.account) + "</small>"
     : input("account", "已注册的邮箱", "", "email");
   const options = permissionKeys
     .map(
@@ -130,19 +130,23 @@ async function members() {
           const detail = (m.status ? "" : "已停用 · ") + permissionSummary(m);
           return (
             '<section class="member"><b>' +
-            esc(m.account) +
+            esc(memberName(m)) +
             (own ? "（我）" : "") +
             "</b><small>" +
+            esc(m.account) +
+            "</small><small>" +
             detail +
             "</small>" +
-            (locked
-              ? ""
-              : button("editMember", "编辑权限", JSON.stringify(m)) +
-                button(
-                  "toggle",
-                  m.status ? "停用" : "启用",
-                  JSON.stringify(m),
-                )) +
+            (own
+              ? button("rename", "修改昵称", "members")
+              : locked
+                ? ""
+                : button("editMember", "编辑权限", JSON.stringify(m)) +
+                  button(
+                    "toggle",
+                    m.status ? "停用" : "启用",
+                    JSON.stringify(m),
+                  )) +
             "</section>"
           );
         })
@@ -204,6 +208,108 @@ async function requestCode() {
     updateSendButton();
   }
 }
+function bookTitle(book) {
+  const nickname =
+    book.role === "owner" ? session.nickname : book.ownerNickname;
+  return book.name === "我的账本" && nickname ? nickname + "的账本" : book.name;
+}
+function profileCard(origin) {
+  return (
+    '<section class="profile"><small>我的账号</small>' +
+    row(
+      esc(session.username || "…"),
+      esc(session.email || ""),
+      button("rename", "修改昵称", origin),
+    ) +
+    "</section>"
+  );
+}
+function memberName(m) {
+  return m.user_id === scope.account_id
+    ? session.username
+    : m.nickname || m.account.split("@")[0];
+}
+async function refreshBooks(payload = {}) {
+  const current = session;
+  const { books, profile, createdId } = await post("books", payload);
+  if (current !== session) return false;
+  if (!books.some((b) => b.id === scope.workspace_id)) {
+    await sync();
+    return false;
+  }
+  Object.assign(current, profile, { books });
+  if (createdId) {
+    await switchTo(current, createdId);
+    return false;
+  }
+  await storage.set("session", current);
+  if (current !== session) return false;
+  render();
+  return true;
+}
+function manageBooks() {
+  function section(title, owned) {
+    const books = session.books.filter((b) => (b.role === "owner") === owned);
+    if (!books.length) return "";
+    return (
+      '<section class="bookGroup"><h3>' +
+      title +
+      "</h3>" +
+      books
+        .map((book) => {
+          const active = scope.workspace_id === book.id;
+          const info = owned
+            ? book.name === "我的账本"
+              ? "跟随我的昵称"
+              : "独立账本名"
+            : roles[book.role] +
+              (book.ownerNickname
+                ? " · 所有者 " + esc(book.ownerNickname)
+                : "");
+          return row(
+            esc(bookTitle(book)),
+            info,
+            (owned ? button("renameBook", "改名", book.id) : "") +
+              (active
+                ? '<em class="green">当前</em>'
+                : button("switch", "切换", book.id)),
+          );
+        })
+        .join("") +
+      "</section>"
+    );
+  }
+  dialog(
+    "管理账本",
+    profileCard("books") +
+      section("我创建的账本", true) +
+      section("我加入的账本", false) +
+      '<label>新账本名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
+    async ({ name }) => {
+      await refreshBooks({ name: name.trim() });
+    },
+    "创建账本",
+  );
+}
+function renameBook(id) {
+  const book = session.books.find((b) => b.id === id && b.role === "owner");
+  check(book, "仅所有者可以修改账本名");
+  dialog(
+    "修改账本名称",
+    '<label>账本名称<input name="name" maxlength="40" value="' +
+      esc(book.name === "我的账本" ? "" : book.name) +
+      '" placeholder="' +
+      esc(bookTitle({ ...book, name: "我的账本" })) +
+      '"></label>' +
+      "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>" +
+      button("backBooks", "返回管理账本"),
+    async ({ name }) => {
+      if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
+        manageBooks();
+    },
+    "保存账本名",
+  );
+}
 function accountPanel() {
   const pending = state.queue.length;
   const description = pending
@@ -213,25 +319,20 @@ function accountPanel() {
     : "切换后将退出当前账号，请用另一个邮箱登录。";
   dialog(
     "切换账号",
-    '<section class="profile"><small>我的账号</small>' +
-      row(
-        esc(session.username || "…"),
-        esc(session.email || ""),
-        button("rename", "修改昵称"),
-      ) +
-      "</section><p>" +
+    profileCard("account") +
+      "<p>" +
       description +
       "</p>" +
       primary("logout", "使用其他账号登录"),
   );
 }
-function renameProfile() {
+function renameProfile(origin) {
   dialog(
     "修改昵称",
-    '<label>我的账号<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
+    '<label>账号昵称<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
       esc(session.nickname ?? session.username ?? "") +
       '" placeholder="输入昵称"></label>' +
-      "<small>最多 24 个字符。留空保存可恢复默认用户名，登录邮箱保持不变。</small>",
+      "<small>最多 24 个字符。昵称会显示在成员列表和默认账本中，留空恢复默认用户名。登录邮箱保持不变。</small>",
     async ({ nickname }) => {
       const current = session;
       const profile = await post("profile", { nickname: nickname.trim() });
@@ -240,7 +341,10 @@ function renameProfile() {
       await storage.set("session", current);
       if (current !== session) return;
       render();
-      accountPanel();
+      if (origin === "books") manageBooks();
+      else if (origin === "members") await members();
+      else if (origin === "settings") modal.close();
+      else accountPanel();
     },
     "保存昵称",
   );
@@ -313,39 +417,19 @@ async function act(a, id) {
     case "account":
       return accountPanel();
     case "rename":
-      return renameProfile();
-    case "books": {
+      return renameProfile(id);
+    case "renameBook":
+      return renameBook(id);
+    case "backBooks":
+      return manageBooks();
+    case "books":
       if (navigator.onLine)
         try {
-          const { books } = await post("books");
-          if (!books.some((b) => b.id === scope.workspace_id)) return sync();
-          session.books = books;
-          await storage.set("session", session);
+          if (!(await refreshBooks())) return;
         } catch (e) {
           if (!(e instanceof TypeError)) throw e;
         }
-      return dialog(
-        "管理账本",
-        session.books
-          .map((w) =>
-            row(
-              esc(w.name),
-              roles[w.role],
-              button(
-                "switch",
-                w.id === scope.workspace_id ? "当前" : "切换",
-                w.id,
-              ),
-            ),
-          )
-          .join("") + input("name", "新账本名称"),
-        async (v) => {
-          const { books } = await post("books", v);
-          await switchTo({ ...session, books }, books.at(-1).id);
-        },
-        "创建账本",
-      );
-    }
+      return manageBooks();
     case "switch":
       return switchTo(session, id);
     case "sync":

@@ -203,12 +203,14 @@ async function sync() {
       await save({ ...state, queue, cursor: rev });
       if (turn !== epoch) return;
     }
-    const before = session.username;
-    const { db, rev, reset, username, nickname, email, membership } =
+    const before = session.username,
+      previousBooks = session.books;
+    const { db, rev, reset, username, nickname, email, membership, books } =
       await send();
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
+    let changed = false;
     if (
       username &&
       session.username === before &&
@@ -217,6 +219,17 @@ async function sync() {
         email !== session.email)
     ) {
       Object.assign(session, { username, nickname, email });
+      changed = true;
+    }
+    if (
+      books &&
+      session.books === previousBooks &&
+      JSON.stringify(books) !== JSON.stringify(previousBooks)
+    ) {
+      session.books = books;
+      changed = true;
+    }
+    if (changed) {
       await storage.set("session", session);
       if (turn !== epoch) return;
     }

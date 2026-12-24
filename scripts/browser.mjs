@@ -151,9 +151,40 @@ try {
   );
   await click("管理账本");
   await p.getByRole("heading", { name: "管理账本" }).waitFor();
+  const panel = p.locator("dialog");
+  const inPanel = (name) =>
+    panel.getByRole("button", { name, exact: true }).click();
+  await panel.getByText(nickname + "的账本", { exact: true }).waitFor();
+  await inPanel("修改昵称");
+  await fill("nickname", "南巷房东");
+  await inPanel("保存昵称");
+  await panel.getByText("南巷房东的账本", { exact: true }).waitFor();
+  assert.equal(await accountButton.innerText(), "南巷房东");
+  await inPanel("改名");
+  await fill("name", "南巷公寓");
+  await inPanel("保存账本名");
+  await panel.getByText("南巷公寓", { exact: true }).waitFor();
+  await inPanel("关闭");
+  await click("修改昵称");
+  await fill("nickname", nickname);
+  await inPanel("保存昵称");
+  await p
+    .locator("main")
+    .getByText("南巷公寓 · 所有者", { exact: true })
+    .waitFor();
+  await p
+    .locator("main .profile")
+    .getByText(nickname, { exact: true })
+    .waitFor();
+  await click("管理账本");
+  await panel.getByText("南巷公寓", { exact: true }).waitFor();
   assert.equal(
-    await p.locator("dialog article small").first().innerText(),
-    "所有者",
+    await p.evaluate(
+      () =>
+        document.querySelector("dialog").scrollWidth <=
+        document.querySelector("dialog").clientWidth,
+    ),
+    true,
   );
   await fill("name", "二号");
   await click("创建账本");
@@ -183,7 +214,9 @@ try {
   assert.equal(await p.locator("select[name=preset]").inputValue(), "custom");
   await click("确认添加");
   await p.getByText("查看 · 收租", { exact: true }).waitFor();
+  await panel.getByText(nickname, { exact: true }).waitFor();
   await click("编辑权限");
+  await panel.getByText(nickname, { exact: true }).waitFor();
   assert.ok(await p.locator("input[name=collect]").isChecked());
   await p.locator("select[name=preset]").selectOption("admin");
   assert.ok(await p.locator("input[name=repairs]").isDisabled());
