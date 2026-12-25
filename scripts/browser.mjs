@@ -144,6 +144,37 @@ try {
   assert.ok(!stored.includes(secret) && !stored.includes(accountNo));
   await click("签约");
   await fill("name", "示例租客");
+  const lease = p.locator("dialog[open]");
+  for (const width of [320, 390]) {
+    await p.setViewportSize({ width, height: 844 });
+    assert.deepEqual(
+      await lease.evaluate((d) => [
+        d.scrollWidth - d.clientWidth,
+        d.scrollHeight - d.clientHeight,
+      ]),
+      [0, 0],
+    );
+  }
+  const amount = lease.locator(".rentPreview b");
+  for (const [cycle, expected] of [
+    ["季付", "9,600.36"],
+    ["半年付", "19,200.72"],
+    ["年付", "38,401.44"],
+    ["月付", "3,200.12"],
+  ]) {
+    await lease.getByRole("radio", { name: cycle, exact: true }).check();
+    assert.equal(await amount.innerText(), "¥ " + expected);
+  }
+  const start = lease.locator("[name=start_date]"),
+    end = lease.locator("[name=end_date]");
+  const original = await start.inputValue(),
+    expiry = await end.inputValue();
+  await start.fill("2028-01-01");
+  assert.equal(await end.inputValue(), "2028-12-31");
+  await end.fill("2029-01-31");
+  await start.fill(original);
+  assert.equal(await end.inputValue(), "2029-01-31");
+  await end.fill(expiry);
   await click("保存");
   await click("合同");
   const pay = p.locator('[data-a="pay"]');

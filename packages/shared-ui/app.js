@@ -548,10 +548,17 @@ function sign(id) {
   const h = state.db.houses.find((h) => h.uuid === (id || options[0][0]));
   dialog(
     "新签合同",
-    select("house_id", "房源", options, id) +
+    '<div class="houseGrid">' +
+      '<div class="fullRow">' +
+      select("house_id", "签约房源", options, id) +
+      "</div>" +
+      '<strong class="fullRow leaseTitle">租客信息</strong>' +
       input("name", "租客姓名") +
-      input("phone", "手机", "", "tel", false) +
-      input("id_card", "证件号码", "", "text", false) +
+      input("phone", "手机（选填）", "", "tel", false) +
+      '<div class="fullRow">' +
+      input("id_card", "证件号码（选填）", "", "text", false) +
+      "</div>" +
+      '<strong class="fullRow leaseTitle">租期与租金</strong>' +
       input("start_date", "起租日", localDay(), "date") +
       input(
         "end_date",
@@ -559,14 +566,21 @@ function sign(id) {
         day(nextDue(localDay(), localDay(), 12), -1),
         "date",
       ) +
-      select("cycle", "支付方式", [
+      input("rent", "月租金（元）", h.base_rent_cents / 100, "number") +
+      input("deposit", "押金（元）", h.deposit_cents / 100, "number") +
+      '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
+      [
         [1, "月付"],
         [3, "季付"],
         [6, "半年付"],
         [12, "年付"],
-      ]) +
-      input("rent", "月租金（元）", h.base_rent_cents / 100, "number") +
-      input("deposit", "押金（元）", h.deposit_cents / 100, "number"),
+      ]
+        .map(
+          ([value, label]) =>
+            `<label><input type="radio" name="cycle" value="${value}" ${value === 1 ? "checked" : ""}><span>${label}</span></label>`,
+        )
+        .join("") +
+      '</div></fieldset><div class="fullRow rentPreview" aria-live="polite"><span>每期租金</span><b></b></div></div>',
     (v) => {
       const tenant_id = uid();
       return commit([
@@ -587,12 +601,37 @@ function sign(id) {
       ]);
     },
   );
-  modal.querySelector("select").onchange = (e) => {
-    const h = state.db.houses.find((h) => h.uuid === e.target.value);
-    for (const [f, n] of [
-      ["rent", h.base_rent_cents],
-      ["deposit", h.deposit_cents],
-    ])
-      modal.querySelector("[name=" + f + "]").value = n / 100;
+  const form = modal.querySelector("form"),
+    { house_id, start_date, end_date, rent, deposit, cycle } = form.elements;
+  let autoEnd = true;
+  const updateRent = () => {
+    const preview = form.querySelector(".rentPreview b");
+    try {
+      preview.textContent =
+        "¥ " + yuan(cents(rent.value) * Number(cycle.value));
+    } catch {
+      preview.textContent = "—";
+    }
   };
+  house_id.onchange = () => {
+    const house = state.db.houses.find((x) => x.uuid === house_id.value);
+    rent.value = house.base_rent_cents / 100;
+    deposit.value = house.deposit_cents / 100;
+    updateRent();
+  };
+  rent.min = deposit.min = "0";
+  rent.inputMode = deposit.inputMode = "decimal";
+  rent.oninput = updateRent;
+  cycle.forEach((el) => (el.onchange = updateRent));
+  end_date.oninput = () => {
+    autoEnd = false;
+  };
+  start_date.onchange = () => {
+    const start = start_date.value;
+    end_date.min = start;
+    if (autoEnd && validDate(start) && start < "9999-01-01")
+      end_date.value = day(nextDue(start, start, 12), -1);
+  };
+  end_date.min = start_date.value;
+  updateRent();
 }
