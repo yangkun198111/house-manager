@@ -28,6 +28,7 @@ function allowed(key) {
 function button(a, label, id = "", cls = "") {
   const key = {
     contract: "lease",
+    editContract: "lease",
     pay: "collect",
     close: "checkout",
     delete: "trash",
@@ -329,7 +330,7 @@ function rents() {
           nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id),
           `${c.start_date} 至 ${c.end_date}<br>¥ ${yuan(c.rent_cents)}/月 · ${c.pay_cycle} 个月一付 · 押金 ¥ ${yuan(c.deposit_cents)}<br>${c.status === "closed" ? "已退租" : c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + c.next_due_date}`,
           c.status === "active"
-            ? button("close", "退租", c.uuid) +
+            ? button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
                 (canCollectRent(c, localDay())
                   ? primary("pay", "收租", c.uuid)
                   : "")
@@ -786,6 +787,60 @@ function edit(kind, id) {
       ]),
   );
 }
+
+function editContract(id) {
+  check(allowed("lease"), "没有合同编辑权限");
+  const c = state.db.contracts.find((item) => item.uuid === id && !item.is_deleted);
+  check(c && c.status === "active", "只能编辑有效合同");
+  const tenant = state.db.tenants.find((item) => item.uuid === c.tenant_id);
+  check(tenant, "未找到合同对应的租客资料");
+  const hasPayments = live(state.db, "rent_records").some((item) => item.contract_id === id);
+  const fields =
+    '<div class="houseGrid">' +
+    '<div class="fullRow">' + select("house_id", "签约房源", houseOptions(), c.house_id) + "</div>" +
+    '<strong class="fullRow leaseTitle">租客信息</strong>' +
+    input("name", "租客姓名", tenant.name) +
+    input("phone", "手机（选填）", tenant.phone, "tel", false) +
+    '<div class="fullRow">' + input("id_card", "证件号码（选填）", tenant.id_card, "text", false) + "</div>" +
+    '<strong class="fullRow leaseTitle">租期与租金</strong>' +
+    input("start_date", "起租日", c.start_date, "date") +
+    input("end_date", "到期日", c.end_date, "date") +
+    '<div class="moneyField">' + input("rent", "月租金（元）", c.rent_cents / 100, "number") + "</div>" +
+    '<div class="moneyField">' + input("deposit", "押金（元）", c.deposit_cents / 100, "number") + "</div>" +
+    '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
+    [[1, "月付"], [3, "季付"], [6, "半年付"], [12, "年付"]]
+      .map(([n, label]) => `<label><input type="radio" name="cycle" value="${n}" ${c.pay_cycle === n ? "checked" : ""}><span>${label}</span></label>`)
+      .join("") +
+    '</div></fieldset></div>' +
+    (hasPayments
+      ? '<div class="alarmSettingsNote"><small>该合同已有收租记录。为保护历史流水，只能修改租客姓名、电话和证件号码；其他字段不可修改。</small></div>'
+      : '<div class="alarmSettingsNote"><small>尚无收租记录，可修改合同资料。修改房源时不能选择已被其他有效合同占用的房源。</small></div>');
+  dialog("编辑合同", fields, (v) => {
+    check(allowed("lease"), "没有合同编辑权限");
+    check(v.name.trim(), "请填写租客姓名");
+    const tenantUpdate = ["tenants", { ...tenant, name: v.name.trim(), phone: v.phone, id_card: v.id_card }];
+    if (hasPayments) return commit([tenantUpdate]);
+    check(validDate(v.start_date) && validDate(v.end_date) && v.end_date >= v.start_date, "请检查合同日期");
+    check(!active(state.db).some((item) => item.uuid !== id && item.house_id === v.house_id), "该房源已有有效合同");
+    const rent_cents = cents(v.rent), deposit_cents = cents(v.deposit);
+    const pay_cycle = Number(v.cycle);
+    check([1, 3, 6, 12].includes(pay_cycle), "付款周期无效");
+    return commit([
+      tenantUpdate,
+      ["contracts", {
+        ...c, house_id: v.house_id, start_date: v.start_date, end_date: v.end_date,
+        rent_cents, deposit_cents, pay_cycle, next_due_date: v.start_date,
+      }],
+    ]);
+  }, "保存修改");
+  modal.classList.add("entryDialog");
+  if (hasPayments) {
+    const form = modal.querySelector("form");
+    for (const key of ["house_id", "start_date", "end_date", "rent", "deposit"]) form.elements[key].disabled = true;
+    for (const radio of form.querySelectorAll('input[name="cycle"]')) radio.disabled = true;
+  }
+}
+
 function sign(id) {
   const options = houseOptions().filter(
     ([h]) => !active(state.db).some((c) => c.house_id === h),
