@@ -1565,3 +1565,17 @@ dialog:has(.trashList) > form {
 .trashList article.row button.danger { color:#B42318; border-color:#F2C9C6; background:#fff; }
 dialog:has(> .row h2):has(> form > .primary) .error:empty { display:none; }
 dialog:has(> .row h2) > .row button[data-a="dismiss"] { min-height:36px; }
+
+
+/* Narrow-screen dialog: prevent utility rows and form grids from forcing horizontal scroll. */
+dialog.houseDialog, dialog.entryDialog { min-width: 0; max-width: calc(100vw - 24px); overflow-x: clip; }
+.houseDialog form, .houseDialog .houseGrid, .houseDialog .utilities,
+.houseDialog .utilityLine, .houseDialog .secretBox,
+.entryDialog form, .entryDialog .houseGrid, .entryDialog .utilities,
+.entryDialog .utilityLine, .entryDialog .secretBox { min-width: 0; max-width: 100%; }
+.houseDialog input, .houseDialog select, .entryDialog input, .entryDialog select { min-width: 0; max-width: 100%; }
+@media (max-width: 360px) {
+  .houseDialog .houseGrid, .entryDialog .houseGrid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .houseDialog .utilityLine, .entryDialog .utilityLine { grid-template-columns: 30px minmax(0,1fr); }
+  .houseDialog .utilityLine .secretBox, .entryDialog .utilityLine .secretBox { grid-column: 2; }
+}
