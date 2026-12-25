@@ -336,6 +336,16 @@ function rents() {
           (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
       ) + "</div>"
     ).join("") || blank("暂无在租合同")) +
+    (live(db, "contracts").filter((c) => c.status === "closed" && c.restored_from_trash && (!focusContract || c.uuid === focusContract)).length
+      ? group("已退租历史") +
+        live(db, "contracts").filter((c) => c.status === "closed" && c.restored_from_trash && (!focusContract || c.uuid === focusContract))
+          .map((c) => '<details class="archivedLease"><summary><b>' +
+            nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
+            '</b><small>已退租 · 点击查看历史合同</small></summary><div>' +
+            esc(c.start_date) + " 至 " + esc(c.end_date) +
+            "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
+            '</div></details>').join("")
+      : "") +
     group("流水", '<span class="historyHint">点击记录展开历史详情</span>') +
     (payments.map((r) => {
       const c = db.contracts.find((item) => item.uuid === r.contract_id);
