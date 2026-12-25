@@ -7,7 +7,8 @@ import java.time.*;
 
 public class Reminder extends BroadcastReceiver {
  static final String FIRE="cn.house.manager.FIRE";
- static synchronized void schedule(Context c,String update){
+ static void schedule(Context c,String update){schedule(c,update,null);}
+ static synchronized void schedule(Context c,String update,String clock){
   SharedPreferences p=c.getSharedPreferences("dates",0);
   AlarmManager alarms=c.getSystemService(AlarmManager.class);
   NotificationManager nm=c.getSystemService(NotificationManager.class);
@@ -18,7 +19,9 @@ public class Reminder extends BroadcastReceiver {
   PendingIntent pi=PendingIntent.getBroadcast(c,0,new Intent(c,Reminder.class).setAction(FIRE),PendingIntent.FLAG_IMMUTABLE);
   alarms.cancel(pi);
   if(update!=null){
-   p.edit().putString("dates",update).apply();
+   SharedPreferences.Editor editor=p.edit().putString("dates",update);
+   if(clock!=null&&clock.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))editor.putString("clock",clock);
+   editor.apply();
    if(update.equals("[]"))nm.cancelAll();
   }
   try{
@@ -26,7 +29,8 @@ public class Reminder extends BroadcastReceiver {
    for(int i=0;i<days.length();i++){
     LocalDate date=LocalDate.parse(days.getString(i));
     if(date.isBefore(LocalDate.now())||date.toString().equals(p.getString("last","")))continue;
-    long at=Math.max(System.currentTimeMillis()+2000,date.atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli());
+    long at=date.atTime(LocalTime.parse(p.getString("clock","09:00"))).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    if(at<=System.currentTimeMillis())continue;
     if(Build.VERSION.SDK_INT<31||alarms.canScheduleExactAlarms())alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
     else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
     break;

@@ -46,7 +46,7 @@ export function mailContent(purpose, code) {
   if (purpose === "invite")
     return {
       subject: "房管家 · 房源共享邀请",
-      text: `${code.inviter} 邀请你加入房管家的房源分组。\n拟授予权限：${code.permissions}\n邀请确认码：${code.code}（7 天内有效）\n请用收件邮箱注册或登录房管家，点击右上角铃铛，进入「消息中心」核对房源分组和权限，输入此码并确认加入。此码不能用于登录或注册，请勿转发。如不认识邀请人，请忽略，本次邀请不会自动绑定。`,
+      text: `${code.inviter} 邀请你加入房管家的物业。\n拟授予权限：${code.permissions}\n邀请确认码：${code.code}（7 天内有效）\n请用收件邮箱注册或登录房管家，点击右上角铃铛，进入「消息中心」核对物业和权限，输入此码并确认加入。此码不能用于登录或注册，请勿转发。如不认识邀请人，请忽略，本次邀请不会自动绑定。`,
     };
   const action =
     purpose === "register"

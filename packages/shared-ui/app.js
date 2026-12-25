@@ -124,8 +124,9 @@ function render() {
   statusText();
 }
 function dueGroups(contracts, today) {
-  const rentLimit = day(today, 3),
-    endLimit = day(today, 60);
+  const alarm = alarmSettings(),
+    rentLimit = day(today, alarm.rentDays),
+    endLimit = day(today, alarm.endDays);
   return [
     {
       label: "应收租金",
@@ -315,16 +316,77 @@ function settings() {
   return (
     profileCard("settings") +
     '<section class="settingList">' +
-    row("房源分组", esc(bookTitle(book)), button("books", "管理分组")) +
+    row("我的物业", esc(bookTitle(book)), button("books", "管理物业")) +
     (book.role === "member"
       ? ""
       : row("成员管理", "", button("members", "管理"))) +
     row("回收站", "", button("trash", "查看")) +
     row("数据与备份", "", button("dataTools", "打开")) +
-    (native ? row("到期提醒", "", button("permissions", "权限自检")) : "") +
+    row(
+      "到期闹钟提醒",
+      alarmSettings().enabled
+        ? "已开启 · " + esc(alarmSettings().time)
+        : "已关闭",
+      button("alarmSettings", "设置提醒"),
+    ) +
     "</section>" +
     button("account", "切换账号", "", "alert")
   );
+}
+function editAlarm() {
+  const alarm = alarmSettings(),
+    turn = epoch;
+  const choices = [0, 1, 2, 3, 5, 7, 10, 15, 30, 45, 60, 90].map((n) => [
+    n,
+    n ? "提前 " + n + " 天" : "当天",
+  ]);
+  dialog(
+    "到期闹钟提醒",
+    '<label class="grant"><input type="checkbox" name="enabled" ' +
+      (alarm.enabled ? "checked" : "") +
+      ">开启定时提醒</label>" +
+      '<div class="houseGrid"><div class="fullRow">' +
+      input("alarmTime", "提醒时间", alarm.time, "time") +
+      "</div>" +
+      select("rentDays", "应收租金", choices, alarm.rentDays) +
+      select("endDays", "合同到期", choices, alarm.endDays) +
+      "</div>" +
+      "<small>仅对本机当前物业生效。关闭定时提醒后，首页仍按所选天数显示到期通知。</small>" +
+      (native
+        ? "<small>响铃受系统通知和音量设置控制。</small>" +
+          button("permissions", "检查通知权限") +
+          '<small id="permissionResult" role="status"></small>'
+        : "<small>网页版仅在页面打开且可见时弹窗提醒。后台闹钟请使用手机客户端。</small>"),
+    async (v) => {
+      check(!busy, "正在同步，请稍后再保存");
+      const next = {
+        enabled: !!v.enabled,
+        time: v.alarmTime || alarm.time,
+        rentDays: +v.rentDays,
+        endDays: +v.endDays,
+      };
+      check(
+        /^([01]\d|2[0-3]):[0-5]\d$/.test(next.time) &&
+          [next.rentDays, next.endDays].every((n) =>
+            choices.some(([d]) => n === d),
+          ),
+        "请检查时间和提醒天数",
+      );
+      await save({ ...state, alarm: next });
+      if (turn !== epoch) return;
+      await reminders(true);
+      if (turn !== epoch) return;
+      modal.close();
+      render();
+      notify("提醒设置已保存");
+    },
+    "保存设置",
+  );
+  const { enabled, alarmTime } = modal.querySelector("form").elements;
+  enabled.onchange = () => {
+    alarmTime.disabled = !enabled.checked;
+  };
+  enabled.onchange();
 }
 function dataTools() {
   dialog(

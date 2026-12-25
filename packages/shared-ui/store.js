@@ -63,7 +63,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
     check(fresh.account_id === scope.account_id);
     Object.assign(session, fresh);
     if (!fresh.books.some((b) => b.id === scope.workspace_id))
-      throw Object.assign(Error("分组权限已失效"), { status: 403 });
+      throw Object.assign(Error("物业权限已失效"), { status: 403 });
     await storage.set("session", session);
     if (current !== epoch) throw new DOMException("已切换", "AbortError");
     return post(path, body, true, false);
@@ -111,22 +111,60 @@ async function switchTo(next, book) {
     sync();
   }
 }
-function reminders() {
+function alarmSettings() {
+  return (
+    state.alarm || { enabled: true, time: "09:00", rentDays: 3, endDays: 60 }
+  );
+}
+function reminders(reportFailure = false) {
   if (!native) return;
-  const dates = new Set();
-  for (const c of active(state.db)) {
-    if (c.next_due_date <= c.end_date) dates.add(day(c.next_due_date, -3));
-    dates.add(day(c.end_date, -60));
-  }
-  bridge(
-    "schedule",
-    "",
-    JSON.stringify(
-      [...new Set([...dates].map((d) => (d < localDay() ? localDay() : d)))]
-        .sort()
-        .slice(0, 60),
-    ),
-  ).catch(showError);
+  const alarm = alarmSettings(),
+    dates = new Set(),
+    today = localDay();
+  if (alarm.enabled)
+    for (const c of active(state.db)) {
+      if (c.next_due_date <= c.end_date)
+        dates.add(day(c.next_due_date, -alarm.rentDays));
+      dates.add(day(c.end_date, -alarm.endDays));
+    }
+  const first =
+    new Date().toTimeString().slice(0, 5) >= alarm.time ? day(today, 1) : today;
+  const days = [...new Set([...dates].map((d) => (d < first ? first : d)))]
+    .sort()
+    .slice(0, 60);
+  const task = bridge("schedule", alarm.time, JSON.stringify(days)).then(
+    (result) => check(result === "ok", "系统闹钟设置失败，请检查权限"),
+  );
+  return reportFailure ? task : task.catch(showError);
+}
+function checkWebAlarm(now = new Date()) {
+  if (
+    !session ||
+    !state ||
+    !scope ||
+    document.hidden ||
+    modal.open ||
+    main.inert
+  )
+    return;
+  const alarm = alarmSettings(),
+    today = localDay(now);
+  if (!alarm.enabled || now.toTimeString().slice(0, 5) !== alarm.time) return;
+  const key = "hm:alarm:" + partition(scope);
+  if (
+    localStorage.getItem(key) === today ||
+    !dueGroups(active(state.db), today).length
+  )
+    return;
+  localStorage.setItem(key, today);
+  dialog(
+    "到期提醒",
+    "有待处理的租金或合同事项。" + primary("due", "查看到期通知"),
+  );
+}
+if (!native) {
+  setInterval(checkWebAlarm, 10000);
+  document.addEventListener("visibilitychange", () => checkWebAlarm());
 }
 let writes = Promise.resolve();
 function save(next) {
@@ -388,7 +426,7 @@ async function sync() {
       await storage.remove("backup_" + key);
       if (turn !== epoch) return;
       await switchTo(null);
-      notify("权限失效，已清除此分组的本机数据");
+      notify("权限失效，已清除此物业的本机数据");
       return;
     }
     if (e.status === 401) {

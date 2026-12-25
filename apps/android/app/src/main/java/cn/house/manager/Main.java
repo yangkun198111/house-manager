@@ -95,7 +95,7 @@ public class Main extends Activity {
   @JavascriptInterface public synchronized String call(String action,String key,String value){
    try{
     if(action.equals("schedule")){
-     Reminder.schedule(Main.this,value);return "ok";
+     Reminder.schedule(Main.this,value,key);return "ok";
     }
     if(action.equals("permissions")){
      if(Build.VERSION.SDK_INT>=33&&!getSystemService(NotificationManager.class).areNotificationsEnabled())

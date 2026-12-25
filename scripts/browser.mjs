@@ -188,6 +188,40 @@ try {
   await p.getByText("暂无新消息").waitFor();
   assert.doesNotMatch(await p.locator("dialog").innerText(), /应收|到期/);
   await click("关闭");
+  await click("设置");
+  await click("设置提醒");
+  const enabled = p.locator("[name=enabled]"),
+    clock = p.locator("[name=alarmTime]"),
+    rentDays = p.locator("[name=rentDays]"),
+    endDays = p.locator("[name=endDays]");
+  assert.equal(await enabled.isChecked(), true);
+  assert.equal(await clock.inputValue(), "09:00");
+  assert.equal(await rentDays.inputValue(), "3");
+  assert.equal(await endDays.inputValue(), "60");
+  await clock.fill("14:25");
+  await endDays.selectOption("30");
+  await rentDays.selectOption("7");
+  await click("保存设置");
+  await p.getByText("已开启 · 14:25").waitFor();
+  await click("首页");
+  const simulateAlarm = () =>
+    p.evaluate(() =>
+      checkWebAlarm(new Date(new Date().setHours(14, 25, 10, 0))),
+    );
+  await simulateAlarm();
+  await click("查看到期通知");
+  assert.equal(await p.locator("dialog[open] .dueItem").count(), 1);
+  await click("关闭");
+  await simulateAlarm();
+  assert.equal(await p.locator("dialog[open]").count(), 0);
+  await click("设置");
+  await click("设置提醒");
+  await endDays.selectOption("60");
+  await enabled.uncheck();
+  assert.ok(await clock.isDisabled());
+  await click("保存设置");
+  await p.getByText("已关闭", { exact: true }).waitFor();
+  await click("首页");
   await due.click();
   const dueList = p.locator("dialog[open] .dueItem");
   assert.equal(await dueList.count(), 2);
@@ -260,8 +294,13 @@ try {
     await p.locator("main").innerText(),
     /[a-f0-9]{8}-[a-f0-9]{4}-/,
   );
-  await click("管理分组");
-  await p.getByRole("heading", { name: "管理分组" }).waitFor();
+  await click("设置提醒");
+  assert.equal(await enabled.isChecked(), false);
+  assert.equal(await clock.inputValue(), "14:25");
+  assert.equal(await rentDays.inputValue(), "7");
+  await click("关闭");
+  await click("管理物业");
+  await p.getByRole("heading", { name: "我的物业" }).waitFor();
   const panel = p.locator("dialog");
   const inPanel = (name) =>
     panel.getByRole("button", { name, exact: true }).click();
@@ -273,7 +312,7 @@ try {
   assert.equal(await accountButton.innerText(), "南巷房东");
   await inPanel("改名");
   await fill("name", "南巷公寓");
-  await inPanel("保存分组名");
+  await inPanel("保存物业名");
   await panel.getByText("南巷公寓", { exact: true }).waitFor();
   await inPanel("关闭");
   await click("修改昵称");
@@ -284,7 +323,7 @@ try {
     .locator("main .profile")
     .getByText(nickname, { exact: true })
     .waitFor();
-  await click("管理分组");
+  await click("管理物业");
   await panel.getByText("南巷公寓", { exact: true }).waitFor();
   assert.equal(
     await p.evaluate(
@@ -295,12 +334,13 @@ try {
     true,
   );
   await fill("name", "二号");
-  await click("创建分组");
+  await click("创建物业");
   await p.getByRole("heading", { name: "资产总览" }).waitFor();
   await idle();
   assert.equal(await p.getByText("测试房源").count(), 0);
   assert.equal(await accountButton.innerText(), nickname);
   await click("设置");
+  await p.getByText("已开启 · 09:00").waitFor();
   await click("切换账号");
   await click("使用其他账号登录");
   await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
@@ -347,7 +387,7 @@ try {
   await click("确认加入");
   await panel.waitFor({ state: "hidden" });
   assert.equal(await p.locator("header .bell span").count(), 0);
-  await click("管理分组");
+  await click("管理物业");
   await panel.getByText("他人共享给我的").waitFor();
   await inPanel("关闭");
   await trustedLogin("second@example.org");

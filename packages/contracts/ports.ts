@@ -26,7 +26,7 @@ export interface AuthSessionPort {
   save(session: string | null): Promise<void>;
 }
 export interface ReminderPort {
-  schedule(dates: string[]): Promise<void>;
+  schedule(dates: string[], time?: string): Promise<void>;
   clear(): Promise<void>;
 }
 export interface BackupFilePort {

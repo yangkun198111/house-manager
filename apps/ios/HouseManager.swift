@@ -107,10 +107,13 @@ final class Ledger {
                     center.removeAllPendingNotificationRequests()
                     let dates = try JSONDecoder().decode([String].self,from:Data(value.utf8))
                     if dates.isEmpty { center.removeAllDeliveredNotifications() }
+                    let clock=key.split(separator:":").compactMap { Int($0) }
+                    let hour=clock.count == 2 ? clock[0] : 9
+                    let minute=clock.count == 2 ? clock[1] : 0
                     for date in dates {
                         let parts = date.split(separator:"-").compactMap { Int($0) }
                         guard parts.count == 3 else { continue }
-                        let time = DateComponents(year:parts[0],month:parts[1],day:parts[2],hour:9)
+                        let time = DateComponents(year:parts[0],month:parts[1],day:parts[2],hour:hour,minute:minute)
                         guard let at = Calendar(identifier:.gregorian).date(from:time), at > Date() else { continue }
                         let content = UNMutableNotificationContent()
                         content.title = "房管家"

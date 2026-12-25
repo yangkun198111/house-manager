@@ -34,7 +34,7 @@ const rightHelp = {
   checkout: "结清尾款、归档合同并释放房源",
   repairs: "新增或修改维修记录",
   trash: "删除或恢复有维护权限的房源和维修记录",
-  export: "将本组数据导出为 JSON 或 CSV",
+  export: "将本物业数据导出为 JSON 或 CSV",
 };
 function memberEditor(m) {
   const existing = !!m;
@@ -63,7 +63,7 @@ function memberEditor(m) {
         ],
         preset,
       ) +
-      "<small>所有启用的成员都能查看本组全部房源、合同、流水和维修记录。</small>" +
+      "<small>所有启用的成员都能查看本物业全部房源、合同、流水和维修记录。</small>" +
       '<div class="grants">' +
       options +
       '</div><small id="grantNote"></small>' +
@@ -219,7 +219,7 @@ async function showInvites(body = {}) {
     modal.close();
     notify(
       body.action === "accept"
-        ? "已加入，可在设置的房源分组中切换"
+        ? "已加入，可在设置的「我的物业」中切换"
         : "已拒绝邀请",
     );
     return;
@@ -374,41 +374,41 @@ function manageBooks() {
     );
   }
   dialog(
-    "管理分组",
+    "我的物业",
     profileCard("books") +
-      "<small>每组的房源、合同、收支和成员各自独立。</small>" +
+      "<small>各物业的房源、合同、收支和成员各自独立。</small>" +
       section("我创建的", true) +
       section("他人共享给我的", false) +
-      '<label>新分组名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
+      '<label>新物业名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
     async ({ name }) => {
       await refreshBooks({ name: name.trim() });
     },
-    "创建分组",
+    "创建物业",
   );
 }
 function renameBook(id) {
   const book = session.books.find((b) => b.id === id && b.role === "owner");
-  check(book, "仅所有者可以修改分组名");
+  check(book, "仅所有者可以修改物业名");
   dialog(
-    "修改分组名称",
-    '<label>分组名称<input name="name" maxlength="40" value="' +
+    "修改物业名称",
+    '<label>物业名称<input name="name" maxlength="40" value="' +
       esc(book.name === "我的账本" ? "" : book.name) +
       '" placeholder="' +
       esc(bookTitle({ ...book, name: "我的账本" })) +
       '"></label>' +
       "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>" +
-      button("backBooks", "返回管理分组"),
+      button("backBooks", "返回我的物业"),
     async ({ name }) => {
       if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
         manageBooks();
     },
-    "保存分组名",
+    "保存物业名",
   );
 }
 function accountPanel() {
   const pending = state.queue.length;
   const description = pending
-    ? "当前分组有 " +
+    ? "当前物业有 " +
       pending +
       " 条待同步操作，切换后仍保存在本机，重新登录原账号后继续同步。"
     : "切换后将退出当前账号，请用另一个邮箱登录。";
@@ -427,7 +427,7 @@ function renameProfile(origin) {
     '<label>账号昵称<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
       esc(session.nickname ?? session.username ?? "") +
       '" placeholder="输入昵称"></label>' +
-      "<small>最多 24 个字符。昵称会显示在成员列表和默认分组名中，留空恢复默认用户名。登录邮箱保持不变。</small>",
+      "<small>最多 24 个字符。昵称会显示在成员列表和默认物业名中，留空恢复默认用户名。登录邮箱保持不变。</small>",
     async ({ nickname }) => {
       const current = session;
       const profile = await post("profile", { nickname: nickname.trim() });
@@ -633,13 +633,16 @@ async function act(a, id) {
       };
       return f.click();
     }
-    case "permissions":
-      return dialog(
-        "权限自检",
-        native
-          ? esc(await bridge("permissions"))
-          : "浏览器模式 · 本机分区存储，系统提醒需安装客户端",
-      );
+    case "alarmSettings":
+      return editAlarm();
+    case "permissions": {
+      const result = modal.querySelector("#permissionResult");
+      if (result && native) {
+        result.textContent = await bridge("permissions");
+        if (result.isConnected) await reminders();
+      }
+      return;
+    }
     case "logout": {
       const token = session.access_token;
       sessionStorage.removeItem("draft");
