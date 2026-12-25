@@ -33,21 +33,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          present=0
           for key in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -n "${!key}" ]; then present=$((present + 1)); fi
+            if [ -z "${!key}" ]; then
+              echo "::error::Missing $key. Refusing to create an APK with a new, incompatible debug signing key."
+              exit 1
+            fi
           done
-          if [ "$present" -eq 0 ]; then
-            echo "::warning::Signing secrets absent; building with ephemeral Android debug key. APK may not upgrade existing installations."
-            echo "USE_PERSISTENT_SIGNING=false" >> "$GITHUB_ENV"
-          elif [ "$present" -ne 4 ]; then
-            echo "::error::Incomplete signing configuration: configure all four signing secrets or none."
-            exit 1
-          else
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/house-signing.jks"
-            chmod 600 "$RUNNER_TEMP/house-signing.jks"
-            echo "USE_PERSISTENT_SIGNING=true" >> "$GITHUB_ENV"
-          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/house-signing.jks"
+          chmod 600 "$RUNNER_TEMP/house-signing.jks"
+          keytool -list -keystore "$RUNNER_TEMP/house-signing.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" -v | grep 'SHA256:' | head -1
       - name: Build app assets and APK
         env:
           API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
@@ -57,9 +51,6 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           CI_VERSION_CODE: ${{ github.run_number }}
         run: |
-          if [ "$USE_PERSISTENT_SIGNING" != "true" ]; then
-            unset KEYSTORE_PATH STORE_PASSWORD KEY_ALIAS KEY_PASSWORD
-          fi
           node scripts/build.js
           node --test
           gradle -p apps/android assembleDebug
