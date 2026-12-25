@@ -113,11 +113,11 @@ function city() {
 }
 function render() {
   if (!session) return authView();
-  const switcherLabel = esc(session.username || "…");
+  const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
-  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div><div class="headerTools">${button("account", switcherLabel)}
+  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
- <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
+ <div class="pageHeading"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
@@ -192,6 +192,17 @@ function dueDialog() {
     .join("");
   dialog("到期通知", sections || blank("暂无到期或应收提醒"));
 }
+function dueSummary(alerts, today) {
+  const items = alerts.flatMap(g => g.items.map(c => ({ c, field: g.field, label: g.label })));
+  items.sort((a, b) => a.c[a.field].localeCompare(b.c[b.field]));
+  const first = items[0];
+  const days = Math.round((Date.parse(first.c[first.field]) - Date.parse(today)) / 86400000);
+  const when = days < 0 ? "逾期 " + (-days) + " 天" : days === 0 ? "今天" : days + " 天后";
+  return '<i aria-hidden="true"></i><span class="dueSummary"><b>' +
+    nameOf("houses", first.c.house_id) + " · " + esc(first.label) +
+    '</b><small>' + esc(when) + " · " + esc(first.c[first.field]) +
+    (items.length > 1 ? " · 另有 " + (items.length - 1) + " 项提醒" : "") + '</small></span>';
+}
 function home() {
   const db = state.db,
     cs = active(db),
@@ -199,7 +210,7 @@ function home() {
     today = localDay();
   const alerts = dueGroups(cs, today);
   return `<section class="hero">${city()}<div class="row heroTop">在租月租金（元）${button("reports", "数据统计", "", "reportLink")}</div><strong>¥ ${yuan(sum(cs, "rent_cents"))}</strong><div class="stats">${["总房源", "已租", "空置", "空置率"].map((t, i) => `<span>${t}<b>${[hs.length, cs.length, hs.length - cs.length, vacancyRate(hs.length - cs.length, hs.length)][i]}</b></span>`).join("")}</div></section>
- ${alerts.length ? button("due", '<i aria-hidden="true"></i>到期通知', "", "alert dueLink") : ""}
+ ${alerts.length ? button("due", dueSummary(alerts, today), "", "alert dueLink") : ""}
  ${group("房源管理", primary("house", "＋ 新增房源"))}
  <input id="search" type="search" placeholder="搜索房源名称或地址" value="${esc(query)}">
  <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div><div id="houses">${houseList()}</div>`;
@@ -297,7 +308,7 @@ function houseList() {
           return "";
         return row(
           `<em class="${c ? "green" : ""}">${status}</em> ${esc(h.name)}`,
-          esc(h.address || "地址未填") +
+          (h.address ? esc(h.address) : '<span class="missingAddress">地址未填写</span>') +
             " · ¥ " +
             yuan(c?.rent_cents ?? h.base_rent_cents) +
             "/月",
@@ -331,7 +342,7 @@ function rents() {
       '<div class="leaseCard">' +
       row(
         nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id),
-        `${c.start_date} 至 ${c.end_date}<br>¥ ${yuan(c.rent_cents)}/月 · ${c.pay_cycle} 个月一付 · 押金 ¥ ${yuan(c.deposit_cents)}<br>${c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + c.next_due_date}`,
+        `<span class="leaseDates">${esc(c.start_date)} 至 ${esc(c.end_date)}</span><span class="leaseFacts"><span>月租 <b>¥ ${yuan(c.rent_cents)}</b></span><span>押金 <b>¥ ${yuan(c.deposit_cents)}</b></span></span><span class="leaseMeta">${c.pay_cycle} 个月一付 · ${c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + esc(c.next_due_date)}</span>`,
         button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
           (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
       ) + "</div>"
@@ -346,7 +357,7 @@ function rents() {
             "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
             '</div></details>').join("")
       : "") +
-    group("历史记录", '<span class="historyHint">最近一笔 · 其余记录折叠</span>') +
+    group("历史记录") +
     (payments.length ? (() => {
       const recordCard = (r) => {
         const c = db.contracts.find((item) => item.uuid === r.contract_id);
@@ -420,9 +431,9 @@ function settings() {
     row("我的物业", esc(bookTitle(book)), button("books", "管理物业")) +
     (book.role === "member"
       ? ""
-      : row("成员管理", "", button("members", "管理"))) +
-    row("回收站", "", button("trash", "查看")) +
-    row("数据与备份", "", button("dataTools", "打开")) +
+      : row("成员管理", "管理物业成员及权限", button("members", "管理"))) +
+    row("回收站", "查看已删除的房源与记录", button("trash", "查看")) +
+    row("数据与备份", "导入、导出及备份数据", button("dataTools", "打开")) +
     row(
       "闹钟",
       alarmSettings().enabled
@@ -431,7 +442,7 @@ function settings() {
       button("alarmSettings", "设置"),
     ) +
     "</section>" +
-    button("account", "切换账号", "", "alert")
+    button("account", "切换账号", "", "switchAccount")
   );
 }
 function editAlarm() {
