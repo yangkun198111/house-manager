@@ -34,6 +34,57 @@ export function nextDue(start, from, cycle) {
 export const live = (db, k) => db[k].filter((r) => !r.is_deleted);
 export const active = (db) =>
   live(db, "contracts").filter((c) => c.status === "active");
+export function propertyStats(db, today, houseId = "") {
+  check(validDate(today));
+  const houses = live(db, "houses").filter(
+    (h) => !houseId || h.uuid === houseId,
+  );
+  const ids = new Set(houses.map((h) => h.uuid));
+  const contracts = live(db, "contracts").filter((c) => ids.has(c.house_id));
+  const occupied = new Set(
+    contracts.filter((c) => c.status === "active").map((c) => c.house_id),
+  );
+  const vacant = houses.filter((h) => !occupied.has(h.uuid));
+  const leases = new Set(contracts.map((c) => c.uuid));
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const first = new Date(today.slice(0, 7) + "-01");
+    first.setUTCMonth(first.getUTCMonth() + i - 5);
+    return first.toISOString().slice(0, 7);
+  });
+  function totals(rows, dateField, amountField) {
+    const values = months.map(() => 0);
+    let all = 0,
+      year = 0,
+      landlord = 0;
+    for (const row of rows) {
+      const date = row[dateField],
+        amount = row[amountField];
+      if (date > today) continue;
+      all += amount;
+      if (row.payer === "房东") landlord += amount;
+      if (date.slice(0, 4) === today.slice(0, 4)) year += amount;
+      const index = months.indexOf(date.slice(0, 7));
+      if (index >= 0) values[index] += amount;
+    }
+    return { all, year, month: values[5], values, landlord };
+  }
+  return {
+    months,
+    total: houses.length,
+    vacant,
+    occupied: occupied.size,
+    rent: totals(
+      live(db, "rent_records").filter((r) => leases.has(r.contract_id)),
+      "paid_at",
+      "amount_cents",
+    ),
+    repair: totals(
+      live(db, "repairs").filter((r) => ids.has(r.house_id)),
+      "repair_date",
+      "cost_cents",
+    ),
+  };
+}
 export const canManage = (actor, target) =>
   ["admin", "owner"].includes(actor) && ["member", "admin"].includes(target);
 export function validate(db) {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { database } from "../scripts/database.js";
 import worker from "../apps/workers/index.js";
 import {
+  propertyStats,
   nextDue,
   canCollectRent,
   cents,
@@ -49,6 +50,54 @@ const create = [
   ],
   ["contracts", contract],
 ];
+test("物业统计按实收日跨年汇总，排除删除项，退租保留流水并释放房源", () => {
+  const other = { ...house, uuid: id() },
+    past = { ...contract, status: "closed" };
+  const db = {
+    ...empty(),
+    houses: [house, other, { ...house, uuid: id(), is_deleted: 1 }],
+    contracts: [past, { ...contract, uuid: id(), house_id: other.uuid }],
+    rent_records: [
+      ["2024-12-31", 120000],
+      ["2025-01-03", 3560],
+      ["2025-01-04", 15, 1],
+      ["2025-02-01", 10],
+    ].map(([paid_at, amount_cents, is_deleted]) => ({
+      contract_id: contract.uuid,
+      paid_at,
+      amount_cents,
+      is_deleted,
+    })),
+    repairs: [
+      {
+        house_id: house.uuid,
+        repair_date: "2025-01-01",
+        payer: "房东",
+        cost_cents: 100,
+      },
+      {
+        house_id: other.uuid,
+        repair_date: "2025-01-01",
+        payer: "租客",
+        cost_cents: 200,
+      },
+    ],
+  };
+  const all = propertyStats(db, "2025-01-31");
+  assert.equal(all.total, 2);
+  assert.equal(all.vacant[0].uuid, house.uuid);
+  assert.equal(all.occupied, 1);
+  assert.deepEqual(all.rent.values, [0, 0, 0, 0, 120000, 3560]);
+  assert.equal(all.rent.all, 123560);
+  assert.equal(all.rent.year, 3560);
+  assert.equal(all.repair.all, 300);
+  assert.equal(all.repair.landlord, 100);
+  const one = propertyStats(db, "2025-01-31", other.uuid);
+  assert.equal(one.rent.all, 0);
+  assert.equal(one.repair.month, 200);
+  assert.equal(one.vacant.length, 0);
+  assert.equal(propertyStats(empty(), "2025-01-31").total, 0);
+});
 test("首期可收，后续提前七天开放，逾期可收，结清后关闭", () => {
   assert.ok(canCollectRent(contract, "2024-01-01"));
   const c = payment(contract, id(), "2024-01-31")[0][1];

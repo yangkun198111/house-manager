@@ -461,6 +461,8 @@ async function act(a, id) {
     case "filter":
       filter = id;
       return render();
+    case "reports":
+      return reportDialog();
     case "due":
       return dueDialog();
     case "focus":

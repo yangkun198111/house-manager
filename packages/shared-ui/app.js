@@ -197,11 +197,91 @@ function home() {
     hs = live(db, "houses"),
     today = localDay();
   const alerts = dueGroups(cs, today);
-  return `<section class="hero">${city()}在租月租金（元）<strong>¥ ${yuan(sum(cs, "rent_cents"))}</strong><div class="stats">${["总房源", "已租", "空置"].map((t, i) => `<span>${t}<b>${[hs.length, cs.length, hs.length - cs.length][i]}</b></span>`).join("")}</div></section>
+  return `<section class="hero">${city()}<div class="row heroTop">在租月租金（元）${button("reports", "数据统计", "", "reportLink")}</div><strong>¥ ${yuan(sum(cs, "rent_cents"))}</strong><div class="stats">${["总房源", "已租", "空置", "空置率"].map((t, i) => `<span>${t}<b>${[hs.length, cs.length, hs.length - cs.length, vacancyRate(hs.length - cs.length, hs.length)][i]}</b></span>`).join("")}</div></section>
  ${alerts.length ? button("due", '<i aria-hidden="true"></i>到期通知', "", "alert dueLink") : ""}
  ${group("房源管理", primary("house", "＋ 新增房源"))}
  <input id="search" type="search" placeholder="搜索房源名称或地址" value="${esc(query)}">
  <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div><div id="houses">${houseList()}</div>`;
+}
+function vacancyRate(count, total) {
+  return total
+    ? ((count * 100) / total).toLocaleString("zh-CN", {
+        maximumFractionDigits: 1,
+      }) + "%"
+    : "—";
+}
+function reportDialog() {
+  dialog(
+    "数据统计",
+    '<div class="reportTabs">' +
+      [
+        ["rent", "租金"],
+        ["vacancy", "空置率"],
+        ["repair", "维修"],
+      ]
+        .map(
+          ([key, label]) =>
+            `<button type="button" data-report="${key}">${label}</button>`,
+        )
+        .join("") +
+      "</div>" +
+      select(
+        "reportHouse",
+        "统计范围",
+        [["", "全部房源"], ...houseOptions()],
+        "",
+      ) +
+      '<div class="reportBody" aria-live="polite"></div>',
+  );
+  const picker = modal.querySelector("[name=reportHouse]"),
+    body = modal.querySelector(".reportBody"),
+    tabs = modal.querySelectorAll("[data-report]");
+  let mode = "rent";
+  function draw() {
+    for (const tab of tabs)
+      tab.setAttribute("aria-pressed", String(tab.dataset.report === mode));
+    const stats = propertyStats(state.db, localDay(), picker.value);
+    if (!stats.total) {
+      body.innerHTML = blank("暂无房源");
+      return;
+    }
+    if (mode === "vacancy") {
+      const { total, vacant, occupied } = stats;
+      const percent = (vacant.length * 100) / total;
+      body.innerHTML =
+        `<section class="vacancyPanel"><div class="vacancyRing"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" stroke="#31ae88"/><circle cx="50" cy="50" r="43" stroke="#ffad44" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 50 50)"/></svg><b>${vacancyRate(vacant.length, total)}</b></div><div>当前空置率<small>空置 ${vacant.length} 套 / 共 ${total} 套</small><small>已租 ${occupied} 套</small></div></section><h3>空置房源</h3>` +
+        (vacant
+          .map((h) =>
+            row(
+              esc(h.name),
+              esc(h.address || "地址未填"),
+              button("house", "详情", h.uuid),
+            ),
+          )
+          .join("") || blank("房源已全部出租"));
+      return;
+    }
+    const rent = mode === "rent",
+      series = stats[mode],
+      max = Math.max(...series.values, 1);
+    body.innerHTML =
+      `<section class="reportSummary"><span>本月${rent ? "实收租金" : "维修支出"}</span><b>¥ ${yuan(series.month)}</b><div><span>今年累计<br>¥ ${yuan(series.year)}</span><span>全部累计<br>¥ ${yuan(series.all)}</span></div></section>
+ <small>${rent ? "按实收日期统计，含退租尾款，不含押金。" : "累计房东承担 ¥ " + yuan(series.landlord) + " · 租客承担 ¥ " + yuan(series.all - series.landlord)}</small>
+ <h3>近 6 个月（元）</h3>` +
+      stats.months
+        .map(
+          (month, index) =>
+            `<div class="reportBar"><span>${month}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(series.values[index] * 100) / max}" height="10" fill="${rent ? "#336deb" : "#d98932"}"/></svg><b>${yuan(series.values[index])}</b></div>`,
+        )
+        .join("");
+  }
+  picker.onchange = draw;
+  for (const tab of tabs)
+    tab.onclick = () => {
+      mode = tab.dataset.report;
+      draw();
+    };
+  draw();
 }
 function houseList() {
   return (

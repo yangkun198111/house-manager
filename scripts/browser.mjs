@@ -299,6 +299,19 @@ try {
   await click("保存");
   await click("待同步 1");
   await idle();
+  await click("首页");
+  const reports = p.locator("[data-a=reports]");
+  await reports.click();
+  const report = p.locator("dialog[open] .reportBody");
+  await report.getByText("本月实收租金").waitFor();
+  assert.match(await report.innerText(), /3,200\.12/);
+  assert.equal(await report.locator(".reportBar").count(), 6);
+  await p.locator("select[name=reportHouse]").selectOption({ index: 1 });
+  await click("空置率");
+  await report.getByText("0%", { exact: true }).waitFor();
+  await p.locator("[data-report=repair]").click();
+  assert.match(await report.innerText(), /33\.01/);
+  await click("关闭");
   await click("收租");
   assert.equal(await accountButton.innerText(), nickname);
   assert.equal(await pay.count(), 0);
@@ -308,6 +321,12 @@ try {
   await idle();
   await click("首页");
   assert.equal(await due.count(), 0);
+  await reports.click();
+  assert.match(await report.innerText(), /3,200\.12/);
+  await click("空置率");
+  await report.getByText("100%", { exact: true }).waitFor();
+  await report.getByText("测试房源").waitFor();
+  await click("关闭");
   await click("空置");
   await p.getByText("测试房源", { exact: false }).first().waitFor();
   assert.equal(
@@ -366,6 +385,9 @@ try {
   await p.getByRole("heading", { name: "资产总览" }).waitFor();
   await idle();
   assert.equal(await p.getByText("测试房源").count(), 0);
+  await reports.click();
+  await report.getByText("暂无房源").waitFor();
+  await click("关闭");
   assert.equal(await accountButton.innerText(), nickname);
   await click("设置");
   await p.getByText("已开启 · 09:00").waitFor();
