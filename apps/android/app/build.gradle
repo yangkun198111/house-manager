@@ -6,7 +6,7 @@ android {
   applicationId 'cn.house.manager'
   minSdk 26
   targetSdk 35
-  versionCode (System.getenv('CI_VERSION_CODE') ? System.getenv('CI_VERSION_CODE').toInteger() : 20001)
+  versionCode (System.getenv('CI_VERSION_CODE') ? 20001 + System.getenv('CI_VERSION_CODE').toInteger() : 20001)
   versionName '2.0.0-alpha.2'
  }
  sourceSets.main.assets.srcDirs = ['../../../dist']
