@@ -418,22 +418,28 @@ async function route(request, env) {
     requireThat(target, 404, "记录不存在");
     const record = JSON.parse(target.data);
     requireThat(record.is_deleted || (kind === "contracts" && record.status === "closed" && !record.restored_from_trash), 409, "仅可永久删除回收站记录");
-    const child = {
-      houses: [["rent_records","contract_id","contracts","house_id"],["contracts","house_id"],["repairs","house_id"]],
+    // Never cascade through contracts, payments or repairs: financial history
+    // and live relationships must be explicitly resolved before purging.
+    const dependents = {
+      houses: [["contracts","house_id"],["repairs","house_id"]],
+      tenants: [["contracts","tenant_id"]],
       contracts: [["rent_records","contract_id"]],
-      tenants: [["rent_records","contract_id","contracts","tenant_id"],["contracts","tenant_id"]],
       rent_records: [],
       repairs: []
     };
-    const statements = [guard("(SELECT rev FROM workspaces WHERE id=?)=? AND EXISTS(SELECT 1 FROM " + kind + " WHERE workspace_id=? AND uuid=?)", w, current.rev, w, key), clear];
-    // Delete dependent records first to respect SQLite foreign keys.
-    for (const spec of child[kind]) {
-      const [table, field, through, parentField] = spec;
-      if (through) statements.push(sql("DELETE FROM " + table + " WHERE workspace_id=? AND " + field + " IN (SELECT uuid FROM " + through + " WHERE workspace_id=? AND " + parentField + "=?)", w, w, key));
-      else statements.push(sql("DELETE FROM " + table + " WHERE workspace_id=? AND " + field + "=?", w, key));
+    for (const [table, field] of dependents[kind]) {
+      const linked = await sql("SELECT uuid FROM " + table + " WHERE workspace_id=? AND " + field + "=? LIMIT 1", w, key).first();
+      requireThat(!linked, 409, "存在关联记录，请先处理关联单据");
     }
-    statements.push(sql("DELETE FROM " + kind + " WHERE workspace_id=? AND uuid=?", w, key));
-    statements.push(sql("UPDATE workspaces SET rev=rev+1,floor=rev+1 WHERE id=?", w));
+    const guards = dependents[kind].map(([table, field]) =>
+      "NOT EXISTS(SELECT 1 FROM " + table + " WHERE workspace_id='" + w + "' AND " + field + "='" + key + "')"
+    );
+    const statements = [
+      guard("(SELECT rev FROM workspaces WHERE id=?)=? AND EXISTS(SELECT 1 FROM " + kind + " WHERE workspace_id=? AND uuid=?)" + (guards.length ? " AND " + guards.join(" AND ") : ""), w, current.rev, w, key),
+      clear,
+      sql("DELETE FROM " + kind + " WHERE workspace_id=? AND uuid=?", w, key),
+      sql("UPDATE workspaces SET rev=rev+1,floor=rev+1 WHERE id=?", w)
+    ];
     await env.DB.batch(statements);
     return { rev: current.rev + 1 };
   }
