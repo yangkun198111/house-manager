@@ -90,7 +90,7 @@ try {
   await accountButton.click();
   await p.getByRole("heading", { name: "切换账号" }).waitFor();
   await p.getByText("我的账号", { exact: true }).waitFor();
-  await click("修改昵称");
+  await click("修改昵称 ›");
   const nickname = "小院管家";
   await fill("nickname", nickname);
   await click("保存昵称");
