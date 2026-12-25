@@ -497,7 +497,7 @@ async function act(a, id) {
     case "trash":
       return dialog(
         "回收站",
-        types
+        '<div class="trashList">' + types
           .flatMap((k) =>
             db[k]
               .filter((r) => r.is_deleted || (k === "contracts" && r.status === "closed" && !r.restored_from_trash))
@@ -509,11 +509,11 @@ async function act(a, id) {
                   k === "contracts"
                     ? "已退租 · " + esc(r.start_date) + " 至 " + esc(r.end_date) + " · 恢复后仍为已退租"
                     : (r.deleted_at ? new Date(r.deleted_at).toLocaleDateString() : "已移入回收站"),
-                  button("restore", "恢复", k + ":" + r.uuid),
+                  (button("restore", "恢复", k + ":" + r.uuid) || '<button type="button" disabled title="当前账号没有该记录的恢复权限">无恢复权限</button>'),
                 ),
               ),
           )
-          .join("") || blank("回收站为空"),
+          .join("") + '</div>',
       );
     case "account":
       return accountPanel();
