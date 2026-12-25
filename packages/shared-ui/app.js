@@ -346,21 +346,30 @@ function rents() {
             "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
             '</div></details>').join("")
       : "") +
-    group("流水", '<span class="historyHint">点击记录展开历史详情</span>') +
-    (payments.map((r) => {
-      const c = db.contracts.find((item) => item.uuid === r.contract_id);
-      const house = c ? nameOf("houses", c.house_id) : "原合同";
-      return '<details class="ledgerItem"><summary><span><b>¥ ' +
-        yuan(r.amount_cents) + ' · ' + esc(r.remark || "收租") +
-        '</b><small>' + esc(r.paid_at) + ' · ' + house +
-        '</small></span><span class="expandLabel">展开详情</span></summary>' +
-        '<div class="ledgerDetail">所属房源：' + house +
-        '<br>租客：' + (c ? nameOf("tenants", c.tenant_id) : "原合同") +
-        '<br>入账日期：' + esc(r.paid_at) +
-        '<br>收租期间：' + esc(r.period_start) + ' 至 ' + esc(r.period_end) +
-        '<br>金额：¥ ' + yuan(r.amount_cents) +
-        '<br>备注：' + esc(r.remark || "无") + '</div></details>';
-    }).join("") || blank("暂无流水"))
+    group("历史记录", '<span class="historyHint">最近一笔 · 其余记录折叠</span>') +
+    (payments.length ? (() => {
+      const recordCard = (r) => {
+        const c = db.contracts.find((item) => item.uuid === r.contract_id);
+        const house = c ? nameOf("houses", c.house_id) : "原合同";
+        return '<details class="ledgerItem"><summary><span><b>¥ ' +
+          yuan(r.amount_cents) + ' · ' + esc(r.remark || "收租") +
+          '</b><small>' + esc(r.paid_at) + ' · ' + esc(house) +
+          '</small></span><span class="expandLabel">详情</span></summary>' +
+          '<div class="ledgerDetail">所属房源：' + esc(house) +
+          '<br>租客：' + esc(c ? nameOf("tenants", c.tenant_id) : "原合同") +
+          '<br>入账日期：' + esc(r.paid_at) +
+          '<br>收租期间：' + esc(r.period_start) + ' 至 ' + esc(r.period_end) +
+          '<br>金额：¥ ' + yuan(r.amount_cents) +
+          '<br>备注：' + esc(r.remark || "无") + '</div></details>';
+      };
+      return '<section class="historyStack">' + recordCard(payments[0]) +
+        (payments.length > 1
+          ? '<details class="historyArchive"><summary>查看更早的 ' +
+            (payments.length - 1) + ' 笔记录<span class="archiveChevron">⌄</span></summary>' +
+            '<div class="historyArchiveItems">' + payments.slice(1).map(recordCard).join("") +
+            '</div></details>'
+          : '') + '</section>';
+    })() : blank("暂无历史记录"))
   );
 }
 function repairs() {
