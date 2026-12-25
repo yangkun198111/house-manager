@@ -313,10 +313,13 @@ function houseList() {
   );
 }
 function rents() {
-  const db = state.db,
-    cs = live(db, "contracts").filter(
-      (c) => !focusContract || c.uuid === focusContract,
-    );
+  const db = state.db;
+  const cs = live(db, "contracts").filter(
+    (c) => c.status === "active" && (!focusContract || c.uuid === focusContract),
+  );
+  const payments = live(db, "rent_records")
+    .filter((r) => !focusContract || r.contract_id === focusContract)
+    .reverse();
   return (
     group(
       focusContract ? "合同详情" : "租赁合同",
@@ -324,32 +327,30 @@ function rents() {
         ? button("focus", "全部合同")
         : primary("contract", "＋ 新签合同"),
     ) +
-    (cs
-      .map((c) =>
-        row(
-          nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id),
-          `${c.start_date} 至 ${c.end_date}<br>¥ ${yuan(c.rent_cents)}/月 · ${c.pay_cycle} 个月一付 · 押金 ¥ ${yuan(c.deposit_cents)}<br>${c.status === "closed" ? "已退租" : c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + c.next_due_date}`,
-          c.status === "active"
-            ? button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
-                (canCollectRent(c, localDay())
-                  ? primary("pay", "收租", c.uuid)
-                  : "")
-            : "已归档",
-        ),
-      )
-      .join("") || blank("签约后可在这里收租")) +
-    group("实收流水") +
-    (live(db, "rent_records")
-      .filter((r) => cs.some((c) => c.uuid === r.contract_id))
-      .reverse()
-      .map((r) =>
-        row(
-          "¥ " + yuan(r.amount_cents) + " · " + esc(r.remark),
-          r.paid_at + " 入账<br>" + r.period_start + " 至 " + r.period_end,
-          nameOf("houses", cs.find((c) => c.uuid === r.contract_id).house_id),
-        ),
-      )
-      .join("") || blank("暂无流水"))
+    (cs.map((c) =>
+      '<div class="leaseCard">' +
+      row(
+        nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id),
+        `${c.start_date} 至 ${c.end_date}<br>¥ ${yuan(c.rent_cents)}/月 · ${c.pay_cycle} 个月一付 · 押金 ¥ ${yuan(c.deposit_cents)}<br>${c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + c.next_due_date}`,
+        button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
+          (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
+      ) + "</div>"
+    ).join("") || blank("暂无在租合同")) +
+    group("流水", '<span class="historyHint">点击记录展开历史详情</span>') +
+    (payments.map((r) => {
+      const c = db.contracts.find((item) => item.uuid === r.contract_id);
+      const house = c ? nameOf("houses", c.house_id) : "原合同";
+      return '<details class="ledgerItem"><summary><span><b>¥ ' +
+        yuan(r.amount_cents) + ' · ' + esc(r.remark || "收租") +
+        '</b><small>' + esc(r.paid_at) + ' · ' + house +
+        '</small></span><span class="expandLabel">展开详情</span></summary>' +
+        '<div class="ledgerDetail">所属房源：' + house +
+        '<br>租客：' + (c ? nameOf("tenants", c.tenant_id) : "原合同") +
+        '<br>入账日期：' + esc(r.paid_at) +
+        '<br>收租期间：' + esc(r.period_start) + ' 至 ' + esc(r.period_end) +
+        '<br>金额：¥ ' + yuan(r.amount_cents) +
+        '<br>备注：' + esc(r.remark || "无") + '</div></details>';
+    }).join("") || blank("暂无流水"))
   );
 }
 function repairs() {
