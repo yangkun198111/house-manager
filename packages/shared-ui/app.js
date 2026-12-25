@@ -592,7 +592,11 @@ function dataTools() {
   );
 }
 function input(name, label, value = "", type = "text", required = true) {
-  return `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
+  const optional = !required || label.includes("（选填）");
+  const cleanLabel = label.replace("（选填）", "");
+  const placeholders = { name: "请输入姓名", phone: "请输入手机号码", id_card: "请输入证件号码", address: "请输入详细地址", item: "请输入维修项目", remark: "请输入备注", area: "请输入面积", amount: "请输入金额", cost: "请输入金额" };
+  const placeholder = ["date", "number"].includes(type) ? "" : (placeholders[name] || "请输入" + cleanLabel);
+  return `<label class="fieldLabel"><span class="fieldTitle">${esc(cleanLabel)}${optional ? '<small class="optionalTag">选填</small>' : ""}</span><input name="${name}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
 }
 function select(name, label, options, value) {
   return `<label>${label}<select name="${name}">${options.map(([k, l]) => `<option value="${esc(k)}" ${k == value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
@@ -606,7 +610,12 @@ function dialog(title, body, submit, label = "保存") {
   modal.innerHTML =
     group(title, button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form>${body}<div class="error"></div>${submit ? '<button class="primary">' + label + "</button>" : ""}</form>`;
-  modal.querySelector("form").onsubmit = async (e) => {
+  const formNode = modal.querySelector("form");
+  const errorNode = formNode.querySelector(".error");
+  errorNode.setAttribute("role", "alert");
+  errorNode.setAttribute("aria-live", "assertive");
+  formNode.addEventListener("input", () => { if (errorNode.textContent) errorNode.textContent = ""; });
+  formNode.onsubmit = async (e) => {
     e.preventDefault();
     if (!submit) return;
     const btn =
@@ -618,10 +627,12 @@ function dialog(title, body, submit, label = "保存") {
       await submit(Object.fromEntries(new FormData(e.target)));
     } catch (err) {
       showError(err);
+      if (btn && modal.open) { btn.disabled = true; btn.dataset.blocked = "true"; }
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn && btn.dataset.blocked !== "true") btn.disabled = false;
     }
   };
+  formNode.addEventListener("input", () => { const btn = formNode.querySelector("button.primary"); if (btn?.dataset.blocked === "true") { btn.disabled = false; delete btn.dataset.blocked; } });
   modal.showModal();
 }
 const utilityTypes = [
