@@ -26,15 +26,19 @@ jobs:
         env:
           API_ORIGIN: ${{ vars.API_ORIGIN }}
       - run: |
+          for key in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!key}" ]; then echo "Missing required signing secret: $key"; exit 1; fi
+          done
+          export KEYSTORE_PATH="$RUNNER_TEMP/house-signing.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            test -n "$KEYSTORE_B64"
-            export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
             gradle -p apps/android assembleRelease
           else
             gradle -p apps/android assembleDebug
           fi
         env:
+          CI_VERSION_CODE: ${{ github.run_number }}
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
