@@ -1200,3 +1200,43 @@ button + button { margin-left: 0; }
   .leaseCard article.row button { font-size: 12px; padding: 8px 3px; }
   .settingList article.row button { min-width: 64px; padding: 8px; }
 }
+
+
+/* Unified mobile visual system, 2026-12 UI refinement */
+:root { --card-radius: 16px; }
+.hero, article, .card, .settingList, .profile, .leaseCard article, .ledgerItem, .historyArchive { border-radius: var(--card-radius); }
+.pageHeading { display: flex; flex-direction: column; align-items: flex-start; gap: 0; margin: 18px 0 14px; }
+.pageHeading h1 { margin: 0; font-size: clamp(22px, 5.8vw, 26px); line-height: 1.4; }
+.pageHeading #status { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; color: #64748b; }
+.pageHeading #status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #24a580; }
+.headerTools .avatarButton { width: 40px; height: 40px; min-width: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center; font-size: 16px; font-weight: 750; color: #235cd9; background: #e9f0ff; border-color: #d7e5ff; }
+.hero .stats span { color: #fff; font-size: 12px; font-weight: 500; }
+.hero .stats b { color: #fff; font-weight: 750; }
+.dueLink { display: flex; align-items: center; gap: 10px; padding: 12px 16px; min-height: 62px; }
+.dueLink .dueSummary { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; line-height: 1.35; }
+.dueLink .dueSummary b { font-size: 14px; overflow-wrap: anywhere; }
+.dueLink .dueSummary small { font-size: 12px; color: #a33b45; }
+.missingAddress { font-style: italic; color: #94a3b8; }
+.leaseCard article.row { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.leaseCard article.row > div:first-child { width: 100%; min-width: 0; }
+.leaseCard article.row > div:last-child { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; max-width: none; gap: 8px; }
+.leaseCard article.row button, .leaseCard article.row button.primary { grid-column: auto; min-height: 40px; width: 100%; margin: 0; padding: 9px 4px; font-size: 13px; }
+.leaseCard article.row button.primary { order: 3; }
+.leaseDates, .leaseMeta { display: block; margin-top: 5px; }
+.leaseFacts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 7px; }
+.leaseFacts > span { white-space: nowrap; }
+.leaseFacts b { font-weight: 650; color: #243858; }
+.settingList article.row { min-height: 76px; padding: 12px 0; }
+.settingList article.row small { display: block; margin-top: 3px; line-height: 1.35; color: #738198; font-size: 12px; }
+.settingList article.row > div:last-child { max-width: 124px; }
+.switchAccount { display: block; width: 100%; margin: 18px 0; padding: 12px; border: 1px solid #dce4f0; background: transparent; color: #64748b; font-weight: 500; }
+.profileCompact { padding: 16px; }
+.profileIdentity { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-top: 6px; }
+.profileIdentity > b { font-size: 18px; }
+.profileIdentity > small { color: #738198; overflow-wrap: anywhere; }
+.profileIdentity .renameLink { margin: 3px 0 0; padding: 0; background: transparent; color: #235cd9; font-size: 13px; font-weight: 550; }
+@media (max-width: 380px) {
+  .leaseCard article.row { display: flex; }
+  .leaseCard article.row > div:last-child { width: 100%; max-width: none; }
+  .leaseCard article.row button { font-size: 12px; }
+}
