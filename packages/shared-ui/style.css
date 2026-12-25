@@ -1558,3 +1558,10 @@ dialog:has(.trashList) > form {
   .trashList article.row { grid-template-columns:minmax(0,1fr); }
   .trashList article.row > div:last-child { justify-self:end; }
 }
+
+
+/* Permanent deletion: compact two-action confirmation and recycle-bin actions. */
+.trashList article.row > div:last-child { display:flex; align-items:center; gap:8px; }
+.trashList article.row button.danger { color:#B42318; border-color:#F2C9C6; background:#fff; }
+dialog:has(> .row h2):has(> form > .primary) .error:empty { display:none; }
+dialog:has(> .row h2) > .row button[data-a="dismiss"] { min-height:36px; }
