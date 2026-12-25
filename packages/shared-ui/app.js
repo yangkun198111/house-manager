@@ -123,23 +123,81 @@ function render() {
  <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav>`;
   statusText();
 }
+function dueGroups(contracts, today) {
+  const rentLimit = day(today, 3),
+    endLimit = day(today, 60);
+  return [
+    {
+      label: "应收租金",
+      field: "next_due_date",
+      items: contracts.filter(
+        (c) => c.next_due_date <= rentLimit && c.next_due_date <= c.end_date,
+      ),
+    },
+    {
+      label: "合同到期",
+      field: "end_date",
+      items: contracts.filter((c) => c.end_date <= endLimit),
+    },
+  ].filter((g) => g.items.length);
+}
+function dueDialog() {
+  const today = localDay();
+  const sections = dueGroups(active(state.db), today)
+    .map(({ label, field, items }) => {
+      const rent = field === "next_due_date";
+      return (
+        '<section class="dueGroup"><h3>' +
+        label +
+        "（" +
+        items.length +
+        "）</h3>" +
+        items
+          .sort((a, b) => a[field].localeCompare(b[field]))
+          .map((c) => {
+            const date = c[field],
+              days = (Date.parse(date) - Date.parse(today)) / 86400000;
+            const status =
+              days < 0
+                ? (rent ? "逾期" : "已到期") + -days + " 天"
+                : days === 0
+                  ? "今天"
+                  : days + " 天后";
+            return button(
+              "focus",
+              "<span><b>" +
+                nameOf("houses", c.house_id) +
+                " · " +
+                nameOf("tenants", c.tenant_id) +
+                "</b><small>" +
+                date +
+                (rent
+                  ? " 应收 ¥ " + yuan(c.rent_cents * c.pay_cycle)
+                  : " 到期") +
+                '</small></span><em class="' +
+                (days <= 0 ? "urgent" : "") +
+                '">' +
+                status +
+                "</em>",
+              c.uuid,
+              "dueItem",
+            );
+          })
+          .join("") +
+        "</section>"
+      );
+    })
+    .join("");
+  dialog("到期通知", sections || blank("暂无到期或应收提醒"));
+}
 function home() {
   const db = state.db,
     cs = active(db),
     hs = live(db, "houses"),
     today = localDay();
-  const alerts = cs
-    .flatMap((c) =>
-      [
-        [c.next_due_date, "应收", 3],
-        [c.end_date, "到期", 60],
-      ]
-        .filter(([d, , n]) => d <= day(today, n) && d <= c.end_date)
-        .map(([d, l]) => [d, c, l]),
-    )
-    .sort(([a], [b]) => a.localeCompare(b));
+  const alerts = dueGroups(cs, today);
   return `<section class="hero">${city()}在租月租金（元）<strong>¥ ${yuan(sum(cs, "rent_cents"))}</strong><div class="stats">${["总房源", "已租", "空置"].map((t, i) => `<span>${t}<b>${[hs.length, cs.length, hs.length - cs.length][i]}</b></span>`).join("")}</div></section>
- ${alerts.map(([d, c, l]) => button("focus", `<i></i>${nameOf("houses", c.house_id)} · ${d} ${l} ›`, c.uuid, "alert")).join("")}
+ ${alerts.length ? button("due", '<i aria-hidden="true"></i>到期通知', "", "alert dueLink") : ""}
  ${group("房源管理", primary("house", "＋ 新增房源"))}
  <input id="search" type="search" placeholder="搜索房源名称或地址" value="${esc(query)}">
  <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div><div id="houses">${houseList()}</div>`;

@@ -168,8 +168,10 @@ try {
   }
   const start = lease.locator("[name=start_date]"),
     end = lease.locator("[name=end_date]");
-  const original = await start.inputValue(),
-    expiry = await end.inputValue();
+  const original = await start.inputValue();
+  const expiry = new Date(Date.parse(original) + 45 * 86400000)
+    .toISOString()
+    .slice(0, 10);
   await start.fill("2028-01-01");
   assert.equal(await end.inputValue(), "2028-12-31");
   await end.fill("2029-01-31");
@@ -177,13 +179,22 @@ try {
   assert.equal(await end.inputValue(), "2029-01-31");
   await end.fill(expiry);
   await click("保存");
-  await p.locator("main [data-a=focus]").filter({ hasText: "应收" }).waitFor();
+  const due = p.getByRole("button", { name: "到期通知", exact: true });
+  await due.waitFor();
+  assert.equal(await due.count(), 1);
+  assert.equal(await p.locator("main .alert[data-a=focus]").count(), 0);
   assert.equal(await p.locator("header .bell span").count(), 0);
   await click("消息中心");
   await p.getByText("暂无新消息").waitFor();
   assert.doesNotMatch(await p.locator("dialog").innerText(), /应收|到期/);
   await click("关闭");
-  await click("合同");
+  await due.click();
+  const dueList = p.locator("dialog[open] .dueItem");
+  assert.equal(await dueList.count(), 2);
+  assert.match(await dueList.first().innerText(), /应收 ¥ 3,200\.12/);
+  assert.ok((await dueList.last().innerText()).includes(expiry + " 到期"));
+  await dueList.first().click();
+  await p.getByRole("heading", { name: "合同详情" }).waitFor();
   const pay = p.locator('[data-a="pay"]');
   await pay.click();
   await p.getByText("是否确定收租？").waitFor();
@@ -197,6 +208,10 @@ try {
   await idle();
   await p.reload();
   await idle();
+  await due.click();
+  assert.equal(await dueList.count(), 1);
+  assert.match(await dueList.first().innerText(), /到期/);
+  await click("关闭");
   await click("详情");
   await utilities.waitFor();
   assert.equal(await utilities.inputValue(), "accounts");
@@ -232,6 +247,7 @@ try {
   await click("待同步 1");
   await idle();
   await click("首页");
+  assert.equal(await due.count(), 0);
   await click("空置");
   await p.getByText("测试房源", { exact: false }).first().waitFor();
   assert.equal(

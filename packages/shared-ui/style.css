@@ -259,6 +259,56 @@ em {
   margin: 10px 0;
   text-align: left;
 }
+.dueLink::after,
+.dueItem::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  flex: none;
+}
+.dueLink::after {
+  float: right;
+  margin: 5px 3px 0 0;
+}
+.dueGroup h3 {
+  margin: 15px 0 4px;
+  color: #405575;
+}
+.dueItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  color: #152541;
+  background: white;
+  border-radius: 0;
+  padding: 12px 4px;
+  border-bottom: 1px solid #edf1f7;
+}
+.dueItem + .dueItem {
+  margin-left: 0;
+}
+.dueItem span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dueItem small {
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.dueItem::after {
+  color: #8294ad;
+}
+.dueItem .urgent {
+  color: #bd2b39;
+  background: #ffedee;
+}
 .alert i {
   display: inline-block;
   background: #e64550;

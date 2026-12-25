@@ -461,7 +461,10 @@ async function act(a, id) {
     case "filter":
       filter = id;
       return render();
+    case "due":
+      return dueDialog();
     case "focus":
+      modal.close();
       focusContract = id;
       page = 1;
       return render();

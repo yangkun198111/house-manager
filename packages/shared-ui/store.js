@@ -426,7 +426,7 @@ function refreshRentAtMidnight() {
   midnight.setHours(24, 0, 0, 0);
   setTimeout(
     () => {
-      if (session && page === 1) render();
+      if (session && (page === 0 || page === 1)) render();
       refreshRentAtMidnight();
     },
     midnight.getTime() - Date.now() + 100,
