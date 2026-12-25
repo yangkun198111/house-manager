@@ -181,6 +181,26 @@ try {
   assert.equal(await end.inputValue(), "2029-01-31");
   await end.fill(expiry);
   await click("保存");
+  // Editing an unpaid contract updates its fields and survives reopening.
+  await click("收租");
+  await click("编辑");
+  await p.getByRole("heading", { name: "编辑合同" }).waitFor();
+  await fill("name", "更正租客");
+  await fill("phone", "13800138000");
+  await fill("rent", "3300.12");
+  await fill("deposit", "6600.24");
+  await click("保存修改");
+  await p.getByText("更正租客", { exact: false }).first().waitFor();
+  await click("编辑");
+  assert.equal(await p.locator('dialog [name="rent"]').inputValue(), "3300.12");
+  assert.equal(await p.locator('dialog [name="deposit"]').inputValue(), "6600.24");
+  assert.equal(await p.locator('dialog [name="phone"]').inputValue(), "13800138000");
+  await click("关闭");
+  // Restore original rent to preserve downstream payment expectations.
+  await click("编辑");
+  await fill("rent", "3200.12");
+  await click("保存修改");
+  await click("首页");
   const due = p.getByRole("button", { name: "到期通知", exact: true });
   await due.waitFor();
   assert.equal(await due.count(), 1);
@@ -266,6 +286,19 @@ try {
   await click("确定收租");
   await pay.waitFor({ state: "detached" });
   await p.getByText("¥ 3,200.12 · 周期收租").waitFor();
+  // Once payments exist, only tenant identity fields may be edited.
+  await click("编辑");
+  await p.getByRole("heading", { name: "编辑合同" }).waitFor();
+  assert.equal(await p.locator('dialog [name="rent"]').isDisabled(), true);
+  assert.equal(await p.locator('dialog [name="start_date"]').isDisabled(), true);
+  await fill("name", "收款后更正姓名");
+  await click("保存修改");
+  await p.getByText("收款后更正姓名", { exact: false }).first().waitFor();
+  await click("编辑");
+  assert.equal(await p.locator('dialog [name="name"]').inputValue(), "收款后更正姓名");
+  assert.equal(await p.locator('dialog [name="rent"]').inputValue(), "3200.12");
+  await click("关闭");
+
   await p.context().setOffline(false);
   await idle();
   await p.reload();
