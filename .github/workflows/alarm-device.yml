@@ -1,0 +1,39 @@
+name: Android alarm delivery
+on:
+  push:
+    branches: [codex/alarm-check-13d4d52]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Build with synthetic local reminders only
+        run: |
+          node scripts/build.js
+          node scripts/alarm-fixture.mjs
+          gradle -p apps/android assembleDebug
+      - name: Allow runner user to access emulator acceleration
+        run: sudo chgrp "$(id -gn)" /dev/kvm && sudo chmod g+rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/alarm-emulator.sh

@@ -1,0 +1,148 @@
+import {
+  check,
+  types,
+  validate,
+  allows,
+  validDate,
+  canCollectRent,
+  payment,
+} from "../domain/index.js";
+export const fields = {
+  houses: "name address area base_rent_cents deposit_cents meter_info remark",
+  tenants: "name phone id_card remark",
+  contracts:
+    "house_id tenant_id start_date end_date pay_cycle rent_cents deposit_cents next_due_date status",
+  rent_records:
+    "contract_id period_start period_end amount_cents paid_at remark",
+  repairs: "house_id repair_date item cost_cents payer remark",
+};
+export function clean(k, r) {
+  check(types.includes(k));
+  const obj = { uuid: r.uuid, is_deleted: r.is_deleted ?? 0 };
+  for (const f of fields[k].split(" ")) {
+    const v = r[f];
+    if (f.endsWith("_cents") || f === "pay_cycle")
+      check(Number.isSafeInteger(v));
+    else check(typeof v === "string");
+    obj[f] = v;
+  }
+  return obj;
+}
+export function assertScope(s, o) {
+  check(
+    s.account_id === o.account_id && s.workspace_id === o.workspace_id,
+    "账本不匹配，已暂停",
+  );
+}
+export function encodeFile(s, db, csv, time) {
+  const body = JSON.stringify({
+    schema: 1,
+    account_id: s.account_id,
+    workspace_id: s.workspace_id,
+    time,
+    db,
+  });
+  return csv
+    ? "workspace_id,account_id,time,entity,json\r\n" +
+        types
+          .flatMap((k) =>
+            db[k].map((r) =>
+              [
+                s.workspace_id,
+                s.account_id,
+                time,
+                k,
+                '"' + JSON.stringify(r).replaceAll('"', '""') + '"',
+              ].join(","),
+            ),
+          )
+          .join("\r\n")
+    : body;
+}
+export function decodeFile(s, text) {
+  let data;
+  if (text.startsWith("workspace_id,account_id,time,entity,json")) {
+    data = Object.fromEntries(types.map((k) => [k, []]));
+    for (const line of text.trim().split(/\r?\n/).slice(1)) {
+      const m = line.match(/^([^,]+),([^,]+),(\d+),([a-z_]+),"(.*)"$/);
+      check(
+        m &&
+          m[1] === s.workspace_id &&
+          m[2] === s.account_id &&
+          types.includes(m[4]),
+        "CSV 账本或格式错误",
+      );
+      data[m[4]].push(JSON.parse(m[5].replaceAll('""', '"')));
+    }
+  } else {
+    const file = JSON.parse(text);
+    assertScope(s, file);
+    check(file.schema === 1);
+    data = file.db;
+  }
+  validate(data);
+  return types.flatMap((k) => data[k].map((r) => [k, clean(k, r)]));
+}
+
+// Verify the actual rows, never a client-provided action or role.
+export function mayWrite(book, db, changes) {
+  if (allows(book, "import")) return true;
+  const can = (k) => allows(book, k);
+  const same = (k, a, b) =>
+    JSON.stringify(clean(k, a)) === JSON.stringify(clean(k, b));
+  if (changes.length === 1) {
+    const [k, row] = changes[0];
+    if (!["houses", "repairs"].includes(k) || !can(k)) return false;
+    const prev = db[k].find((r) => r.uuid === row.uuid);
+    if ((prev?.is_deleted ?? 0) !== row.is_deleted)
+      return (
+        !!prev &&
+        can("trash") &&
+        same(k, row, { ...prev, is_deleted: row.is_deleted })
+      );
+    return !row.is_deleted;
+  }
+  if (changes.length !== 2) return false;
+  const contract = changes.find(([k]) => k === "contracts")?.[1];
+  if (!contract || contract.is_deleted) return false;
+  const prev = db.contracts.find((c) => c.uuid === contract.uuid);
+  const tenant = changes.find(([k]) => k === "tenants")?.[1];
+  if (tenant) {
+    return (
+      can("lease") &&
+      !prev &&
+      !tenant.is_deleted &&
+      contract.status === "active" &&
+      contract.next_due_date === contract.start_date &&
+      tenant.uuid === contract.tenant_id &&
+      !db.tenants.some((t) => t.uuid === tenant.uuid)
+    );
+  }
+  const receipt = changes.find(([k]) => k === "rent_records")?.[1];
+  if (
+    !receipt ||
+    !prev ||
+    prev.is_deleted ||
+    prev.status !== "active" ||
+    receipt.is_deleted ||
+    db.rent_records.some((r) => r.uuid === receipt.uuid) ||
+    !validDate(receipt.paid_at)
+  )
+    return false;
+  const closing = contract.status === "closed";
+  if (
+    !can(closing ? "checkout" : "collect") ||
+    (!closing && !canCollectRent(prev, receipt.paid_at))
+  )
+    return false;
+  const expected = payment(
+    prev,
+    receipt.uuid,
+    receipt.paid_at,
+    closing ? receipt.amount_cents : null,
+  );
+  return (
+    same("contracts", contract, expected[0][1]) &&
+    same("rent_records", receipt, expected[1][1])
+  );
+}
