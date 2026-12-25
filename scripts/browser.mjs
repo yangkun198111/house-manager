@@ -189,7 +189,15 @@ try {
   assert.doesNotMatch(await p.locator("dialog").innerText(), /应收|到期/);
   await click("关闭");
   await click("设置");
-  await click("设置提醒");
+  const openAlarm = async () => {
+    await p
+      .locator(".settingList article")
+      .filter({ hasText: "闹钟" })
+      .getByRole("button", { name: "设置", exact: true })
+      .click();
+    await p.getByRole("heading", { name: "闹钟", exact: true }).waitFor();
+  };
+  await openAlarm();
   const enabled = p.locator("[name=enabled]"),
     clock = p.locator("[name=alarmTime]"),
     rentDays = p.locator("[name=rentDays]"),
@@ -231,7 +239,7 @@ try {
   await simulateAlarm();
   assert.equal(await p.locator("dialog[open]").count(), 0);
   await click("设置");
-  await click("设置提醒");
+  await openAlarm();
   assert.equal(await p.locator("[name=endDaysCustom]").inputValue(), "29");
   await endDays.selectOption("60");
   assert.ok(await p.locator("[name=endDaysCustom]").isHidden());
@@ -312,7 +320,7 @@ try {
     await p.locator("main").innerText(),
     /[a-f0-9]{8}-[a-f0-9]{4}-/,
   );
-  await click("设置提醒");
+  await openAlarm();
   assert.equal(await enabled.isChecked(), false);
   assert.equal(await clock.inputValue(), "14:25");
   assert.equal(await rentDays.inputValue(), "custom");

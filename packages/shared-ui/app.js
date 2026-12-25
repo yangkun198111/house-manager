@@ -323,11 +323,11 @@ function settings() {
     row("回收站", "", button("trash", "查看")) +
     row("数据与备份", "", button("dataTools", "打开")) +
     row(
-      "到期闹钟提醒",
+      "闹钟",
       alarmSettings().enabled
         ? "已开启 · " + esc(alarmSettings().time)
         : "已关闭",
-      button("alarmSettings", "设置提醒"),
+      button("alarmSettings", "设置"),
     ) +
     "</section>" +
     button("account", "切换账号", "", "alert")
@@ -360,7 +360,7 @@ function editAlarm() {
   }
   const times = ["07:00", "08:00", "09:00", "12:00", "18:00", "20:00"];
   dialog(
-    "到期闹钟提醒",
+    "闹钟",
     '<label class="grant"><input type="checkbox" name="enabled" ' +
       (alarm.enabled ? "checked" : "") +
       ">开启定时提醒</label>" +
