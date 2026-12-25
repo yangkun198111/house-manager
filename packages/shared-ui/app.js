@@ -336,10 +336,29 @@ function settings() {
 function editAlarm() {
   const alarm = alarmSettings(),
     turn = epoch;
-  const choices = [0, 1, 2, 3, 5, 7, 10, 15, 30, 45, 60, 90].map((n) => [
-    n,
-    n ? "提前 " + n + " 天" : "当天",
-  ]);
+  const choices = [
+    0, 1, 2, 3, 4, 5, 6, 7, 10, 14, 15, 20, 21, 30, 45, 60, 90, 120, 180, 365,
+  ].map((n) => [n, n ? "提前 " + n + " 天" : "当天"]);
+  function dayChoice(key, label, value) {
+    const standard = choices.some(([n]) => n === value);
+    return (
+      '<div class="dayChoice">' +
+      select(
+        key,
+        label,
+        [...choices, ["custom", "自定义天数"]],
+        standard ? value : "custom",
+      ) +
+      '<label class="customDays" hidden>提前天数（0–365）<input name="' +
+      key +
+      'Custom" aria-label="' +
+      label +
+      '提前天数" type="number" inputmode="numeric" required min="0" max="365" step="1" placeholder="0 为当天" value="' +
+      (standard ? "" : value) +
+      '"></label></div>'
+    );
+  }
+  const times = ["07:00", "08:00", "09:00", "12:00", "18:00", "20:00"];
   dialog(
     "到期闹钟提醒",
     '<label class="grant"><input type="checkbox" name="enabled" ' +
@@ -347,9 +366,20 @@ function editAlarm() {
       ">开启定时提醒</label>" +
       '<div class="houseGrid"><div class="fullRow">' +
       input("alarmTime", "提醒时间", alarm.time, "time") +
-      "</div>" +
-      select("rentDays", "应收租金", choices, alarm.rentDays) +
-      select("endDays", "合同到期", choices, alarm.endDays) +
+      '<div class="alarmPresets" role="group" aria-label="常用提醒时间">' +
+      times
+        .map(
+          (time) =>
+            '<button type="button" data-time="' +
+            time +
+            '">' +
+            time +
+            "</button>",
+        )
+        .join("") +
+      "</div></div>" +
+      dayChoice("rentDays", "应收租金", alarm.rentDays) +
+      dayChoice("endDays", "合同到期", alarm.endDays) +
       "</div>" +
       "<small>仅对本机当前物业生效。关闭定时提醒后，首页仍按所选天数显示到期通知。</small>" +
       (native
@@ -362,13 +392,13 @@ function editAlarm() {
       const next = {
         enabled: !!v.enabled,
         time: v.alarmTime || alarm.time,
-        rentDays: +v.rentDays,
-        endDays: +v.endDays,
+        rentDays: +(v.rentDays === "custom" ? v.rentDaysCustom : v.rentDays),
+        endDays: +(v.endDays === "custom" ? v.endDaysCustom : v.endDays),
       };
       check(
         /^([01]\d|2[0-3]):[0-5]\d$/.test(next.time) &&
-          [next.rentDays, next.endDays].every((n) =>
-            choices.some(([d]) => n === d),
+          [next.rentDays, next.endDays].every(
+            (n) => Number.isInteger(n) && n >= 0 && n <= 365,
           ),
         "请检查时间和提醒天数",
       );
@@ -382,11 +412,34 @@ function editAlarm() {
     },
     "保存设置",
   );
-  const { enabled, alarmTime } = modal.querySelector("form").elements;
-  enabled.onchange = () => {
+  const fields = modal.querySelector("form").elements;
+  const { enabled, alarmTime } = fields;
+  const presets = modal.querySelectorAll("[data-time]");
+  function updateTime() {
     alarmTime.disabled = !enabled.checked;
-  };
-  enabled.onchange();
+    for (const btn of presets) {
+      btn.disabled = alarmTime.disabled;
+      btn.setAttribute(
+        "aria-pressed",
+        String(btn.dataset.time === alarmTime.value),
+      );
+    }
+  }
+  for (const btn of presets)
+    btn.onclick = () => {
+      alarmTime.value = btn.dataset.time;
+      updateTime();
+    };
+  enabled.onchange = alarmTime.oninput = updateTime;
+  updateTime();
+  for (const key of ["rentDays", "endDays"]) {
+    const choice = fields[key],
+      custom = fields[key + "Custom"];
+    choice.onchange = () => {
+      custom.disabled = custom.parentElement.hidden = choice.value !== "custom";
+    };
+    choice.onchange();
+  }
 }
 function dataTools() {
   dialog(

@@ -198,9 +198,25 @@ try {
   assert.equal(await clock.inputValue(), "09:00");
   assert.equal(await rentDays.inputValue(), "3");
   assert.equal(await endDays.inputValue(), "60");
+  await click("18:00");
+  assert.equal(await clock.inputValue(), "18:00");
+  assert.equal(
+    await p.getByRole("button", { name: "18:00" }).getAttribute("aria-pressed"),
+    "true",
+  );
   await clock.fill("14:25");
-  await endDays.selectOption("30");
-  await rentDays.selectOption("7");
+  assert.equal(await p.locator(".alarmPresets [aria-pressed=true]").count(), 0);
+  await endDays.selectOption("custom");
+  await fill("endDaysCustom", "29");
+  await rentDays.selectOption("custom");
+  await fill("rentDaysCustom", "366");
+  await click("保存设置");
+  assert.ok(
+    await p
+      .locator("[name=rentDaysCustom]")
+      .evaluate((el) => el.validity.rangeOverflow),
+  );
+  await fill("rentDaysCustom", "8");
   await click("保存设置");
   await p.getByText("已开启 · 14:25").waitFor();
   await click("首页");
@@ -216,7 +232,9 @@ try {
   assert.equal(await p.locator("dialog[open]").count(), 0);
   await click("设置");
   await click("设置提醒");
+  assert.equal(await p.locator("[name=endDaysCustom]").inputValue(), "29");
   await endDays.selectOption("60");
+  assert.ok(await p.locator("[name=endDaysCustom]").isHidden());
   await enabled.uncheck();
   assert.ok(await clock.isDisabled());
   await click("保存设置");
@@ -297,7 +315,9 @@ try {
   await click("设置提醒");
   assert.equal(await enabled.isChecked(), false);
   assert.equal(await clock.inputValue(), "14:25");
-  assert.equal(await rentDays.inputValue(), "7");
+  assert.equal(await rentDays.inputValue(), "custom");
+  assert.equal(await p.locator("[name=rentDaysCustom]").inputValue(), "8");
+  assert.ok(await p.getByRole("button", { name: "18:00" }).isDisabled());
   await click("关闭");
   await click("管理物业");
   await p.getByRole("heading", { name: "我的物业" }).waitFor();

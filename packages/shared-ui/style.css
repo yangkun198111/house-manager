@@ -411,6 +411,34 @@ dialog {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 10px;
 }
+.alarmPresets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 7px 0 4px;
+}
+.alarmPresets button {
+  margin: 0;
+  padding: 8px 2px;
+  font-size: 14px;
+  background: #f1f4f9;
+  color: #405575;
+  font-variant-numeric: tabular-nums;
+}
+.alarmPresets button[aria-pressed="true"] {
+  color: #1852cf;
+  background: #e7efff;
+  box-shadow: inset 0 0 0 1px #5489f0;
+}
+.alarmPresets button:disabled {
+  opacity: 0.5;
+}
+.houseGrid .customDays[hidden] {
+  display: none;
+}
+.customDays {
+  margin-top: 6px;
+}
 .houseGrid label {
   display: block;
   min-width: 0;
