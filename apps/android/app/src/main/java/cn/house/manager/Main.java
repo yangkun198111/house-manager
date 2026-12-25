@@ -27,7 +27,14 @@ public class Main extends Activity {
   WebView web=new WebView(this);
   setContentView(web);
   web.setOnApplyWindowInsetsListener((view,insets)->{
-   view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+   if(Build.VERSION.SDK_INT>=30){
+    android.graphics.Insets bars=insets.getInsets(
+      WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+    view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+   }else{
+    view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
+      insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+   }
    return insets;
   });
   web.getSettings().setJavaScriptEnabled(true);
