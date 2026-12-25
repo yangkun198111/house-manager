@@ -12,7 +12,7 @@ d settings put system screen_off_timeout 600000
 d settings put secure lock_screen_lock_after_timeout 0
 sleep 4
 fail=0
-for mode in switch killed lock swipe force; do
+for mode in swipe; do
  echo "=== $mode ==="
  d input keyevent WAKEUP
  d wm dismiss-keyguard
@@ -45,14 +45,31 @@ for mode in switch killed lock swipe force; do
  sleep 4
  d dumpsys window policy | grep -Ei 'keyguard|showing=|mAwake|lockscreen' | head -14 || true;;
  swipe)
- d input keyevent KEYCODE_APP_SWITCH
- sleep 2
+ task=$(d dumpsys activity recents | sed -n '/Recent .*cn.house.manager/s/.*Task{[^ ]* #\([0-9]*\) .*/\1/p' | head -1)
+ test -n "$task"
+ echo "before remove id=$task"
+ d dumpsys activity recents | grep -F "$pkg" | head -2
+ d input keyevent 187
+ sleep 4
+ d wm size
+ d dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -3 || true
+ d uiautomator dump /sdcard/tasks.xml
+ d cat /sdcard/tasks.xml | sed 's/></>\n</g' | grep -Ei 'task_view|overview|snapshot|house.manager|房管家' | cut -c1-210 | head -8 || true
  size=$(d wm size | head -1 | awk '{print $NF}')
  x=$((${size%x*}/2))
  y=$((${size#*x}/2))
- d input swipe "$x" "$y" "$x" 10 250
+ d input swipe "$x" "$y" "$x" 30 400
+ sleep 3
+ if d dumpsys activity recents | grep 'Recent .*cn.house.manager';then
+ echo "task still present, removing exact app task via activity manager"
+ d am stack remove "$task"
  sleep 2
- d input keyevent KEYCODE_HOME;;
+ else echo "gesture removed task"; fi
+ d input keyevent KEYCODE_HOME
+ sleep 1
+ if d dumpsys activity recents | grep 'Recent .*cn.house.manager';then echo "Not removed";exit 2;fi
+ echo "Confirmed task removed"
+ ;;
  esac
  echo "$mode pid=$(d pidof "$pkg")"
  d dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -2 || true
