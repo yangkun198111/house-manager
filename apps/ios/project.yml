@@ -1,0 +1,21 @@
+name: HouseManager
+options:
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  HouseManager:
+    type: application
+    platform: iOS
+    sources:
+      - HouseManager.swift
+      - path: ../../dist
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.house.manager
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 房管家
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
