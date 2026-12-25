@@ -1,0 +1,54 @@
+name: House Manager - Windows self-hosted runner
+on:
+  workflow_dispatch:
+    inputs:
+      run_android_build:
+        description: Build Android debug APK on this PC
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  windows-check:
+    # Manual dispatch only. Do not add pull_request triggers to a self-hosted runner
+    # in this public repository.
+    runs-on: [self-hosted, Windows, X64, house-manager]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify local toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --version
+          java -version
+          if (Get-Command adb -ErrorAction SilentlyContinue) {
+            adb version
+            adb devices
+          } else {
+            Write-Warning 'Android platform-tools (adb) not found on PATH'
+          }
+          if (Get-Command gcloud -ErrorAction SilentlyContinue) {
+            gcloud --version
+          } else {
+            Write-Warning 'gcloud CLI not found; Firebase Test Lab cannot run on this host yet'
+          }
+      - name: Build Android APK
+        if: inputs.run_android_build
+        shell: pwsh
+        env:
+          API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/build.js
+          node --check dist/app.js
+          node --test
+          ./gradlew.bat -p apps/android assembleDebug
+          if ($LASTEXITCODE -ne 0) { throw 'Android Gradle build failed' }
+      - name: Upload debug APK
+        if: success() && inputs.run_android_build
+        uses: actions/upload-artifact@v4
+        with:
+          name: house-manager-windows-debug-apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
