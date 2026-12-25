@@ -399,13 +399,44 @@ async function route(request, env) {
       createdId,
     };
   }
-  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members)$/);
+  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members|purge)$/);
   check(match);
   const w = match[1];
   const member =
     "SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1";
   const me = await sql(member, w, u).first();
   permit(me);
+  if (match[2] === "purge") {
+    const kind = String(b.kind || "");
+    const key = String(b.uuid || "");
+    requireThat(types.includes(kind) && /^[a-f0-9-]{36}$/.test(key), 400, "删除目标无效");
+    const role = await sql("SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1", w, u).first();
+    permit(role?.role === "owner");
+    const current = await sql("SELECT rev FROM workspaces WHERE id=?", w).first();
+    requireThat(Number.isSafeInteger(b.cursor) && b.cursor === current.rev, 409, "云端数据已更新，请同步后重试");
+    const target = await sql("SELECT data FROM " + kind + " WHERE workspace_id=? AND uuid=?", w, key).first();
+    requireThat(target, 404, "记录不存在");
+    const record = JSON.parse(target.data);
+    requireThat(record.is_deleted || (kind === "contracts" && record.status === "closed" && !record.restored_from_trash), 409, "仅可永久删除回收站记录");
+    const child = {
+      houses: [["rent_records","contract_id","contracts","house_id"],["contracts","house_id"],["repairs","house_id"]],
+      contracts: [["rent_records","contract_id"]],
+      tenants: [["rent_records","contract_id","contracts","tenant_id"],["contracts","tenant_id"]],
+      rent_records: [],
+      repairs: []
+    };
+    const statements = [guard("(SELECT rev FROM workspaces WHERE id=?)=? AND EXISTS(SELECT 1 FROM " + kind + " WHERE workspace_id=? AND uuid=?)", w, current.rev, w, key), clear];
+    // Delete dependent records first to respect SQLite foreign keys.
+    for (const spec of child[kind]) {
+      const [table, field, through, parentField] = spec;
+      if (through) statements.push(sql("DELETE FROM " + table + " WHERE workspace_id=? AND " + field + " IN (SELECT uuid FROM " + through + " WHERE workspace_id=? AND " + parentField + "=?)", w, w, key));
+      else statements.push(sql("DELETE FROM " + table + " WHERE workspace_id=? AND " + field + "=?", w, key));
+    }
+    statements.push(sql("DELETE FROM " + kind + " WHERE workspace_id=? AND uuid=?", w, key));
+    statements.push(sql("UPDATE workspaces SET rev=rev+1,floor=rev+1 WHERE id=?", w));
+    await env.DB.batch(statements);
+    return { rev: current.rev + 1 };
+  }
   if (match[2] === "members") {
     permit(canManage(me.role, "member"));
     if (b.cancelId) {
