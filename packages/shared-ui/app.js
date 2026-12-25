@@ -569,7 +569,8 @@ const houseOptions = () =>
   live(state.db, "houses").map((h) => [h.uuid, h.name]);
 function dialog(title, body, submit, label = "保存") {
   const openedAt = state.cursor;
-  modal.classList.toggle("houseDialog", body.includes('class="houseGrid"'));
+  modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
+  modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   modal.innerHTML =
     group(title, button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form>${body}<div class="error"></div>${submit ? '<button class="primary">' + label + "</button>" : ""}</form>`;
@@ -598,7 +599,7 @@ const utilityTypes = [
 ];
 function utilityPanel() {
   return `<section class="utilities" data-mode="full">
- <div class="row"><strong>水电煤</strong>
+ <div class="row"><strong>水电煤 · 本机私密资料</strong>
  <select aria-label="水电煤展示方式"><option value="full">账号和密码</option><option value="accounts">仅账号</option><option value="closed">收起</option></select></div>
  ${utilityTypes
    .map(
@@ -678,8 +679,8 @@ async function editHouse(id) {
     '<div class="fullRow">' +
     input("address", "详细地址", r?.address, "text", false) +
     "</div>" +
-    input("base", "月租 (元)", (r?.base_rent_cents || 0) / 100, "number") +
-    input("deposit", "押金 (元)", (r?.deposit_cents || 0) / 100, "number") +
+    '<div class="moneyField">' + input("base", "月租 (元)", (r?.base_rent_cents || 0) / 100, "number") + "</div>" +
+    '<div class="moneyField">' + input("deposit", "押金 (元)", (r?.deposit_cents || 0) / 100, "number") + "</div>" +
     input("meter_info", "表号 / 读数", r?.meter_info, "text", false) +
     input("remark", "备注", r?.remark, "text", false) +
     "</div>";
@@ -747,7 +748,7 @@ function edit(kind, id) {
     select("house_id", "房屋", houseOptions(), r?.house_id || repairHouse) +
     input("item", "维修项目", r?.item) +
     input("repair_date", "维修日期", r?.repair_date || localDay(), "date") +
-    input("cost", "金额（元）", (r?.cost_cents || 0) / 100, "number") +
+    '<div class="moneyField">' + input("cost", "金额（元）", (r?.cost_cents || 0) / 100, "number") + "</div>" +
     select(
       "payer",
       "承担方",
@@ -811,8 +812,8 @@ function sign(id) {
         day(nextDue(localDay(), localDay(), 12), -1),
         "date",
       ) +
-      input("rent", "月租金（元）", h.base_rent_cents / 100, "number") +
-      input("deposit", "押金（元）", h.deposit_cents / 100, "number") +
+      '<div class="moneyField">' + input("rent", "月租金（元）", h.base_rent_cents / 100, "number") + "</div>" +
+      '<div class="moneyField">' + input("deposit", "押金（元）", h.deposit_cents / 100, "number") + "</div>" +
       '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
       [
         [1, "月付"],
