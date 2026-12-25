@@ -514,7 +514,17 @@ async function act(a, id) {
                 ),
               ),
           )
-          .join("") || blank("回收站为空"),
+          .join("") +
+          live(db, "contracts").filter((c) => c.status === "closed").map((c) =>
+            '<details class="archivedLease"><summary><b>' +
+            nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
+            '</b><small>已退租 · 点击查看历史合同</small></summary><div>' +
+            esc(c.start_date) + " 至 " + esc(c.end_date) +
+            "<br>月租 ¥ " + yuan(c.rent_cents) +
+            " · 押金 ¥ " + yuan(c.deposit_cents) +
+            "<br>历史流水 " + live(db, "rent_records").filter((r) => r.contract_id === c.uuid).length +
+            " 笔（仍保留在「流水」中）</div></details>"
+          ).join("") || blank("回收站为空"),
       );
     case "account":
       return accountPanel();
