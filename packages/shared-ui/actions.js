@@ -489,7 +489,8 @@ async function act(a, id) {
             ? input("amount", "实收尾款（元）", 0, "number")
             : ` · 本期 ${c.next_due_date} 起，实收 ¥ ${yuan(c.rent_cents * c.pay_cycle)}`),
         (v) =>
-          commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null)),
+          commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null).map(([kind, record]) =>
+            kind === "contracts" && close ? [kind, { ...record, is_deleted: 1 }] : [kind, record])),
         close ? "结清并释放房源" : "确定收租",
       );
     }
@@ -497,7 +498,7 @@ async function act(a, id) {
     case "restore": {
       const [k, key] = id.split(":");
       const r = db[k].find((v) => v.uuid === key);
-      return commit([[k, { ...r, is_deleted: a === "delete" ? 1 : 0 }]]);
+      return commit([[k, { ...r, is_deleted: a === "delete" ? 1 : 0, ...(a === "restore" && k === "contracts" && r.status === "closed" ? { restored_from_trash: true } : {}) }]]);
     }
     case "trash":
       return dialog(
@@ -505,26 +506,20 @@ async function act(a, id) {
         types
           .flatMap((k) =>
             db[k]
-              .filter((r) => r.is_deleted)
+              .filter((r) => r.is_deleted || (k === "contracts" && r.status === "closed" && !r.restored_from_trash))
               .map((r) =>
                 row(
-                  esc(r.name || r.item || r.uuid),
-                  new Date(r.deleted_at).toLocaleDateString(),
+                  k === "contracts"
+                    ? nameOf("houses", r.house_id) + " · " + nameOf("tenants", r.tenant_id)
+                    : esc(r.name || r.item || r.uuid),
+                  k === "contracts"
+                    ? "已退租 · " + esc(r.start_date) + " 至 " + esc(r.end_date) + " · 恢复后仍为已退租"
+                    : (r.deleted_at ? new Date(r.deleted_at).toLocaleDateString() : "已移入回收站"),
                   button("restore", "恢复", k + ":" + r.uuid),
                 ),
               ),
           )
-          .join("") +
-          live(db, "contracts").filter((c) => c.status === "closed").map((c) =>
-            '<details class="archivedLease"><summary><b>' +
-            nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
-            '</b><small>已退租 · 点击查看历史合同</small></summary><div>' +
-            esc(c.start_date) + " 至 " + esc(c.end_date) +
-            "<br>月租 ¥ " + yuan(c.rent_cents) +
-            " · 押金 ¥ " + yuan(c.deposit_cents) +
-            "<br>历史流水 " + live(db, "rent_records").filter((r) => r.contract_id === c.uuid).length +
-            " 笔（仍保留在「流水」中）</div></details>"
-          ).join("") || blank("回收站为空"),
+          .join("") || blank("回收站为空"),
       );
     case "account":
       return accountPanel();
