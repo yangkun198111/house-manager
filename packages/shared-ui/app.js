@@ -461,12 +461,17 @@ function editAlarm() {
       dayChoice("rentDays", "应收租金", alarm.rentDays) +
       dayChoice("endDays", "合同到期", alarm.endDays) +
       "</div>" +
-      "<small>仅对本机当前物业生效。关闭定时提醒后，首页仍按所选天数显示到期通知。</small>" +
+      '<div class="alarmSettingsNote" role="note">' +
+      "<small>• 提醒仅对本机当前物业生效。</small>" +
+      "<small>• 关闭闹钟后，首页仍显示到期通知。</small>" +
       (native
-        ? "<small>响铃受系统通知和音量设置控制。</small>" +
-          button("permissions", "检查通知权限") +
+        ? "<small>• 响铃受系统通知权限和音量设置控制。</small>"
+        : "<small>• 网页版仅在页面可见时提醒，后台闹钟请使用手机客户端。</small>") +
+      "</div>" +
+      (native
+        ? button("permissions", "检查通知权限", "", "alarmPermission") +
           '<small id="permissionResult" role="status"></small>'
-        : "<small>网页版仅在页面打开且可见时弹窗提醒。后台闹钟请使用手机客户端。</small>"),
+        : ""),
     async (v) => {
       check(!busy, "正在同步，请稍后再保存");
       const next = {
