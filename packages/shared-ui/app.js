@@ -115,13 +115,13 @@ function render() {
   if (!session) return authView();
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
-  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
+  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","settingsPage"][page]}"><header><div class="brand">${icon(4)} 房管家</div><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
  <div class="pageHeading"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
- <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav>`;
+ <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav></div>`;
   statusText();
 }
 function dueGroups(contracts, today) {
@@ -213,7 +213,7 @@ function home() {
  ${alerts.length ? button("due", dueSummary(alerts, today), "", "alert dueLink") : ""}
  ${group("房源管理", primary("house", "＋ 新增房源"))}
  <input id="search" type="search" placeholder="搜索房源名称或地址" value="${esc(query)}">
- <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div><div id="houses">${houseList()}</div>`;
+ <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div><div id="houses" class="houseCards">${houseList()}</div>`;
 }
 function vacancyRate(count, total) {
   return total
