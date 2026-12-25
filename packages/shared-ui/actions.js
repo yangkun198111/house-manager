@@ -476,6 +476,8 @@ async function act(a, id) {
       return edit("repairs", id);
     case "contract":
       return sign(id);
+    case "editContract":
+      return editContract(id);
     case "pay":
     case "close": {
       const c = active(db).find((r) => r.uuid === id),
