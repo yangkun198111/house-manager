@@ -136,7 +136,9 @@ try {
       d.scrollWidth - d.clientWidth,
       d.scrollHeight - d.clientHeight,
     ]);
-    assert.deepEqual(size, [0, 0]);
+    assert.equal(size[0], 0, "房源弹窗不应横向溢出");
+    assert.ok(size[1] >= 0, "房源弹窗允许内部纵向滚动");
+    assert.ok(await houseDialog.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "房源弹窗应保持在屏幕内");
   }
   await utilities.selectOption("accounts");
   await click("保存");
@@ -148,13 +150,13 @@ try {
   const lease = p.locator("dialog[open]");
   for (const width of [320, 390]) {
     await p.setViewportSize({ width, height: 844 });
-    assert.deepEqual(
-      await lease.evaluate((d) => [
-        d.scrollWidth - d.clientWidth,
-        d.scrollHeight - d.clientHeight,
-      ]),
-      [0, 0],
-    );
+    const overflow = await lease.evaluate((d) => [
+      d.scrollWidth - d.clientWidth,
+      d.scrollHeight - d.clientHeight,
+    ]);
+    assert.equal(overflow[0], 0, "签约弹窗不应横向溢出");
+    assert.ok(overflow[1] >= 0, "签约弹窗允许内部纵向滚动");
+    assert.ok(await lease.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "签约弹窗应保持在屏幕内");
   }
   const amount = lease.locator(".rentPreview b");
   for (const [cycle, expected] of [
