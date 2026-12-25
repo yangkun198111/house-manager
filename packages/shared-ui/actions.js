@@ -484,8 +484,7 @@ async function act(a, id) {
             ? input("amount", "实收尾款（元）", 0, "number")
             : ` · 本期 ${c.next_due_date} 起，实收 ¥ ${yuan(c.rent_cents * c.pay_cycle)}`),
         (v) =>
-          commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null).map(([kind, record]) =>
-            kind === "contracts" && close ? [kind, { ...record, is_deleted: 1 }] : [kind, record])),
+          commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null)),
         close ? "结清并释放房源" : "确定收租",
       );
     }
