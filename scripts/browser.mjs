@@ -86,7 +86,7 @@ try {
   await click("注册并登录");
   await idle();
   const accountButton = p.locator('header [data-a="account"]');
-  assert.equal(await accountButton.innerText(), username);
+  assert.equal(await accountButton.innerText(), username[0].toUpperCase());
   await accountButton.click();
   await p.getByRole("heading", { name: "切换账号" }).waitFor();
   await p.getByText("我的账号", { exact: true }).waitFor();
@@ -96,10 +96,10 @@ try {
   await click("保存昵称");
   await p.locator("dialog").getByText(nickname, { exact: true }).waitFor();
   await click("关闭");
-  assert.equal(await accountButton.innerText(), nickname);
+  assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
   await p.reload();
   await idle();
-  assert.equal(await accountButton.innerText(), nickname);
+  assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
   await p.context().setOffline(true);
   await click("＋ 新增房源");
   await fill("name", "测试房源");
@@ -327,7 +327,7 @@ try {
   await idle();
   assert.deepEqual(leaks, []);
   await click("维修");
-  assert.equal(await accountButton.innerText(), nickname);
+  assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
   await click("添加维修");
   await fill("item", "门锁");
   await fill("cost", "33.01");
@@ -348,7 +348,7 @@ try {
   assert.match(await report.innerText(), /33\.01/);
   await click("关闭");
   await click("收租");
-  assert.equal(await accountButton.innerText(), nickname);
+  assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
   assert.equal(await pay.count(), 0);
   await click("退租");
   await click("结清并释放房源");
@@ -369,7 +369,7 @@ try {
     390,
   );
   await click("设置");
-  assert.equal(await accountButton.innerText(), nickname);
+  assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
   assert.doesNotMatch(
     await p.locator("main").innerText(),
     /[a-f0-9]{8}-[a-f0-9]{4}-/,
@@ -423,7 +423,7 @@ try {
   await reports.click();
   await report.getByText("暂无房源").waitFor();
   await click("关闭");
-  assert.equal(await accountButton.innerText(), nickname);
+  assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
   await click("设置");
   await p.getByText("已开启 · 09:00").waitFor();
   await click("切换账号");
