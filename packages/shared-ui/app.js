@@ -608,7 +608,7 @@ function dialog(title, body, submit, label = "保存") {
   modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   modal.innerHTML =
-    group(title, button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
+    group(title, button("dismiss", label === "确定收租" || title === "永久删除" ? "取消" : "关闭")) +
     `<form>${body}<div class="error"></div>${submit ? '<button class="primary">' + label + "</button>" : ""}</form>`;
   const formNode = modal.querySelector("form");
   const errorNode = formNode.querySelector(".error");
