@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   emulator:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +36,14 @@ jobs:
           node --check dist/app.js
           node --test
           gradle -p apps/android assembleDebug
+      - name: Enable KVM acceleration
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This GitHub runner has no /dev/kvm device"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
       - name: Boot Android 35 and run UI smoke checks
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -45,6 +53,7 @@ jobs:
           target: google_apis
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
+          disable-linux-hw-accel: false
           script: bash scripts/android-emulator-smoke.sh
       - name: Upload screenshots and diagnostic logs
         if: always()
