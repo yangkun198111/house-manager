@@ -50,6 +50,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           CI_VERSION_CODE: ${{ github.run_number }}
+          CI_VERSION_PATCH_BASE: 32
         run: |
           node scripts/build.js
           node --test
