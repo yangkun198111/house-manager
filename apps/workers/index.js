@@ -43,7 +43,7 @@ function requireThat(ok, status, message) {
   if (!ok) throw Object.assign(new Error(message), { status });
 }
 const auth = (ok) => requireThat(ok, 401, "请重新登录");
-const permit = (ok) => requireThat(ok, 403, "账本权限已失效");
+const permit = (ok) => requireThat(ok, 403, "分组权限已失效");
 const conflict = () => requireThat(false, 409, "版本冲突，请核对云端数据");
 function accountProfile({ account, nickname }) {
   const email = account.includes("@") ? account : "";
@@ -358,10 +358,10 @@ async function route(request, env) {
           name.length <= 40 &&
           !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name),
         400,
-        "请填写 1–40 个字符的账本名",
+        "请填写 1–40 个字符的分组名",
       );
       if (b.renameId !== undefined) {
-        requireThat(typeof b.renameId === "string", 400, "请选择账本");
+        requireThat(typeof b.renameId === "string", 400, "请选择分组");
         const updated = await sql(
           `UPDATE workspaces SET name=? WHERE id=? AND owner_id=?
           AND EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=workspaces.id
@@ -371,7 +371,7 @@ async function route(request, env) {
           u,
           u,
         ).first();
-        requireThat(updated, 403, "只有账本所有者可以改名");
+        requireThat(updated, 403, "只有分组所有者可以改名");
       } else {
         const w = id();
         await env.DB.batch([

@@ -183,7 +183,7 @@ export function allows(book, key) {
     : rights.includes(key);
 }
 export function permissionSummary(book) {
-  if (book.role === "owner") return "全部业务权限 · 管理成员 · 账本所有者";
+  if (book.role === "owner") return "全部业务权限 · 管理成员 · 分组所有者";
   if (book.role === "admin") return "全部业务权限 · 管理成员";
   const items = rightsFor(book).map((k) => permissionLabels[k]);
   if (allows(book, "import")) items.push("导入与恢复备份");

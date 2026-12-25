@@ -63,7 +63,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
     check(fresh.account_id === scope.account_id);
     Object.assign(session, fresh);
     if (!fresh.books.some((b) => b.id === scope.workspace_id))
-      throw Object.assign(Error("账本权限已失效"), { status: 403 });
+      throw Object.assign(Error("分组权限已失效"), { status: 403 });
     await storage.set("session", session);
     if (current !== epoch) throw new DOMException("已切换", "AbortError");
     return post(path, body, true, false);
@@ -388,7 +388,7 @@ async function sync() {
       await storage.remove("backup_" + key);
       if (turn !== epoch) return;
       await switchTo(null);
-      notify("权限失效，已清除此账本的本机数据");
+      notify("权限失效，已清除此分组的本机数据");
       return;
     }
     if (e.status === 401) {

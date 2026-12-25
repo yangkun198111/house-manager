@@ -80,17 +80,17 @@ function authView(register = false) {
   const draft = sessionStorage.getItem("draft") || "";
   if (!draft.includes("@")) sessionStorage.removeItem("draft");
   main.innerHTML = `<section class="login"><div class="brand">${icon(4)} 房管家</div>
- <div class="hero"><h1>${register ? "创建你的账本" : "管理我的房源"}</h1><p>房屋档案 · 租金流水 · 到期提醒</p>${city()}</div>
+ <div class="hero"><h1>${register ? "注册房管家" : "管理我的房源"}</h1><p>房屋档案 · 租金流水 · 到期提醒</p>${city()}</div>
  <form id="auth" data-register="${register}" data-migrate="${migrate}"><h2>${migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
- ${migrate ? "<small>验证后保留原账本，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
+ ${migrate ? "<small>验证后保留原有房源和记录，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
  <label>邮箱地址<input name="account" type="email" autocomplete="username" required maxlength="150" placeholder="请输入邮箱地址" value="${esc(draft.includes("@") ? draft : "")}"></label>
  ${input("password", "密码（至少 8 位）", "", "password")}
- ${register ? input("code", "注册邀请码（非账本确认码，选填）", "", "text", false) : ""}
+ ${register ? input("code", "注册邀请码（非共享确认码，选填）", "", "text", false) : ""}
  <div id="otpFields"><label for="otp">邮箱验证码</label>
  <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
  ${button("sendCode", "发送验证码")}</div></div>
- ${migrate ? "" : '<label class="grant"><input type="checkbox" name="trust" checked><span>信任此设备<small id="trustHint">下次登录免邮箱验证，公共设备请取消勾选</small></span></label>'}
- <button class="primary">${migrate ? "确认迁移" : register ? "注册并建账" : "登录"}</button>
+ ${migrate ? "" : '<small id="trustHint">验证成功后，此设备再次登录免验证码</small>'}
+ <button class="primary">${migrate ? "确认迁移" : register ? "注册并登录" : "登录"}</button>
  ${button(register || migrate ? "login" : "register", register || migrate ? "返回登录" : "注册新账号")}</form></section>`;
   updateSendButton();
   updateTrust().catch(showError);
@@ -113,9 +113,11 @@ function city() {
 function render() {
   if (!session) return authView();
   const switcherLabel = esc(session.username || "…");
-  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div>${button("account", switcherLabel)}</header>
+  const count = pendingInvites().length;
+  main.innerHTML = `<header><div class="brand">${icon(4)} 房管家</div><div class="headerTools">${button("account", switcherLabel)}
+ <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
  <div class="row"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
- ${page === 0 && session.invitations?.length ? button("inbox", "有 " + session.invitations.length + " 条账本邀请待确认", "", "alert") : ""}
+
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
  <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav>`;
@@ -251,67 +253,49 @@ function repairs() {
   );
 }
 function settings() {
-  const book = session.books.find((b) => b.id === scope.workspace_id);
+  const book = currentBook();
   return (
     profileCard("settings") +
-    (session.trusted
-      ? row(
-          "已信任此设备",
-          "再次登录只需邮箱和密码",
-          button("forget", "取消信任"),
-        )
-      : "") +
+    '<section class="settingList">' +
+    row("房源分组", esc(bookTitle(book)), button("books", "管理分组")) +
+    (book.role === "member"
+      ? ""
+      : row("成员管理", "", button("members", "管理"))) +
+    row("回收站", "", button("trash", "查看")) +
+    row("数据与备份", "", button("dataTools", "打开")) +
+    (native ? row("到期提醒", "", button("permissions", "权限自检")) : "") +
+    "</section>" +
+    button("account", "切换账号", "", "alert")
+  );
+}
+function dataTools() {
+  dialog(
+    "数据与备份",
     row(
-      "账本邀请",
-      session.invitations?.length
-        ? session.invitations.length + " 条待确认"
-        : "确认加入后才共享账本",
-      button("inbox", "查看邀请"),
-    ) +
-    row(
-      esc(bookTitle(book)) + " · " + roles[book.role],
-      "我的权限 · " + permissionSummary(book),
-      button("books", "管理账本"),
-    ) +
-    row(
-      "同步与权限",
+      "数据同步",
       "上次同步 " +
         (state.last ? new Date(state.last).toLocaleString() : "暂无") +
         " · 待上传 " +
         state.queue.length,
       button("sync", "立即同步"),
     ) +
-    (book.role === "member"
-      ? ""
-      : row(
-          "成员管理",
-          "邀请成员、编辑权限或停用",
-          button("members", "管理"),
-        )) +
-    row("回收站", "保留 180 天", button("trash", "查看")) +
-    (allowed("export")
-      ? row(
-          "数据导出",
-          "文件含个人信息，请妥善保管",
-          button("json", "JSON") + button("csv", "CSV"),
-        )
-      : "") +
-    (allowed("import")
-      ? row(
-          "导入与备份",
-          "每 7 天覆盖 · " +
-            (state.backup
-              ? new Date(state.backup).toLocaleDateString()
-              : "未备份"),
-          button("import", "导入") + button("restoreBackup", "读取备份"),
-        )
-      : "") +
-    row(
-      "到期提醒",
-      native ? "系统通知 · 隐藏明细" : "浏览器仅提供应用内提醒",
-      button("permissions", "自检"),
-    ) +
-    button("account", "切换账号", "", "alert")
+      (allowed("export")
+        ? row(
+            "数据导出",
+            "含个人信息，请妥善保管",
+            button("json", "JSON") + button("csv", "CSV"),
+          )
+        : "") +
+      (allowed("import")
+        ? row(
+            "导入与备份",
+            "每 7 天覆盖 · " +
+              (state.backup
+                ? new Date(state.backup).toLocaleDateString()
+                : "未备份"),
+            button("import", "导入") + button("restoreBackup", "读取备份"),
+          )
+        : ""),
   );
 }
 function input(name, label, value = "", type = "text", required = true) {

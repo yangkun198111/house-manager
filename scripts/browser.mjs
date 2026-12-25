@@ -59,6 +59,7 @@ try {
   await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
   assert.equal(await p.getByLabel("邮箱地址").getAttribute("type"), "email");
   assert.equal(await p.getByText(/手机号|绑定邮箱/).count(), 0);
+  assert.equal(await p.locator("[name=trust]").count(), 0);
   await fill("account", "13800000000");
   assert.equal(
     await p
@@ -82,7 +83,7 @@ try {
   const password = crypto.randomUUID();
   await fill("password", password);
   await verify("register", username + "@example.org");
-  await click("注册并建账");
+  await click("注册并登录");
   await idle();
   const accountButton = p.locator('header [data-a="account"]');
   assert.equal(await accountButton.innerText(), username);
@@ -176,6 +177,12 @@ try {
   assert.equal(await end.inputValue(), "2029-01-31");
   await end.fill(expiry);
   await click("保存");
+  await p.locator("main [data-a=focus]").filter({ hasText: "应收" }).waitFor();
+  assert.equal(await p.locator("header .bell span").count(), 0);
+  await click("消息中心");
+  await p.getByText("暂无新消息").waitFor();
+  assert.doesNotMatch(await p.locator("dialog").innerText(), /应收|到期/);
+  await click("关闭");
   await click("合同");
   const pay = p.locator('[data-a="pay"]');
   await pay.click();
@@ -237,34 +244,31 @@ try {
     await p.locator("main").innerText(),
     /[a-f0-9]{8}-[a-f0-9]{4}-/,
   );
-  await click("管理账本");
-  await p.getByRole("heading", { name: "管理账本" }).waitFor();
+  await click("管理分组");
+  await p.getByRole("heading", { name: "管理分组" }).waitFor();
   const panel = p.locator("dialog");
   const inPanel = (name) =>
     panel.getByRole("button", { name, exact: true }).click();
-  await panel.getByText(nickname + "的账本", { exact: true }).waitFor();
+  await panel.getByText(nickname + "的房源", { exact: true }).waitFor();
   await inPanel("修改昵称");
   await fill("nickname", "南巷房东");
   await inPanel("保存昵称");
-  await panel.getByText("南巷房东的账本", { exact: true }).waitFor();
+  await panel.getByText("南巷房东的房源", { exact: true }).waitFor();
   assert.equal(await accountButton.innerText(), "南巷房东");
   await inPanel("改名");
   await fill("name", "南巷公寓");
-  await inPanel("保存账本名");
+  await inPanel("保存分组名");
   await panel.getByText("南巷公寓", { exact: true }).waitFor();
   await inPanel("关闭");
   await click("修改昵称");
   await fill("nickname", nickname);
   await inPanel("保存昵称");
-  await p
-    .locator("main")
-    .getByText("南巷公寓 · 所有者", { exact: true })
-    .waitFor();
+  await p.locator("main").getByText("南巷公寓", { exact: true }).waitFor();
   await p
     .locator("main .profile")
     .getByText(nickname, { exact: true })
     .waitFor();
-  await click("管理账本");
+  await click("管理分组");
   await panel.getByText("南巷公寓", { exact: true }).waitFor();
   assert.equal(
     await p.evaluate(
@@ -275,7 +279,7 @@ try {
     true,
   );
   await fill("name", "二号");
-  await click("创建账本");
+  await click("创建分组");
   await p.getByRole("heading", { name: "资产总览" }).waitFor();
   await idle();
   assert.equal(await p.getByText("测试房源").count(), 0);
@@ -289,7 +293,7 @@ try {
   await fill("account", "second@example.org");
   await fill("password", password);
   await verify("register", "second@example.org");
-  await click("注册并建账");
+  await click("注册并登录");
   await idle();
   assert.equal(await accountButton.innerText(), "second");
 
@@ -319,11 +323,17 @@ try {
     await click("设置");
   }
   await trustedLogin(username + "@example.org");
-  await click("查看邀请");
+  await p.locator("header .bell span").filter({ hasText: "1" }).waitFor();
+  await click("消息中心");
+  await panel.getByText("房源共享邀请").waitFor();
   await click("核对邀请");
   await fill("inviteCode", invite.code.code);
   await click("确认加入");
   await panel.waitFor({ state: "hidden" });
+  assert.equal(await p.locator("header .bell span").count(), 0);
+  await click("管理分组");
+  await panel.getByText("他人共享给我的").waitFor();
+  await inPanel("关闭");
   await trustedLogin("second@example.org");
   await click("管理");
   await p.getByText("查看 · 收租", { exact: true }).waitFor();
@@ -342,16 +352,14 @@ try {
   await click("启用");
   await p.getByText("查看 · 维修登记", { exact: true }).waitFor();
   await click("关闭");
-  await click("取消信任");
-  await p
-    .getByRole("button", { name: "取消信任" })
-    .waitFor({ state: "hidden" });
-  await click("切换账号");
-  await click("使用其他账号登录");
-  await fill("account", "second@example.org");
-  await fill("password", password);
-  await p.getByLabel("邮箱验证码").waitFor();
-  await p.getByText(/下次登录免邮箱验证/).waitFor();
+  assert.equal(
+    await p.getByText(/取消信任|已信任此设备|账本邀请|我的账本/).count(),
+    0,
+  );
+  await click("打开");
+  await panel.getByText("数据同步").waitFor();
+  await click("关闭");
+  await trustedLogin("second@example.org");
   console.log("Browser smoke passed");
 } finally {
   server.kill();

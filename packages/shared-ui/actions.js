@@ -34,7 +34,7 @@ const rightHelp = {
   checkout: "结清尾款、归档合同并释放房源",
   repairs: "新增或修改维修记录",
   trash: "删除或恢复有维护权限的房源和维修记录",
-  export: "将本账本数据导出为 JSON 或 CSV",
+  export: "将本组数据导出为 JSON 或 CSV",
 };
 function memberEditor(m) {
   const existing = !!m;
@@ -63,7 +63,7 @@ function memberEditor(m) {
         ],
         preset,
       ) +
-      "<small>所有启用的成员都能查看本账本全部房源、合同、流水和维修记录。</small>" +
+      "<small>所有启用的成员都能查看本组全部房源、合同、流水和维修记录。</small>" +
       '<div class="grants">' +
       options +
       '</div><small id="grantNote"></small>' +
@@ -186,59 +186,70 @@ async function updateTrust() {
     form.dataset.migrate === "true"
   )
     return;
-  const { account, otp, trust } = form.elements,
+  const { account, otp } = form.elements,
     email = account.value;
   const trusted =
     account.validity.valid && (await storage.get(await deviceKey(email)));
   if (!form.isConnected || account.value !== email) return;
   otp.disabled = form.querySelector("#otpFields").hidden = !!trusted;
   form.querySelector("#trustHint").textContent = trusted
-    ? trust.checked
-      ? "此设备已验证，输入密码即可登录"
-      : "本次用密码登录，登录后取消信任"
-    : trust.checked
-      ? "下次登录免邮箱验证，公共设备请取消勾选"
-      : "下次登录仍需邮箱验证";
+    ? "此设备已验证，输入密码即可登录"
+    : "验证成功后，此设备再次登录免验证码";
+}
+function pendingInvites() {
+  return (session.invitations || []).filter((i) => i.expires_at > Date.now());
 }
 async function showInvites(body = {}) {
   const current = session;
-  const { books, invitations } = await post("invitations", body);
-  if (session !== current) return;
-  current.invitations = invitations;
-  if (books.some((b) => b.id === current.current)) current.books = books;
-  await storage.set("session", current);
-  if (session !== current) return;
+  const turn = epoch;
+  let offline = false;
+  try {
+    const { books, invitations } = await post("invitations", body);
+    if (current !== session || turn !== epoch) return;
+    current.invitations = invitations;
+    if (books.some((b) => b.id === current.current)) current.books = books;
+    await storage.set("session", current);
+  } catch (err) {
+    if (body.action || !(err instanceof TypeError)) throw err;
+    offline = true;
+  }
+  if (current !== session || turn !== epoch) return;
   render();
   if (body.action) {
     modal.close();
     notify(
-      body.action === "accept" ? "已加入，可在管理账本中切换" : "已拒绝邀请",
+      body.action === "accept"
+        ? "已加入，可在设置的房源分组中切换"
+        : "已拒绝邀请",
     );
     return;
   }
   dialog(
-    "账本邀请",
-    invitations
-      .map(
-        (i) =>
-          '<section class="member"><b>' +
-          esc(bookTitle(i)) +
-          "</b><small>邀请人：" +
-          esc(i.inviterName || "") +
-          " " +
-          esc(i.inviter) +
-          "</small><small>" +
-          roles[i.role] +
-          " · " +
-          permissionSummary(i) +
-          "</small><small>" +
-          new Date(i.expires_at).toLocaleString() +
-          " 到期</small>" +
-          button("review", "核对邀请", i.id) +
-          button("decline", "拒绝", i.id) +
-          "</section>",
-      )
-      .join("") || "<small>暂无待确认的邀请</small>",
+    "消息中心",
+    (offline ? "<small>离线中，联网后可更新和处理邀请</small>" : "") +
+      (pendingInvites()
+        .map(
+          (i) =>
+            '<section class="member"><small>房源共享邀请</small><b>' +
+            esc(bookTitle(i)) +
+            "</b><small>邀请人：" +
+            esc(i.inviterName || "") +
+            " " +
+            esc(i.inviter) +
+            "</small><small>" +
+            roles[i.role] +
+            " · " +
+            permissionSummary(i) +
+            "</small><small>" +
+            new Date(i.expires_at).toLocaleString() +
+            " 到期</small>" +
+            (offline
+              ? ""
+              : button("review", "核对邀请", i.id) +
+                button("decline", "拒绝", i.id)) +
+            "</section>",
+        )
+        .join("") || blank("暂无新消息")),
   );
 }
 const resendTimes = new Map();
@@ -297,9 +308,9 @@ async function requestCode() {
   }
 }
 function bookTitle(book) {
-  const nickname =
-    book.role === "owner" ? session.nickname : book.ownerNickname;
-  return book.name === "我的账本" && nickname ? nickname + "的账本" : book.name;
+  if (book.name !== "我的账本") return book.name;
+  const owner = book.role === "owner" ? session.username : book.ownerNickname;
+  return owner ? owner + "的房源" : "共享房源";
 }
 function profileCard(origin) {
   return (
@@ -347,13 +358,8 @@ function manageBooks() {
         .map((book) => {
           const active = scope.workspace_id === book.id;
           const info = owned
-            ? book.name === "我的账本"
-              ? "跟随我的昵称"
-              : "独立账本名"
-            : roles[book.role] +
-              (book.ownerNickname
-                ? " · 所有者 " + esc(book.ownerNickname)
-                : "");
+            ? "所有者"
+            : roles[book.role] + " · " + permissionSummary(book);
           return row(
             esc(bookTitle(book)),
             info,
@@ -368,40 +374,41 @@ function manageBooks() {
     );
   }
   dialog(
-    "管理账本",
+    "管理分组",
     profileCard("books") +
-      section("我创建的账本", true) +
-      section("我加入的账本", false) +
-      '<label>新账本名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
+      "<small>每组的房源、合同、收支和成员各自独立。</small>" +
+      section("我创建的", true) +
+      section("他人共享给我的", false) +
+      '<label>新分组名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
     async ({ name }) => {
       await refreshBooks({ name: name.trim() });
     },
-    "创建账本",
+    "创建分组",
   );
 }
 function renameBook(id) {
   const book = session.books.find((b) => b.id === id && b.role === "owner");
-  check(book, "仅所有者可以修改账本名");
+  check(book, "仅所有者可以修改分组名");
   dialog(
-    "修改账本名称",
-    '<label>账本名称<input name="name" maxlength="40" value="' +
+    "修改分组名称",
+    '<label>分组名称<input name="name" maxlength="40" value="' +
       esc(book.name === "我的账本" ? "" : book.name) +
       '" placeholder="' +
       esc(bookTitle({ ...book, name: "我的账本" })) +
       '"></label>' +
       "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>" +
-      button("backBooks", "返回管理账本"),
+      button("backBooks", "返回管理分组"),
     async ({ name }) => {
       if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
         manageBooks();
     },
-    "保存账本名",
+    "保存分组名",
   );
 }
 function accountPanel() {
   const pending = state.queue.length;
   const description = pending
-    ? "当前账本有 " +
+    ? "当前分组有 " +
       pending +
       " 条待同步操作，切换后仍保存在本机，重新登录原账号后继续同步。"
     : "切换后将退出当前账号，请用另一个邮箱登录。";
@@ -420,7 +427,7 @@ function renameProfile(origin) {
     '<label>账号昵称<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
       esc(session.nickname ?? session.username ?? "") +
       '" placeholder="输入昵称"></label>' +
-      "<small>最多 24 个字符。昵称会显示在成员列表和默认账本中，留空恢复默认用户名。登录邮箱保持不变。</small>",
+      "<small>最多 24 个字符。昵称会显示在成员列表和默认分组名中，留空恢复默认用户名。登录邮箱保持不变。</small>",
     async ({ nickname }) => {
       const current = session;
       const profile = await post("profile", { nickname: nickname.trim() });
@@ -521,21 +528,10 @@ async function act(a, id) {
     case "switch":
       return switchTo(session, id);
     case "sync":
+      if (modal.open) modal.close();
       return sync();
-    case "forget": {
-      const current = session,
-        key = await deviceKey(current.email);
-      const token = await storage.get(key);
-      if (current !== session) return;
-      await post("forget-device", { device_token: token });
-      await storage.remove(key);
-      if (current !== session) return;
-      current.trusted = false;
-      await storage.set("session", current);
-      render();
-      notify("下次登录需要邮箱验证");
-      return;
-    }
+    case "dataTools":
+      return dataTools();
     case "inbox":
       return showInvites();
     case "decline":
@@ -544,7 +540,7 @@ async function act(a, id) {
       const i = session.invitations.find((x) => x.id === id);
       check(i, "邀请已失效");
       return dialog(
-        "确认账本邀请",
+        "确认房源共享邀请",
         "<b>" +
           esc(bookTitle(i)) +
           "</b><small>邀请人：" +
@@ -657,10 +653,7 @@ document.addEventListener("click", (e) => {
   if (el) act(el.dataset.a, el.dataset.id || "").catch(showError);
 });
 document.addEventListener("input", (e) => {
-  if (
-    e.target.form?.id === "auth" &&
-    ["account", "trust"].includes(e.target.name)
-  )
+  if (e.target.form?.id === "auth" && e.target.name === "account")
     updateTrust().catch(showError);
   if (e.target.name === "account" && e.target.form?.id === "auth") {
     e.target.form.elements.otp.value = "";
@@ -692,11 +685,10 @@ document.addEventListener("submit", async (e) => {
       return;
     }
     const key = await deviceKey(v.account);
-    v.trust_device = !!v.trust;
-    delete v.trust;
+    v.trust_device = true;
     if (!register && !v.otp) v.device_token = await storage.get(key);
     const result = await post(register ? "register" : "login", v, false);
-    result.trusted = !!result.device_token;
+
     if (result.device_token) await storage.set(key, result.device_token);
     else await storage.remove(key);
     delete result.device_token;
