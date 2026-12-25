@@ -471,8 +471,8 @@ function editAlarm() {
       (native
         ? '<section class="alarmStatusCard" aria-label="系统通知状态">' +
           '<div class="alarmStatusHeader"><strong>系统通知状态</strong>' +
-          button("permissions", "刷新状态", "", "alarmRefresh") + "</div>" +
-          '<small id="permissionResult" role="status" aria-live="polite">点击刷新状态，查看通知和精确闹钟权限。</small>' +
+          button("permissions", "检查权限", "", "alarmRefresh") + "</div>" +
+          '<small id="permissionResult" role="status" aria-live="polite">点击检查权限，查看状态；未授权时系统可能请求授权。</small>' +
           "</section>"
         : ""),
     async (v) => {
