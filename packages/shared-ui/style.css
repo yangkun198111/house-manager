@@ -1013,3 +1013,108 @@ output:not([hidden]) {
 .settingList article.row > div:first-child { flex: 1; min-width: 0; }
 .settingList article.row > div:last-child { flex: none; }
 .settingList article.row button { min-height: 34px; padding: 7px 12px; }
+
+
+/* UI batch 3 — property, contract and maintenance forms */
+dialog.entryDialog {
+  width: min(94%, 520px);
+  max-height: min(92dvh, 780px);
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.entryDialog > .row {
+  position: sticky;
+  top: -16px;
+  z-index: 2;
+  min-height: 48px;
+  margin: -16px -16px 12px;
+  padding: 12px 16px 10px;
+  background: #fff;
+  border-bottom: 1px solid var(--ui-line);
+}
+.entryDialog > .row h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.entryDialog > .row button {
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 12px;
+  background: #f1f5f9;
+  color: #475569;
+}
+.entryDialog form > label { display: block; margin-bottom: 13px; }
+.entryDialog .houseGrid { column-gap: 12px; row-gap: 13px; }
+.entryDialog .houseGrid > label,
+.entryDialog .houseGrid > div > label { display: block; min-width: 0; }
+.entryDialog label { font-size: 13px; line-height: 1.45; color: #64748b; }
+.entryDialog input,
+.entryDialog select {
+  width: 100%;
+  min-height: 42px;
+  margin: 5px 0 0;
+  border-radius: 10px;
+  border: 1px solid var(--ui-line);
+  background: #fff;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.entryDialog .moneyField input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.entryDialog .leaseTitle {
+  margin: 7px 0 0;
+  padding-top: 6px;
+  font-size: 15px;
+  color: #334155;
+}
+.entryDialog .leaseCycle { margin-top: 2px; }
+.entryDialog .leaseCycle input { min-height: 0; margin: 0; }
+.entryDialog .leaseCycle span { line-height: 40px; }
+.entryDialog .rentPreview {
+  background: #f0f5ff;
+  padding: 12px 14px;
+  border-radius: 10px;
+}
+.entryDialog .rentPreview b { font-variant-numeric: tabular-nums; }
+.entryDialog .utilities {
+  margin: 16px 0 12px;
+  padding: 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: #f8fafc;
+}
+.entryDialog .utilities > .row { align-items: center; gap: 10px; }
+.entryDialog .utilities > .row strong { font-size: 15px; }
+.entryDialog .utilities > .row select {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  font-size: 13px;
+}
+.entryDialog .utilityLine {
+  grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.entryDialog .utilityLine b { font-size: 13px; color: #475569; }
+.entryDialog .utilityLine input { margin: 0; min-height: 40px; }
+.entryDialog .secretBox button { height: 38px; }
+.entryDialog .utilities small { margin-top: 12px; }
+.entryDialog form > .primary {
+  min-height: 46px;
+  margin-top: 16px;
+  margin-bottom: 0;
+}
+.entryDialog form > .danger {
+  min-height: 36px;
+  padding: 7px 10px;
+}
+@media (max-width: 410px) {
+  dialog.entryDialog { width: 96%; padding: 14px; }
+  .entryDialog > .row { top: -14px; margin: -14px -14px 12px; padding: 12px 14px; }
+  .entryDialog .houseGrid { column-gap: 10px; row-gap: 12px; }
+  .entryDialog .utilities { padding: 10px; }
+  .entryDialog .utilityLine { grid-template-columns: 30px minmax(0, 1fr); }
+  .entryDialog .utilityLine .secretBox { grid-column: 2; }
+}
