@@ -313,15 +313,10 @@ function bookTitle(book) {
   return owner ? owner + "的房源" : "共享房源";
 }
 function profileCard(origin) {
-  return (
-    '<section class="profile"><small>我的账号</small>' +
-    row(
-      esc(session.username || "…"),
-      esc(session.email || ""),
-      button("rename", "修改昵称", origin),
-    ) +
-    "</section>"
-  );
+  return '<section class="profile profileCompact"><small>我的账号</small>' +
+    '<div class="profileIdentity"><b>' + esc(session.username || "…") +
+    '</b><small>' + esc(session.email || "") + '</small>' +
+    button("rename", "修改昵称 ›", origin, "renameLink") + '</div></section>';
 }
 function memberName(m) {
   return m.user_id === scope.account_id
