@@ -55,6 +55,7 @@ jobs:
           node scripts/build.js
           node --test
           gradle -p apps/android assembleDebug
+          node -e 'const fs=require("fs"); const p="apps/android/app/build/outputs/apk/debug/output-metadata.json"; const m=JSON.parse(fs.readFileSync(p,"utf8")); const v=m.elements?.[0]?.versionName; if (!/^2\\.0\\.\\d+$/.test(v || "")) { console.error("Invalid APK versionName:",v); process.exit(1); } console.log("APK versionName verified:",v);'
       - uses: actions/upload-artifact@v4
         with:
           name: house-manager-android-debug-apk
