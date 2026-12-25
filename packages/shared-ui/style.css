@@ -1118,3 +1118,5 @@ dialog.entryDialog {
   .entryDialog .utilityLine { grid-template-columns: 30px minmax(0, 1fr); }
   .entryDialog .utilityLine .secretBox { grid-column: 2; }
 }
+
+/* Android APK rebuild: latest reviewed contract-edit tests. */
