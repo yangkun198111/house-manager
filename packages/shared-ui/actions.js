@@ -494,6 +494,25 @@ async function act(a, id) {
       const r = db[k].find((v) => v.uuid === key);
       return commit([[k, { ...r, is_deleted: a === "delete" ? 1 : 0, ...(a === "restore" && k === "contracts" && r.status === "closed" ? { restored_from_trash: true } : {}) }]]);
     }
+    case "purge": {
+      const [kind, key] = id.split(":");
+      check(types.includes(kind) && !!db[kind].find((r) => r.uuid === key), "记录不存在");
+      check(currentBook().role === "owner", "仅物业所有者可永久删除");
+      check(!busy && !blocked && !state.queue.length, "请先完成云端同步后再删除");
+      return dialog("永久删除", "确定永久删除此记录吗？", async () => {
+        await post(scope.workspace_id + "/purge", {
+          account_id: scope.account_id,
+          workspace_id: scope.workspace_id,
+          kind,
+          uuid: key,
+          cursor: state.cursor
+        });
+        await save({ ...state, cursor: 0, db: empty(), queue: [] });
+        modal.close();
+        render();
+        await sync();
+      }, "确定");
+    }
     case "trash":
       return dialog(
         "回收站",
@@ -509,7 +528,7 @@ async function act(a, id) {
                   k === "contracts"
                     ? "已退租 · " + esc(r.start_date) + " 至 " + esc(r.end_date) + " · 恢复后仍为已退租"
                     : (r.deleted_at ? new Date(r.deleted_at).toLocaleDateString() : "已移入回收站"),
-                  (button("restore", "恢复", k + ":" + r.uuid) || '<button type="button" disabled title="当前账号没有该记录的恢复权限">无恢复权限</button>'),
+                  (button("restore", "恢复", k + ":" + r.uuid) || '<button type="button" disabled title="当前账号没有该记录的恢复权限">无恢复权限</button>') + (currentBook().role === "owner" ? button("purge", "删除", k + ":" + r.uuid, "danger") : ""),
                 ),
               ),
           )
