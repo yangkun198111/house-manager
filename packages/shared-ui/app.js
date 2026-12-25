@@ -324,6 +324,7 @@ const houseOptions = () =>
   live(state.db, "houses").map((h) => [h.uuid, h.name]);
 function dialog(title, body, submit, label = "保存") {
   const openedAt = state.cursor;
+  modal.classList.toggle("houseDialog", body.includes('class="houseGrid"'));
   modal.innerHTML =
     group(title, button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form>${body}<div class="error"></div>${submit ? '<button class="primary">' + label + "</button>" : ""}</form>`;
@@ -345,33 +346,175 @@ function dialog(title, body, submit, label = "保存") {
   };
   modal.showModal();
 }
-function edit(kind, id) {
-  const house = kind === "houses",
-    r = state.db[kind].find((v) => v.uuid === id);
-  if (!house) check(houseOptions().length, "请先新增房源");
-  const body = house
-    ? input("name", "房源名称", r?.name) +
-      input("address", "地址", r?.address, "text", false) +
-      input("area", "面积（㎡）", r?.area, "number", false) +
-      input("base", "月租金（元）", (r?.base_rent_cents || 0) / 100, "number") +
-      input("deposit", "押金（元）", (r?.deposit_cents || 0) / 100, "number") +
-      input("meter_info", "水电表", r?.meter_info, "text", false)
-    : select("house_id", "房屋", houseOptions(), r?.house_id || repairHouse) +
-      input("item", "维修项目", r?.item) +
-      input("repair_date", "维修日期", r?.repair_date || localDay(), "date") +
-      input("cost", "金额（元）", (r?.cost_cents || 0) / 100, "number") +
-      select(
-        "payer",
-        "承担方",
+const utilityTypes = [
+  ["water", "水费"],
+  ["power", "电费"],
+  ["gas", "燃气"],
+];
+function utilityPanel() {
+  return `<section class="utilities" data-mode="full">
+ <div class="row"><strong>水电煤</strong>
+ <select aria-label="水电煤展示方式"><option value="full">账号和密码</option><option value="accounts">仅账号</option><option value="closed">收起</option></select></div>
+ ${utilityTypes
+   .map(
+     ([id, label]) => `<div class="utilityLine">
+ <b>${label}</b>
+ <input autocomplete="off" aria-label="${label}账号" id="${id}Account" maxlength="128" placeholder="账号 / 户号" autocapitalize="none" spellcheck="false">
+ <div class="secretBox"><input autocomplete="new-password" type="password" aria-label="${label}密码" id="${id}Secret" maxlength="128" placeholder="密码" spellcheck="false" autocapitalize="none">
+ <button type="button" aria-label="显示${label}密码">显示</button></div></div>`,
+   )
+   .join("")}
+ <small>账号密码仅保存在本机，不同步、不导出。</small></section>`;
+}
+function bindUtilities(panel, values) {
+  const mode = panel.querySelector("select");
+  const hide = () => {
+    for (const [id, label] of utilityTypes) {
+      const input = panel.querySelector("#" + id + "Secret");
+      input.type = "password";
+      const btn = input.nextElementSibling;
+      btn.textContent = "显示";
+      btn.setAttribute("aria-label", "显示" + label + "密码");
+    }
+  };
+  mode.value = values.mode || "full";
+  panel.dataset.mode = mode.value;
+  mode.onchange = () => {
+    hide();
+    panel.dataset.mode = mode.value;
+  };
+  for (const [id, label] of utilityTypes) {
+    const input = panel.querySelector("#" + id + "Secret"),
+      btn = input.nextElementSibling;
+    input.value = values[id]?.password || "";
+    panel.querySelector("#" + id + "Account").value = values[id]?.account || "";
+    btn.onclick = () => {
+      const reveal = input.type === "password";
+      hide();
+      if (reveal) {
+        input.type = "text";
+        btn.textContent = "隐藏";
+        btn.setAttribute("aria-label", "隐藏" + label + "密码");
+      }
+    };
+  }
+  const reset = () => {
+    hide();
+    if (!modal.open || !panel.isConnected) {
+      panel.querySelectorAll("input").forEach((el) => (el.value = ""));
+      document.removeEventListener("visibilitychange", hide);
+      modal.removeEventListener("close", reset);
+    }
+  };
+  document.addEventListener("visibilitychange", hide);
+  modal.addEventListener("close", reset);
+}
+async function editHouse(id) {
+  const owner = scope,
+    turn = epoch,
+    r = state.db.houses.find((h) => h.uuid === id),
+    house = id || uid(),
+    canEdit = allowed("houses");
+  const saved = state.utilities?.[house];
+  let values = {},
+    failed = false;
+  if (saved && canEdit) {
+    try {
+      values = await utilityCipher(owner, house, saved, false);
+    } catch {
+      failed = true;
+    }
+  }
+  if (turn !== epoch || canEdit !== allowed("houses")) return;
+  const body =
+    '<div class="houseGrid">' +
+    input("name", "房源名称", r?.name) +
+    input("area", "面积 (㎡)", r?.area, "number", false) +
+    '<div class="fullRow">' +
+    input("address", "详细地址", r?.address, "text", false) +
+    "</div>" +
+    input("base", "月租 (元)", (r?.base_rent_cents || 0) / 100, "number") +
+    input("deposit", "押金 (元)", (r?.deposit_cents || 0) / 100, "number") +
+    input("meter_info", "表号 / 读数", r?.meter_info, "text", false) +
+    input("remark", "备注", r?.remark, "text", false) +
+    "</div>";
+  if (!canEdit) {
+    dialog("房源详情 · 只读", body);
+    modal.querySelectorAll("input").forEach((el) => (el.disabled = true));
+    return;
+  }
+  dialog(
+    r ? "房源详情" : "新增房源",
+    body +
+      (failed
+        ? "<small>本机账号密码暂时无法解密，保存房源将保留原加密记录。</small>"
+        : utilityPanel()) +
+      (r ? button("delete", "移入回收站", "houses:" + id, "danger") : ""),
+    async (v) => {
+      const form = modal.querySelector("form"),
+        panel = form.querySelector(".utilities");
+      let local;
+      if (panel) {
+        const data = { mode: panel.dataset.mode };
+        let filled = false;
+        for (const [key] of utilityTypes) {
+          const account = panel
+              .querySelector("#" + key + "Account")
+              .value.trim(),
+            password = panel.querySelector("#" + key + "Secret").value;
+          data[key] = { account, password };
+          if (account || password) filled = true;
+        }
+        try {
+          local =
+            filled || data.mode !== "full"
+              ? await utilityCipher(owner, house, data, true)
+              : null;
+        } catch {
+          throw Error("无法加密保存，请检查本机存储权限");
+        }
+      }
+      if (turn !== epoch || !modal.open || !form.isConnected) return;
+      await commit(
         [
-          ["房东", "房东"],
-          ["租客", "租客"],
+          [
+            "houses",
+            {
+              ...v,
+              uuid: house,
+              base_rent_cents: cents(v.base),
+              deposit_cents: cents(v.deposit),
+            },
+          ],
         ],
-        r?.payer,
+        local,
       );
+    },
+  );
+  const panel = modal.querySelector(".utilities");
+  if (panel) bindUtilities(panel, values);
+}
+function edit(kind, id) {
+  if (kind === "houses") return editHouse(id);
+  const r = state.db.repairs.find((v) => v.uuid === id);
+  check(houseOptions().length, "请先新增房源");
+  const body =
+    select("house_id", "房屋", houseOptions(), r?.house_id || repairHouse) +
+    input("item", "维修项目", r?.item) +
+    input("repair_date", "维修日期", r?.repair_date || localDay(), "date") +
+    input("cost", "金额（元）", (r?.cost_cents || 0) / 100, "number") +
+    select(
+      "payer",
+      "承担方",
+      [
+        ["房东", "房东"],
+        ["租客", "租客"],
+      ],
+      r?.payer,
+    );
   if (!allowed(kind)) {
     dialog(
-      house ? "房源档案 · 只读" : "维修记录 · 只读",
+      "维修记录 · 只读",
       body + input("remark", "备注", r?.remark, "text", false),
     );
     modal
@@ -380,7 +523,7 @@ function edit(kind, id) {
     return;
   }
   dialog(
-    house ? "房源档案" : r ? "维修记录" : "添加维修",
+    r ? "维修记录" : "添加维修",
     body +
       input("remark", "备注", r?.remark, "text", false) +
       (r ? button("delete", "移入回收站", kind + ":" + id, "danger") : ""),
@@ -391,12 +534,7 @@ function edit(kind, id) {
           {
             ...v,
             uuid: id || uid(),
-            ...(house
-              ? {
-                  base_rent_cents: cents(v.base),
-                  deposit_cents: cents(v.deposit),
-                }
-              : { cost_cents: cents(v.cost) }),
+            cost_cents: cents(v.cost),
           },
         ],
       ]),

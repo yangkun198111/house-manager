@@ -37,7 +37,7 @@ final class Ledger {
     }
     deinit { sqlite3_close(db) }
     func perform(_ action: String, _ key: String, _ value: String) throws -> String {
-        if key == "session" || key.hasPrefix("trust_") { return try session(action,value,key) }
+        if key == "session" || key.hasPrefix("trust_") || key.hasPrefix("vault_") { return try session(action,value,key) }
         let parts = key.split(separator: "_").map(String.init)
         guard let db, parts.count >= 2 else { throw StoreError.unavailable }
         var args = Array(parts.suffix(2)) + [parts.count == 3 ? "backup" : "ledger"]

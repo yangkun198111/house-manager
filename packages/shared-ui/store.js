@@ -134,6 +134,12 @@ function save(next) {
     turn = epoch;
   const task = writes.then(async () => {
     if (turn !== epoch) return;
+    if (next.utilities) {
+      const ids = new Set(next.db.houses.map((h) => h.uuid));
+      next.utilities = Object.fromEntries(
+        Object.entries(next.utilities).filter(([id]) => ids.has(id)),
+      );
+    }
     await storage.set(key, next);
     if (turn === epoch) state = next;
   });
@@ -155,12 +161,99 @@ async function updateMembership(membership) {
   modal.close();
   await storage.set("session", session);
 }
-async function commit(changes) {
+// Only sealed utility credentials are persisted alongside local state. The shared db never contains them.
+async function utilityKey(account, create) {
+  const keyName = "vault_" + account;
+  if (native) {
+    let raw = await storage.get(keyName);
+    if (!raw && create) {
+      raw = Array.from(crypto.getRandomValues(new Uint8Array(32)));
+      await storage.set(keyName, raw);
+    }
+    check(raw, "本机密钥不可用");
+    return crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(raw),
+      "AES-GCM",
+      false,
+      ["encrypt", "decrypt"],
+    );
+  }
+  const generated =
+    create &&
+    (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]));
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("hm-local-keys", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("keys");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        const tx = db.transaction("keys", create ? "readwrite" : "readonly"),
+          keys = tx.objectStore("keys"),
+          read = keys.get(keyName);
+        tx.onabort = () => reject(tx.error);
+        tx.oncomplete = () => resolve(read.result || generated);
+        read.onsuccess = () => {
+          if (!read.result && generated) keys.add(generated, keyName);
+        };
+      } catch (e) {
+        reject(e);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+async function utilityCipher(owner, house, data, encrypt) {
+  const key = await utilityKey(owner.account_id, encrypt);
+  const iv = encrypt
+    ? crypto.getRandomValues(new Uint8Array(12))
+    : new Uint8Array(data.iv);
+  const params = {
+    name: "AES-GCM",
+    iv,
+    additionalData: new TextEncoder().encode(partition(owner) + "_" + house),
+  };
+  if (encrypt) {
+    const bytes = await crypto.subtle.encrypt(
+      params,
+      key,
+      new TextEncoder().encode(JSON.stringify(data)),
+    );
+    return { iv: Array.from(iv), body: Array.from(new Uint8Array(bytes)) };
+  }
+  const plain = await crypto.subtle.decrypt(
+    params,
+    key,
+    new Uint8Array(data.body),
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+async function commit(changes, localUtility) {
   const turn = epoch;
   check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
   check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
   changes = changes.map(([k, r]) => [k, clean(k, r)]);
   check(mayWrite(currentBook(), state.db, changes), "没有此项操作权限");
+  const utilities = { ...state.utilities };
+  if (localUtility !== undefined) {
+    const house = changes[0][1];
+    if (localUtility) utilities[house.uuid] = localUtility;
+    else delete utilities[house.uuid];
+    const previous = state.db.houses.find((r) => r.uuid === house.uuid);
+    if (
+      previous &&
+      JSON.stringify(clean("houses", previous)) === JSON.stringify(house)
+    ) {
+      await save({ ...state, utilities });
+      if (turn === epoch) modal.close();
+      return;
+    }
+  }
   const db = apply(state.db, changes, Date.now());
   const op = {
     ...scope,
@@ -171,7 +264,7 @@ async function commit(changes) {
     changes,
   };
   check(new Blob([JSON.stringify(op)]).size < 88000, "操作数据过大");
-  await save({ ...state, db, queue: [...state.queue, op] });
+  await save({ ...state, utilities, db, queue: [...state.queue, op] });
   if (turn !== epoch) return;
   reminders();
   clearTimeout(timer);

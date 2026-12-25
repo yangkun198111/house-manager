@@ -103,7 +103,45 @@ try {
   await click("＋ 新增房源");
   await fill("name", "测试房源");
   await fill("base", "3200.12");
+  await fill("meter_info", "12345 度");
+  const utilities = p.getByLabel("水电煤展示方式"),
+    secret = "testUtility-" + crypto.randomUUID(),
+    accountNo = "utility-" + Date.now();
+  const leaks = [];
+  p.on("request", (r) => {
+    const body = r.postData() || "";
+    if (body.includes(secret) || body.includes(accountNo)) leaks.push(r.url());
+  });
+  const houseDialog = p.locator("dialog.houseDialog");
+  for (const label of ["水费", "电费", "燃气"]) {
+    await p.getByLabel(label + "账号").fill(accountNo + label);
+    await p.getByLabel(label + "密码", { exact: true }).fill(secret + label);
+  }
+  await click("显示水费密码");
+  assert.equal(await p.locator("#waterSecret").getAttribute("type"), "text");
+  assert.equal(await p.locator("#gasSecret").getAttribute("type"), "password");
+  await utilities.selectOption("accounts");
+  assert.ok(await p.locator("#waterSecret").isHidden());
+  await utilities.selectOption("closed");
+  assert.ok(await p.locator("#waterAccount").isHidden());
+  await utilities.selectOption("full");
+  assert.equal(
+    await p.locator("#waterSecret").getAttribute("type"),
+    "password",
+  );
+  for (const width of [320, 390]) {
+    await p.setViewportSize({ width, height: 844 });
+    const size = await houseDialog.evaluate((d) => [
+      d.scrollWidth - d.clientWidth,
+      d.scrollHeight - d.clientHeight,
+    ]);
+    assert.deepEqual(size, [0, 0]);
+  }
+  await utilities.selectOption("accounts");
   await click("保存");
+  await houseDialog.waitFor({ state: "hidden" });
+  const stored = await p.evaluate(() => JSON.stringify(localStorage));
+  assert.ok(!stored.includes(secret) && !stored.includes(accountNo));
   await click("签约");
   await fill("name", "示例租客");
   await click("保存");
@@ -121,6 +159,25 @@ try {
   await idle();
   await p.reload();
   await idle();
+  await click("详情");
+  await utilities.waitFor();
+  assert.equal(await utilities.inputValue(), "accounts");
+  assert.equal(await p.locator("[name=meter_info]").inputValue(), "12345 度");
+  await utilities.selectOption("full");
+  for (const label of ["水费", "电费", "燃气"]) {
+    assert.equal(
+      await p.getByLabel(label + "账号").inputValue(),
+      accountNo + label,
+    );
+    assert.equal(
+      await p.getByLabel(label + "密码", { exact: true }).inputValue(),
+      secret + label,
+    );
+  }
+  await click("保存");
+  await houseDialog.waitFor({ state: "hidden" });
+  await idle();
+  assert.deepEqual(leaks, []);
   await click("维修");
   assert.equal(await accountButton.innerText(), nickname);
   await click("添加维修");
