@@ -12,9 +12,6 @@ public class Reminder extends BroadcastReceiver {
   SharedPreferences p=c.getSharedPreferences("dates",0);
   AlarmManager alarms=c.getSystemService(AlarmManager.class);
   NotificationManager nm=c.getSystemService(NotificationManager.class);
-  NotificationChannel due=new NotificationChannel("due","到期提醒",NotificationManager.IMPORTANCE_DEFAULT);
-  due.setSound(null,null);
-  nm.createNotificationChannel(due);
   nm.createNotificationChannel(new NotificationChannel("bell","响铃控制",NotificationManager.IMPORTANCE_HIGH));
   PendingIntent pi=PendingIntent.getBroadcast(c,0,new Intent(c,Reminder.class).setAction(FIRE),PendingIntent.FLAG_IMMUTABLE);
   alarms.cancel(pi);
@@ -44,11 +41,12 @@ public class Reminder extends BroadcastReceiver {
    NotificationManager nm=c.getSystemService(NotificationManager.class);
    if(nm.areNotificationsEnabled()){
     p.edit().putString("last",today).apply();
-    for(String channel:new String[]{"due","bell"}){
+    {
+     String channel="bell";
      Notification.Builder b=new Notification.Builder(c,channel).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle("房管家").setContentText("有待处理事项，请打开应用查看").setVisibility(Notification.VISIBILITY_PUBLIC)
       .setAutoCancel(true).setContentIntent(PendingIntent.getActivity(c,0,new Intent(c,Main.class),PendingIntent.FLAG_IMMUTABLE));
-     if(channel.equals("bell"))b.setTimeoutAfter(30000);
+     b.setTimeoutAfter(30000);
      nm.notify(channel,1,b.build());
     }
    }
