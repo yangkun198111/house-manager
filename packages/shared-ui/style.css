@@ -1120,3 +1120,43 @@ dialog.entryDialog {
 }
 
 /* Android APK rebuild: latest reviewed contract-edit tests. */
+
+/* Mobile rent cards: keep actions sized and prevent cramped columns. */
+.leaseCard article.row { align-items: flex-start; gap: 12px; }
+.leaseCard article.row > div:first-child { flex: 1 1 0; min-width: 0; }
+.leaseCard article.row > div:last-child {
+  display: flex; flex: 0 0 auto; max-width: none; width: 116px;
+  flex-wrap: wrap; justify-content: flex-end; align-content: flex-start;
+  gap: 6px; text-align: right;
+}
+.leaseCard article.row button {
+  margin: 0; flex: 0 0 auto; min-width: 0;
+  white-space: nowrap; padding: 8px 10px;
+  line-height: 1.4; border-radius: 10px;
+}
+.leaseCard article.row button.primary { min-height: 38px; }
+.ledgerItem, .archivedLease {
+  background: white; border-radius: 12px; margin: 10px 0;
+  box-shadow: 0 2px 6px #0b234807; overflow: hidden;
+}
+.ledgerItem summary, .archivedLease summary {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 16px; cursor: pointer; list-style: none;
+}
+.ledgerItem summary::-webkit-details-marker, .archivedLease summary::-webkit-details-marker { display: none; }
+.ledgerItem summary > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.ledgerItem summary b { display: block; }
+.ledgerItem .expandLabel { flex: none; font-size: 13px; color: #235cd9; }
+.ledgerItem[open] .expandLabel { font-size: 0; }
+.ledgerItem[open] .expandLabel::after { content: "收起"; font-size: 13px; }
+.ledgerDetail, .archivedLease > div {
+  padding: 12px 16px 16px; border-top: 1px solid #e3eaf3;
+  line-height: 1.9; font-size: 14px; overflow-wrap: anywhere;
+}
+.archivedLease summary { display: block; }
+.historyHint { font-size: 12px; color: #68778e; }
+@media (max-width: 380px) {
+  main { padding-inline: 12px; }
+  .leaseCard article.row > div:last-child { width: 104px; gap: 4px; }
+  .leaseCard article.row button { padding: 7px 8px; font-size: 12px; }
+}
