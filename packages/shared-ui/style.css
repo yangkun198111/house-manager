@@ -973,3 +973,43 @@ output:not([hidden]) {
   .hero .stats { gap: 6px; }
   .hero .stats b { font-size: 15px; }
 }
+
+
+/* UI batch 2 — alarm status and notification settings */
+.alarmStatusCard {
+  background: #fff;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin: 12px 0 4px;
+}
+.alarmStatusHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+}
+.alarmStatusHeader strong { font-size: 15px; font-weight: 600; }
+.alarmStatusHeader .alarmRefresh {
+  flex: none;
+  margin: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  background: transparent;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 500;
+}
+.alarmStatusCard #permissionResult {
+  display: block;
+  margin-top: 7px;
+  line-height: 1.5;
+  color: var(--ui-muted);
+}
+.alarmPresets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.alarmPresets button { font-size: 13px; min-height: 40px; }
+.settingList article.row { gap: 12px; }
+.settingList article.row > div:first-child { flex: 1; min-width: 0; }
+.settingList article.row > div:last-child { flex: none; }
+.settingList article.row button { min-height: 34px; padding: 7px 12px; }
