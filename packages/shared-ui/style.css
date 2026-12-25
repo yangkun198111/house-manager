@@ -1240,3 +1240,87 @@ button + button { margin-left: 0; }
   .leaseCard article.row > div:last-child { width: 100%; max-width: none; }
   .leaseCard article.row button { font-size: 12px; }
 }
+
+
+/* MD3 mobile refinement: 4dp rhythm, 6 text sizes, 3 weights */
+:root {
+  --md-bg:#F6F7F9; --md-surface:#FFFFFF; --md-text:#172B4D;
+  --md-body:#34445C; --md-muted:#718096; --md-line:#E2E8F0;
+  --md-blue:#2563EB; --md-blue-soft:#EFF6FF;
+  --md-error:#B42318; --md-success:#15803D;
+}
+body { background:var(--md-bg); color:var(--md-text); font-size:14px; line-height:22px; font-weight:400; }
+h1, .pageHeading h1 { font-size:24px; line-height:32px; font-weight:600; }
+h2 { font-size:18px; line-height:26px; font-weight:600; }
+h3, .settingList article.row b { font-size:16px; line-height:24px; font-weight:500; }
+.brand, .profileIdentity > b { font-size:18px; line-height:26px; font-weight:600; letter-spacing:0; }
+button, input, select, label, .leaseTitle { font-size:14px; line-height:22px; }
+button { font-weight:500; min-height:44px; border-radius:12px; background:#fff; color:var(--md-blue); border:1px solid var(--md-line); }
+button.primary, form .primary { min-height:48px; background:var(--md-blue); border:1px solid var(--md-blue); color:#fff; font-weight:500; border-radius:12px; }
+button:disabled { opacity:.42; cursor:not-allowed; }
+button:active:not(:disabled) { transform:scale(.985); transition:transform 100ms ease-out; }
+article, .card, .profile, .settingList, .historyArchive, .ledgerItem { border-radius:16px; border-color:var(--md-line); }
+article { box-shadow:none; }
+.settingList article.row { min-height:72px; }
+.settingList article.row button { background:#fff; border:1px solid var(--md-line); min-height:44px; }
+.settingList article.row small { font-size:12px; line-height:18px; }
+.chips button { min-height:36px; border:1px solid transparent; background:transparent; }
+.chips .selected { background:var(--md-blue-soft); border-color:#BBD3FA; }
+.historyArchive { background:#fff; border:1px solid var(--md-line); }
+.historyArchive > summary { color:var(--md-body); }
+.hero { padding:20px; }
+.hero strong { font-size:32px; line-height:40px; font-weight:600; font-variant-numeric:tabular-nums; }
+.hero .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.hero .stats span { color:#fff; font-size:12px; line-height:18px; }
+.hero .stats b { font-size:18px; line-height:26px; font-weight:600; }
+.leaseFacts, .leaseMeta, .leaseDates, .rentPreview b, .ledgerItem b { font-variant-numeric:tabular-nums; }
+.leaseCard article.row { gap:12px; }
+.leaseCard article.row > div:last-child { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.leaseCard article.row button { min-height:44px; background:#fff; border:1px solid var(--md-line); }
+.leaseCard article.row button.primary { background:var(--md-blue); border-color:var(--md-blue); }
+.profileIdentity .renameLink { border:0; min-height:36px; }
+.pageHeading #status { font-size:12px; line-height:18px; }
+.fieldLabel { display:block; font-weight:400; color:var(--md-body); }
+.fieldTitle { display:flex; align-items:baseline; gap:6px; margin-bottom:4px; font-size:14px; line-height:22px; }
+.optionalTag { display:inline; margin:0; color:var(--md-muted); font-size:12px; line-height:18px; font-weight:400; }
+input, select, .houseDialog input, .houseDialog select { min-height:52px; height:52px; border:1px solid var(--md-line); border-radius:12px; padding:12px; margin:4px 0 12px; background:#fff; color:var(--md-text); }
+input::placeholder { color:#94A3B8; opacity:1; }
+input:focus, select:focus { border-color:var(--md-blue); outline:2px solid #2563EB33; outline-offset:0; }
+.houseGrid { gap:8px 12px; }
+.houseGrid label { font-size:14px; line-height:22px; }
+.houseDialog .houseGrid input, .houseDialog .houseGrid select { height:52px; padding:12px; border-radius:12px; }
+.leaseCycle span { background:#F1F3F6; color:var(--md-body); border:1px solid var(--md-line); border-radius:12px; line-height:44px; }
+.leaseCycle input:checked + span { background:var(--md-blue-soft); color:var(--md-blue); box-shadow:inset 0 0 0 1px var(--md-blue); font-weight:500; }
+.rentPreview { background:#F6F7F9; border-radius:12px; padding:12px; }
+.rentPreview b { color:var(--md-text); font-size:18px; font-weight:600; }
+.utilities { background:#F8FAFC; border:1px solid var(--md-line); }
+.utilities input { min-height:44px; height:44px; }
+dialog, dialog.houseDialog {
+  width:min(calc(100% - 32px),480px);
+  max-height:min(90dvh,calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px));
+  padding:0; border-radius:16px;
+  overflow:hidden; overscroll-behavior:contain;
+}
+dialog > .row { padding:16px; margin:0; min-height:64px; border-bottom:1px solid var(--md-line); }
+dialog > .row h2 { margin:0; }
+dialog > form { display:flex; flex-direction:column; overflow-y:auto; overscroll-behavior:contain; max-height:calc(90dvh - 64px); padding:16px 16px calc(16px + env(safe-area-inset-bottom)); scroll-padding-bottom:80px; }
+dialog > form > .primary:last-child {
+  position:sticky; bottom:calc(-16px - env(safe-area-inset-bottom));
+  z-index:1; flex-shrink:0; margin:16px -16px calc(-16px - env(safe-area-inset-bottom));
+  width:calc(100% + 32px); border-radius:0; min-height:64px;
+  box-shadow:0 -1px 0 var(--md-line);
+}
+dialog .error:not(:empty) { background:transparent; color:var(--md-error); border-left:2px solid var(--md-error); padding:4px 8px; margin:8px 0; font-size:12px; line-height:18px; }
+dialog .error:empty { display:none; }
+dialog::backdrop { background:#172B4D66; }
+@media (max-width:380px) {
+  .houseGrid { gap:8px; }
+  .houseDialog .houseGrid input[type=date] { font-size:12px; padding-inline:6px; }
+  .leaseFacts { gap:4px 12px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  dialog[open] { animation:dialogEnter 240ms cubic-bezier(.2,0,0,1); }
+  .historyArchiveItems { animation:historyEnter 200ms ease-in-out; }
+}
+@keyframes dialogEnter { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+@keyframes historyEnter { from { opacity:0; } to { opacity:1; } }
