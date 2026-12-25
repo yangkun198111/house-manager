@@ -160,6 +160,48 @@ export function canCollectRent(c, today) {
     (c.next_due_date === c.start_date || c.next_due_date <= day(today, 7))
   );
 }
+// Sort view models only. Keep the stored house and contract order unchanged.
+export function housesByDeadline(db) {
+  const leases = new Map(active(db).map((c) => [c.house_id, c]));
+  return live(db, "houses")
+    .map((house) => {
+      const contract = leases.get(house.uuid);
+      const date =
+        contract &&
+        (contract.next_due_date <= contract.end_date
+          ? contract.next_due_date
+          : contract.end_date);
+      return { house, contract, date };
+    })
+    .sort((a, b) =>
+      a.date && b.date
+        ? a.date.localeCompare(b.date)
+        : Number(!!b.date) - Number(!!a.date),
+    );
+}
+export function contractsByCollection(db, today) {
+  return live(db, "contracts")
+    .map((c) => {
+      const rank =
+        c.status === "closed"
+          ? 3
+          : c.next_due_date > c.end_date
+            ? 2
+            : canCollectRent(c, today)
+              ? 0
+              : 1;
+      return {
+        contract: c,
+        rank,
+        date: rank < 2 ? c.next_due_date : c.end_date,
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.rank - b.rank || (a.rank === 3 ? 0 : a.date.localeCompare(b.date)),
+    )
+    .map((x) => x.contract);
+}
 export function payment(c, uuid, today, settle = null) {
   check(c.status === "active" && !c.is_deleted);
   const start = c.next_due_date;

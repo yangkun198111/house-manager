@@ -4,6 +4,8 @@ import { database } from "../scripts/database.js";
 import worker from "../apps/workers/index.js";
 import {
   propertyStats,
+  housesByDeadline,
+  contractsByCollection,
   nextDue,
   canCollectRent,
   cents,
@@ -97,6 +99,75 @@ test("物业统计按实收日跨年汇总，排除删除项，退租保留流�
   assert.equal(one.repair.month, 200);
   assert.equal(one.vacant.length, 0);
   assert.equal(propertyStats(empty(), "2025-01-31").total, 0);
+});
+test("首页按应收或合同到期日排序，已收齐仍看合同，空置最后；收租只优先可收的合同", () => {
+  const today = "2025-01-10";
+  const lease = (house_id, next_due_date, extra = {}) => ({
+    ...contract,
+    uuid: id(),
+    house_id,
+    next_due_date,
+    end_date: "2025-12-31",
+    ...extra,
+  });
+  const db = {
+    ...empty(),
+    houses: [
+      "空置",
+      "已退",
+      "远期",
+      "首期",
+      "收齐",
+      "今天",
+      "七天",
+      "逾期",
+    ].map((uuid) => ({ ...house, uuid })),
+    contracts: [
+      lease("已退", "2024-11-01", { status: "closed" }),
+      lease("远期", "2025-01-18"),
+      lease("首期", "2025-02-01", { start_date: "2025-02-01" }),
+      lease("收齐", "2025-02-01", { end_date: "2025-01-11" }),
+      lease("今天", today),
+      lease("七天", "2025-01-17"),
+      lease("逾期", "2025-01-02"),
+      lease("空置", "2024-10-10", { is_deleted: 1 }),
+    ],
+  };
+  const home = () => housesByDeadline(db).map((x) => x.house.uuid);
+  const rents = () => contractsByCollection(db, today).map((c) => c.house_id);
+  assert.deepEqual(home(), [
+    "逾期",
+    "今天",
+    "收齐",
+    "七天",
+    "远期",
+    "首期",
+    "空置",
+    "已退",
+  ]);
+  assert.deepEqual(rents(), [
+    "逾期",
+    "今天",
+    "七天",
+    "首期",
+    "远期",
+    "收齐",
+    "已退",
+  ]);
+  assert.equal(db.houses[0].uuid, "空置");
+  assert.equal(db.contracts[0].house_id, "已退");
+  const old = db.contracts.find((c) => c.house_id === "逾期");
+  Object.assign(old, payment(old, id(), today)[0][1]);
+  assert.equal(home()[0], "今天");
+  assert.deepEqual(rents(), [
+    "今天",
+    "七天",
+    "首期",
+    "远期",
+    "逾期",
+    "收齐",
+    "已退",
+  ]);
 });
 test("首期可收，后续提前七天开放，逾期可收，结清后关闭", () => {
   assert.ok(canCollectRent(contract, "2024-01-01"));

@@ -285,10 +285,9 @@ function reportDialog() {
 }
 function houseList() {
   return (
-    live(state.db, "houses")
-      .map((h) => {
-        const c = active(state.db).find((c) => c.house_id === h.uuid),
-          status = c ? "已租" : "空置";
+    housesByDeadline(state.db)
+      .map(({ house: h, contract: c }) => {
+        const status = c ? "已租" : "空置";
         if (
           (filter && filter !== status) ||
           !(h.name + h.address).toLowerCase().includes(query.toLowerCase())
@@ -313,7 +312,8 @@ function houseList() {
 }
 function rents() {
   const db = state.db,
-    cs = live(db, "contracts").filter(
+    today = localDay(),
+    cs = contractsByCollection(db, today).filter(
       (c) => !focusContract || c.uuid === focusContract,
     );
   return (
@@ -330,9 +330,7 @@ function rents() {
           `${c.start_date} 至 ${c.end_date}<br>¥ ${yuan(c.rent_cents)}/月 · ${c.pay_cycle} 个月一付 · 押金 ¥ ${yuan(c.deposit_cents)}<br>${c.status === "closed" ? "已退租" : c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + c.next_due_date}`,
           c.status === "active"
             ? button("close", "退租", c.uuid) +
-                (canCollectRent(c, localDay())
-                  ? primary("pay", "收租", c.uuid)
-                  : "")
+                (canCollectRent(c, today) ? primary("pay", "收租", c.uuid) : "")
             : "已归档",
         ),
       )
