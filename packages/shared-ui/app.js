@@ -469,8 +469,11 @@ function editAlarm() {
         : "<small>• 网页版仅在页面可见时提醒，后台闹钟请使用手机客户端。</small>") +
       "</div>" +
       (native
-        ? button("permissions", "检查通知权限", "", "alarmPermission") +
-          '<small id="permissionResult" role="status"></small>'
+        ? '<section class="alarmStatusCard" aria-label="系统通知状态">' +
+          '<div class="alarmStatusHeader"><strong>系统通知状态</strong>' +
+          button("permissions", "刷新状态", "", "alarmRefresh") + "</div>" +
+          '<small id="permissionResult" role="status" aria-live="polite">点击刷新状态，查看通知和精确闹钟权限。</small>' +
+          "</section>"
         : ""),
     async (v) => {
       check(!busy, "正在同步，请稍后再保存");
