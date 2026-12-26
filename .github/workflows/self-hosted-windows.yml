@@ -25,10 +25,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           node --version
           java -version
-          $adb = 'C:\\Android\\platform-tools\\adb.exe'
+          $adb = 'C:\Android\platform-tools\adb.exe'
           if (-not (Test-Path $adb)) {
             $cmd = Get-Command adb -ErrorAction SilentlyContinue
-            if ($cmd) { $adb = $cmd.Source } else { throw "ADB not found. Expected C:\\Android\\platform-tools\\adb.exe" }
+            if ($cmd) { $adb = $cmd.Source } else { throw "ADB not found. Expected C:\Android\platform-tools\adb.exe" }
           }
           & $adb version
           & $adb start-server
