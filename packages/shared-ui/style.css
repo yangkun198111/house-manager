@@ -1579,3 +1579,44 @@ dialog.houseDialog, dialog.entryDialog { min-width: 0; max-width: calc(100vw - 2
   .houseDialog .utilityLine, .entryDialog .utilityLine { grid-template-columns: 30px minmax(0,1fr); }
   .houseDialog .utilityLine .secretBox, .entryDialog .utilityLine .secretBox { grid-column: 2; }
 }
+
+/* Entry dialogs have a zero-padding shell; the header and scrolling form
+   provide their own insets. Remove the old negative header margins that
+   extended a zero-padding shell beyond its right edge. */
+dialog.houseDialog, dialog.entryDialog {
+  width: min(calc(100% - 32px), 480px);
+  padding: 0;
+  overflow: hidden;
+}
+dialog.entryDialog > .row,
+dialog.houseDialog > .row {
+  position: static;
+  top: auto;
+  margin: 0;
+  min-width: 0;
+  padding: 12px 16px;
+  min-height: 64px;
+}
+dialog.entryDialog > .row h2,
+dialog.houseDialog > .row h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+dialog.entryDialog > .row button,
+dialog.houseDialog > .row button { flex-shrink: 0; }
+dialog.entryDialog > form,
+dialog.houseDialog > form { min-width: 0; width: 100%; }
+.entryDialog .utilities > .row,
+.houseDialog .utilities > .row { flex-wrap: wrap; }
+.entryDialog .utilities > .row strong,
+.houseDialog .utilities > .row strong { min-width: 0; overflow-wrap: anywhere; }
+.entryDialog .leaseCycle,
+.houseDialog .leaseCycle { min-width: 0; }
+@media (max-width: 360px) {
+  .entryDialog .houseGrid, .houseDialog .houseGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .entryDialog .houseGrid .fullRow, .houseDialog .houseGrid .fullRow {
+    grid-column: 1;
+  }
+}
