@@ -1,4 +1,5 @@
 import {
+  live,
   check,
   types,
   validate,
@@ -50,45 +51,195 @@ export function assertScope(s, o) {
     "账本不匹配，已暂停",
   );
 }
-export function encodeFile(s, db, csv, time) {
-  const body = JSON.stringify({
-    schema: 1,
-    account_id: s.account_id,
-    workspace_id: s.workspace_id,
-    time,
-    db,
-  });
-  return csv
-    ? "workspace_id,account_id,time,entity,json\r\n" +
-        types
-          .flatMap((k) =>
-            db[k].map((r) =>
-              [
-                s.workspace_id,
-                s.account_id,
-                time,
-                k,
-                '"' + JSON.stringify(r).replaceAll('"', '""') + '"',
-              ].join(","),
-            ),
-          )
-          .join("\r\n")
-    : body;
+// CSV is an editable projection. JSON remains the complete, private backup.
+const csvSections = [
+  ["当前租客信息", "姓名", "电话", "房源名称", "租金（元/月）", "合同期", "押金（元）"],
+  ["退租租客信息", "姓名", "电话", "房源名称"],
+  ["历史所有维修记录", "维修日期", "房源名称", "维修项目", "费用（元）", "承担方", "备注"],
+];
+const csvRef = "关联信息（导入用，请勿修改）";
+function csvCell(value,asText=false) {
+  const str=String(value);
+  // Escape spreadsheet formula prefixes, as well as the escape character itself.
+  const escape=(asText && str) || /^(?:'|[\t\r\n]|\s*[=+@\-＝＋＠－])/.test(str);
+  const safe=escape ? "'"+str : str;
+  return '"'+safe.replaceAll('"','""')+'"';
 }
-export function decodeFile(s, text) {
+function csvRows(text) {
+  const rows=[];
+  let field="",row=[],quoted=false,ended=false;
+  for(let i=0;i<=text.length;i++) {
+    const c=i===text.length?"\n":text[i];
+    if(quoted) {
+      if(c!=='"') field+=c;
+      else if(text[i+1]==='"'){ field+='"'; i++; }
+      else { quoted=false; ended=true; }
+    } else if(c==="," || c==="\n" || c==="\r") {
+      row.push(field);
+      field=""; ended=false;
+      if(c!==",") {
+        if(row.some(x=>x!=="")) rows.push(row);
+        row=[];
+        if(c==="\r" && text[i+1]==="\n") i++;
+      }
+    } else if(c==='"' && !field && !ended) quoted=true;
+    else {
+      check(!ended && c!=='"', "CSV 引号或分隔符错误");
+      field+=c;
+    }
+  }
+  check(!quoted,"CSV 内容不完整，缺少结束引号");
+  return rows;
+}
+export function coreCounts(db) {
+  const leases=live(db,"contracts");
+  const linked=new Set(leases.map(c=>c.tenant_id));
+  return {
+    current:leases.filter(c=>c.status==="active").length,
+    closed:leases.filter(c=>c.status==="closed").length,
+    repairs:live(db,"repairs").length,
+    unlinked:live(db,"tenants").filter(t=>!linked.has(t.uuid)).length
+  };
+}
+function csvMoney(value) {
+  const match=/^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(value);
+  check(match,"金额应为非负数字，最多两位小数");
+  const amount=Number(match[1])*100 + Number((match[2]||"").padEnd(2,"0"));
+  check(amount<=12000000000000,"金额超出范围");
+  return amount;
+}
+function csvDate(value) {
+  // Accept an unambiguous year-first date after editing in a spreadsheet.
+  const parts=/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value.trim());
+  check(parts,"日期请使用 YYYY-MM-DD");
+  const date=parts[1]+"-"+parts[2].padStart(2,"0")+"-"+parts[3].padStart(2,"0");
+  check(validDate(date),"日期无效");
+  return date;
+}
+function coreCsv(s,db) {
+  validate(db);
+  const index=k=>new Map(db[k].map(r=>[r.uuid,r]));
+  const houses=index("houses"),tenants=index("tenants");
+  const groups=[[],[],[]];
+  const money=n=>(n/100).toFixed(2);
+  const ref=(h,r,...extra)=>["HM3",s.workspace_id,s.account_id,h.uuid,r.uuid,h.base_rent_cents,h.deposit_cents,...extra].join("|");
+  for(const c of live(db,"contracts")) {
+    const t=tenants.get(c.tenant_id),h=houses.get(c.house_id);
+    const row=[t.name,t.phone,h.name];
+    const open=c.status==="active";
+    if(open)row.push(money(c.rent_cents),c.start_date+" 至 "+c.end_date,money(c.deposit_cents));
+    const history=open?[]:[c.start_date,c.end_date,c.rent_cents,c.deposit_cents,
+      c.restored_from_trash===undefined?"":Number(c.restored_from_trash)];
+    row.push(ref(h,c,c.status,c.tenant_id,c.pay_cycle,c.next_due_date,...history));
+    groups[open?0:1].push(row);
+  }
+  for(const r of live(db,"repairs").sort((a,b)=>b.repair_date.localeCompare(a.repair_date))) {
+    const h=houses.get(r.house_id);
+    groups[2].push([r.repair_date,h.name,r.item,money(r.cost_cents),r.payer,r.remark,ref(h,r,"repair")]);
+  }
+  const lines=[];
+  const line=(cells,phone=false)=>cells.map((v,i)=>csvCell(v,phone && i===1)).join(",");
+  csvSections.forEach(([title,...columns],i)=>{
+    const rows=groups[i];
+    const gap=Array(6-columns.length).fill("");
+    lines.push(line([title,rows.length+" 条",...Array(5).fill("")]),line([...columns,...gap,csvRef]));
+    for(const row of rows)lines.push(line([...row.slice(0,-1),...gap,row.at(-1)],i!==2));
+  });
+  return "\ufeff"+lines.join("\r\n")+"\r\n";
+}
+function readCoreCsv(s,text,db) {
+  const rows=csvRows(text);
+  const old=Object.fromEntries(types.map(k=>[k,new Map((db?.[k]||[]).map(r=>[r.uuid,r]))]));
+  const maps=Object.fromEntries(types.map(k=>[k,new Map()]));
+  const unescapeCell=x=>x.startsWith("'")?x.slice(1):x;
+  const integer=x=>{
+    check(/^\d+$/.test(x)&&Number.isSafeInteger(+x),"关联金额或周期无效");
+    return +x;
+  };
+  function put(k,obj) {
+    const value=clean(k,obj),prior=maps[k].get(obj.uuid);
+    check(!prior || (["houses","tenants"].includes(k)&&JSON.stringify(prior)===JSON.stringify(value)),
+      "重复记录或同一房源、租客的资料不一致");
+    check(!old[k].get(obj.uuid)?.is_deleted,"原记录已删除，请先从回收站恢复");
+    maps[k].set(obj.uuid,value);
+  }
+  let pos=0;
+  for(const [section,[title,...columns]] of csvSections.entries()) {
+    const heading=rows[pos++],labels=rows[pos++];
+    check(heading?.[0]===title && /^\d+ 条$/.test(heading[1]) && heading.slice(2).every(x=>!x),
+      "缺少栏目或条数错误："+title);
+    const header=[...columns,...Array(6-columns.length).fill(""),csvRef];
+    check(header.every((name,i)=>labels?.[i]===name)&&labels.slice(header.length).every(x=>!x),
+      title+" 的列名或顺序已改变");
+    const count=parseInt(heading[1],10);
+    check(count<=rows.length-pos,title+" 不完整，请检查条数");
+    for(let i=0;i<count;i++) {
+      try {
+        const row=rows[pos++].map(unescapeCell);
+        check(row.length>=header.length && row.slice(header.length).every(x=>!x) && row.slice(columns.length,6).every(x=>!x),"列数或空白列错误");
+        const ids=row[6].split("|");
+        const [tag,workspace_id,account_id,house_id,uuid,base,deposit,status,tenant_id,cycle,next,start,end,rent,bond,restored]=ids;
+        check(tag==="HM3" && ids.length===[11,16,8][section] && status===["active","closed","repair"][section],"关联信息缺失或已损坏");
+        assertScope(s,{account_id,workspace_id});
+        const h=old.houses.get(house_id);
+        put("houses",{uuid:house_id,address:"",area:"",meter_info:"",remark:"",
+          base_rent_cents:integer(base),deposit_cents:integer(deposit),...h,name:row[section===2?1:2]});
+        if(section===2) {
+          check(!old.repairs.has(uuid)||old.repairs.get(uuid).house_id===house_id,"维修记录所属房屋不一致");
+          put("repairs",{uuid,house_id,repair_date:csvDate(row[0]),item:row[2],cost_cents:csvMoney(row[3]),payer:row[4],remark:row[5]});
+          continue;
+        }
+        const existing=old.contracts.get(uuid);
+        check(!existing || (existing.house_id===house_id && existing.tenant_id===tenant_id && existing.status===status),
+          "合同归属或退租状态已经变化，请先核对");
+        check(!/^[+\-]?\d+(\.\d+)?[Ee][+-]?\d+$/.test(row[1]),"电话被转换为科学计数，请按文本保存");
+        put("tenants",{uuid:tenant_id,id_card:"",remark:"",...old.tenants.get(tenant_id),name:row[0],phone:row[1]});
+        const dates=(section?[start,end]:row[4].split(/\s*至\s*/)).map(csvDate);
+        check(dates.length===2 && dates.every(validDate),"合同期请使用 YYYY-MM-DD 至 YYYY-MM-DD");
+        const c={uuid,house_id,tenant_id,status,start_date:dates[0],end_date:dates[1],
+          rent_cents:section?integer(rent):csvMoney(row[3]),deposit_cents:section?integer(bond):csvMoney(row[5]),
+          pay_cycle:integer(cycle),next_due_date:next};
+        if(section && restored!==""){
+          check(["0","1"].includes(restored),"退租标记无效");
+          c.restored_from_trash=restored==="1";
+        }
+        if(existing) {
+          // Never rewind a rent schedule or a closed lease from an older CSV.
+          if(section) {
+            put("contracts",existing);
+            continue;
+          }
+          else {
+            c.pay_cycle=existing.pay_cycle;
+            c.next_due_date=existing.next_due_date;
+            if(db.rent_records.some(r=>!r.is_deleted&&r.contract_id===uuid))
+              check(["start_date","end_date","rent_cents","deposit_cents"].every(k=>c[k]===existing[k]),
+                "已有租金流水，不能通过 CSV 改写合同金额或日期");
+            else if(existing.next_due_date===existing.start_date) c.next_due_date=c.start_date;
+          }
+        }
+        put("contracts",c);
+      } catch(e) { throw Error(title+" 第 "+(i+1)+" 条："+e.message); }
+    }
+  }
+  check(pos===rows.length,"CSV 有未识别的记录，请检查各栏条数");
+  return Object.fromEntries(types.map(k=>[k,[...maps[k].values()]]));
+}
+
+export function encodeFile(s, db, csv, time) {
+  if(csv)return coreCsv(s,db);
+  return JSON.stringify({schema:1,account_id:s.account_id,workspace_id:s.workspace_id,time,db});
+}
+export function decodeFile(s, text, current) {
+  text=text.trim();
   let data;
-  if (text.startsWith("workspace_id,account_id,time,entity,json")) {
+  if (/^"?当前租客信息"?,/.test(text)) {
+    data=readCoreCsv(s,text,current);
+  } else if (text.startsWith("workspace_id,account_id,time,entity,json")) {
     data = Object.fromEntries(types.map((k) => [k, []]));
-    for (const line of text.trim().split(/\r?\n/).slice(1)) {
-      const m = line.match(/^([^,]+),([^,]+),(\d+),([a-z_]+),"(.*)"$/);
-      check(
-        m &&
-          m[1] === s.workspace_id &&
-          m[2] === s.account_id &&
-          types.includes(m[4]),
-        "CSV 账本或格式错误",
-      );
-      data[m[4]].push(JSON.parse(m[5].replaceAll('""', '"')));
+    for (const [w,a,t,k,raw,...extra] of csvRows(text).slice(1)) {
+      check(w===s.workspace_id&&a===s.account_id&&/^\d+$/.test(t)&&types.includes(k)&&!extra.length,"CSV 账本或格式错误");
+      data[k].push(JSON.parse(raw));
     }
   } else {
     const file = JSON.parse(text);
@@ -102,7 +253,7 @@ export function decodeFile(s, text) {
   return types.flatMap((k) => data[k].map((r) => [k, clean(k, r)]));
 }
 
-// Imports are complete snapshots, but the API only accepts 80 changes and
+// A JSON snapshot or CSV merge can exceed the API limit of 80 changes and
 // a bounded request body. Preflight the final merge and every intermediate
 // batch before persisting anything. Parents precede additions, and parent
 // deletions follow the dependent deletions. Preserve the owner's merge

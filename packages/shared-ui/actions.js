@@ -8,7 +8,7 @@ async function exportData(csv) {
     "-" +
     now +
     (csv ? ".csv" : ".json");
-  if (native) return bridge("export", name, body);
+  if (native) return check(await bridge("export", name, body)==="ok","无法启动文件导出");
   const a = document.createElement("a");
   a.download = name;
   a.href = URL.createObjectURL(
@@ -20,14 +20,20 @@ async function exportData(csv) {
 async function importData(text) {
   check(allowed("import"), "没有导入权限");
   const source=state.db;
-  const changes = decodeFile(scope, text.trim());
+  const changes = decodeFile(scope, text.trim(),source);
+  const core=/^"?当前租客信息"?,/.test(text.trim());
+  const planned=planImport(source,changes,Date.now()).batches.flat();
+  const existing=Object.fromEntries(types.map(k=>[k,new Set(source[k].map(r=>r.uuid))]));
+  const updates=planned.filter(([k,r])=>existing[k].has(r.uuid)).length;
+  const count=(kind,status)=>changes.filter(([k,r])=>k===kind&&!r.is_deleted&&(!status||r.status===status)).length;
+  const details=core ? "当前租客 "+count("contracts","active")+" 条 · 退租租客 "+count("contracts","closed")+" 条 · 维修 "+count("repairs")+" 条" : "";
   check(changes.length,"备份没有可导入的记录");
   const summary=types.map(k=>[recordLabels[k],changes.filter(([t,r])=>t===k&&!r.is_deleted).length])
     .filter(([,n])=>n).map(([k,n])=>k+" "+n).join(" · ");
   const deleted=changes.filter(([,r])=>r.is_deleted).length;
   dialog(
     "确认合并",
-    `将导入 ${changes.length} 条记录到「${esc(bookTitle(currentBook()))}」。<p>${summary} · 已删除 ${deleted} 条（仅在回收站显示）</p>同编号记录会被覆盖；大批量数据将分批同步，未匹配的原记录保持不变。`,
+    `导入到「${esc(bookTitle(currentBook()))}」<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
     () => commitImport(changes,source),
     "确认导入",
   );
@@ -365,10 +371,11 @@ function manageBooks() {
           return row(
             esc(bookTitle(book)),
             info,
-            (owned ? button("renameBook", "改名", book.id) : "") +
+             '<div class="bookActions">'+
+              (owned ? button("renameBook", "改名", book.id) : "") +
               (active
-                ? '<em class="green">当前</em>'
-                : button("switch", "切换", book.id)),
+                ? '<span class="currentBook" aria-current="true">当前</span>'
+                : button("switch", "切换", book.id))+"</div>",
           );
         })
         .join("") +
@@ -398,13 +405,13 @@ function renameBook(id) {
       '" placeholder="' +
       esc(bookTitle({ ...book, name: "我的账本" })) +
       '"></label>' +
-      "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>" +
-      button("backBooks", "返回我的物业"),
+      "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>",
     async ({ name }) => {
       if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
         manageBooks();
     },
     "保存物业名",
+    "backBooks",
   );
 }
 function accountPanel() {
@@ -751,11 +758,13 @@ async function act(a, id) {
     case "switch":
       return switchTo(session, id);
     case "localRecords": {
+      const leases=live(db,"contracts");
       const sections=types.map(k=>{
         const rows=live(db,k);
         return '<details class="localRows"><summary>'+recordLabels[k]+' · '+rows.length+' 条</summary>'+
           rows.map(r=>{
-            const info=k==="tenants"?(active(db).some(c=>c.tenant_id===r.uuid)?"在租":"无在租合同"):
+            const info=k==="tenants"?((leases.some(c=>c.tenant_id===r.uuid&&c.status==="active")?"在租":
+              leases.some(c=>c.tenant_id===r.uuid)?"已退租":"未关联合同 · 待核对")+" · "+esc(r.phone||"无电话")):
               k==="contracts"?(r.status==="active"?"在租":"已退租")+" · "+esc(r.start_date):
               k==="houses"?esc(r.address):k==="repairs"?nameOf("houses",r.house_id):"";
             return row(trashName(k,r),info);
@@ -776,9 +785,12 @@ async function act(a, id) {
         validate(remote.db);
         const diff=ledgerDiff(state.db,remote.db);
         const different=diff.some(d=>d.localOnly||d.cloudOnly||d.changed);
+        const localCounts=coreCounts(state.db),remoteCounts=coreCounts(remote.db);
+        const totals=[["current","当前租客"],["closed","退租租客"],["repairs","历史维修"],["unlinked","未关联合同的租客"]]
+          .map(([k,label])=>row(label,"本机 "+localCounts[k]+" · 云端 "+remoteCounts[k])).join("");
         dialog("本机与云端核对",'<b>'+esc(bookTitle(currentBook()))+'</b><p>本机版本 '+state.cursor+' · 云端版本 '+remote.rev+' · 待上传 '+state.queue.length+' 条</p>'+
           '<strong>'+(different?"发现差异":"有效记录内容一致")+'</strong>'+
-          diff.map(d=>row(recordLabels[d.k],"本机 "+d.local+" · 云端 "+d.cloud+
+          totals+"<h3>按记录核对</h3>"+diff.map(d=>row(recordLabels[d.k],"本机 "+d.local+" · 云端 "+d.cloud+
             (d.localOnly||d.cloudOnly||d.changed?"<br>仅本机 "+d.localOnly+" · 仅云端 "+d.cloudOnly+" · 内容不同 "+d.changed:""))).join("")+
           '<small>仅核对当前物业的有效记录，不含已删除数据和本机私密资料。核对不会覆盖数据。</small>'+button("dataTools","返回数据与备份"));
       } finally {

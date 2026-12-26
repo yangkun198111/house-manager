@@ -508,6 +508,18 @@ try {
   await inPanel("保存昵称");
   await panel.getByText("南巷房东的房源", { exact: true }).waitFor();
   assert.equal(await accountButton.innerText(), "南");
+  await checkLayout("我的物业");
+  const bookPair=panel.locator(".bookActions").filter({hasText:"当前"}).first();
+  const pairStyles=await bookPair.locator(":scope > *").evaluateAll(items=>items.map(el=>{
+    const rect=el.getBoundingClientRect(),css=getComputedStyle(el);
+    return [rect.width,rect.height,rect.y,css.fontSize,css.fontWeight,css.backgroundColor,css.color];
+  }));
+  assert.equal(pairStyles.length,2);
+  assert.deepEqual(pairStyles[0],pairStyles[1]);
+  assert.equal(pairStyles[0][5],"rgb(255, 126, 0)");
+  await inPanel("改名");
+  await checkLayout("修改物业名称");
+  await inPanel("取消");
   await inPanel("改名");
   await fill("name", "南巷公寓");
   await inPanel("保存物业名");

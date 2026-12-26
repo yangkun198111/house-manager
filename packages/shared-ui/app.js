@@ -307,7 +307,7 @@ function reportDialog() {
       stats.months
         .map(
           (month, index) =>
-            `<div class="reportBar"><span>${month}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(series.values[index] * 100) / max}" height="10" fill="${rent ? "#336deb" : "#d98932"}"/></svg><b>${yuan(series.values[index])}</b></div>`,
+            `<div class="reportBar"><span>${month}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(series.values[index] * 100) / max}" height="10" fill="${rent ? "#ff7e00" : "#d98932"}"/></svg><b>${yuan(series.values[index])}</b></div>`,
         )
         .join("");
   }
@@ -373,9 +373,9 @@ function rents() {
           (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
       ) + "</div>"
     ).join("") || blank("暂无在租合同")) +
-    (live(db, "contracts").filter((c) => c.status === "closed" && c.restored_from_trash && (!focusContract || c.uuid === focusContract)).length
+    (live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract)).length
       ? group("已退租历史") +
-        live(db, "contracts").filter((c) => c.status === "closed" && c.restored_from_trash && (!focusContract || c.uuid === focusContract))
+        live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract))
           .map((c) => '<details class="archivedLease"><summary><b>' +
             nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
             '</b><small>已退租 · 点击查看历史合同</small></summary><div>' +
@@ -588,6 +588,11 @@ function editAlarm() {
     choice.onchange();
   }
 }
+function csvOverview(db) {
+  const n=coreCounts(db);
+  return "当前租客 "+n.current+" 条 · 退租租客 "+n.closed+" 条 · 历史维修 "+n.repairs+" 条"+
+    (n.unlinked?"<br>"+n.unlinked+" 份租客档案无关联合同，未列入 CSV。请在本机明细核对，使用 JSON 完整备份。":"");
+}
 function dataTools() {
   dialog(
     "数据与备份",
@@ -601,7 +606,7 @@ function dataTools() {
       (allowed("export")
         ? row(
             "数据导出",
-            "含个人信息，请妥善保管",
+            csvOverview(state.db)+"<br>CSV 回导请保留关联列。合同押金不代表实收。流水等完整数据请用 JSON。",
             button("json", "JSON") + button("csv", "CSV"),
           )
         : "") +
@@ -629,16 +634,16 @@ function select(name, label, options, value) {
 }
 const houseOptions = () =>
   live(state.db, "houses").map((h) => [h.uuid, h.name]);
-function dialog(title, body, submit, label = "保存") {
+function dialog(title, body, submit, label = "保存", cancelAction = "") {
   const openedDb = state.db;
   modal.recordSource = openedDb;
   modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   const confirmation = title==="永久删除" || title==="删除房屋";
   modal.innerHTML =
-    group(title, confirmation ? "" : button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
+    group(title, confirmation || cancelAction ? "" : button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form id="dialogBody">${body}<div class="error"></div></form>` +
-    (submit ? '<footer>'+(confirmation?button(title==="永久删除"?"trash":"dismiss","取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
+    (submit ? '<footer>'+(confirmation||cancelAction?button(cancelAction || (title==="永久删除"?"trash":"dismiss"),"取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
   modal.classList.toggle("destructive", ["永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
   const errorNode = formNode.querySelector(".error");

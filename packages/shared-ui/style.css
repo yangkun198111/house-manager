@@ -1623,7 +1623,7 @@ dialog.houseDialog > form { min-width: 0; width: 100%; }
   --top:env(safe-area-inset-top,0px); --bottom:env(safe-area-inset-bottom,0px);
   --side:max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
   --gutter:clamp(10px,3.2vw,20px); --line:#e1e7ef; --ink:#132743;
-  --accent:#984000; --md-blue:var(--accent); --md-bg:#f5f7fa;
+  --accent:#ff7e00; --md-blue:var(--accent-text); --md-bg:#f5f7fa;
 }
 html {scroll-padding-block:calc(var(--top) + 12px) calc(var(--bottom) + 86px)}
 body {color:var(--ink);background:var(--md-bg);font-variant-numeric:tabular-nums}
@@ -1642,7 +1642,7 @@ button:focus-visible,summary:focus-visible {outline:3px solid #f69240;outline-of
 .appPage header .headerTools .avatarButton {background:#ffe0be;color:#873705}
 .appPage nav {padding:4px calc(8px + var(--side)) calc(4px + var(--bottom));box-shadow:none;gap:0}
 .appPage nav button {margin:0;gap:2px;line-height:17px;min-height:52px}
-.appPage nav button.selected {background:transparent;font-weight:700;color:var(--accent)}
+.appPage nav button.selected {background:transparent;font-weight:700;color:var(--accent-text)}
 .appPage > div.row {margin:8px 0 6px;min-height:44px;gap:8px;flex-wrap:wrap}
 .appPage > div.row h2 {margin:0;font-size:17px;font-weight:650}
 .appPage > div.row button, .appPage.homePage > div.row button.primary {
@@ -1661,7 +1661,7 @@ button:focus-visible,summary:focus-visible {outline:3px solid #f69240;outline-of
 .homePage .houseCards article.row + article.row {border-top:1px solid var(--line)}
 .homePage .houseCards article.row > div:last-child {gap:4px;width:auto;flex-wrap:nowrap}
 .homePage .houseCards article.row button {background:transparent;border:0;min-height:44px;height:auto;min-width:44px;padding:6px 8px;font-size:14px;color:#526781}
-.homePage .houseCards article.row button:is([data-a=contract],[data-a=focus]) {color:var(--accent);background:#fff0de}
+.homePage .houseCards article.row button:is([data-a=contract],[data-a=focus]) {color:var(--accent-text);background:#fff0de}
 .homePage .houseCards article.row b {font-size:16px}
 .homePage .houseCards article.row small {margin-top:6px}
 .leaseTools {display:flex;gap:6px}
@@ -1681,10 +1681,10 @@ button:focus-visible,summary:focus-visible {outline:3px solid #f69240;outline-of
 .repairsPage .card h3 {margin:14px 0 8px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
 .repairsPage .chart {text-align:center;gap:6px}
 .repairsPage .chart meter {margin-block:5px;accent-color:var(--accent)}
-.repairsPage article.row button {border:0;background:transparent;color:var(--accent);overflow-wrap:anywhere}
+.repairsPage article.row button {border:0;background:transparent;color:var(--accent-text);overflow-wrap:anywhere}
 .settingsPage > :is(.profile.profileCompact,.settingList,.switchAccount) {margin:0 0 12px;width:100%}
 .settingsPage .settingList article.row {min-height:52px;padding:4px 13px;gap:8px}
-.settingsPage .settingList article.row button {min-height:44px;border:0;color:var(--accent);padding:4px;text-align:right}
+.settingsPage .settingList article.row button {min-height:44px;border:0;color:var(--accent-text);padding:4px;text-align:right}
 .settingsPage .profileIdentity {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .settingsPage .profileIdentity small {grid-column:1}
 .settingsPage .profileIdentity .renameLink {grid-column:2;grid-row:1/3;min-height:44px}
@@ -1693,7 +1693,7 @@ button:focus-visible,summary:focus-visible {outline:3px solid #f69240;outline-of
 .login form#auth {padding:clamp(14px,5vw,24px);border:1px solid var(--line);box-shadow:none;border-radius:16px}
 .login h2 {margin:0 0 16px;font-size:21px}
 .login .authLinks {display:flex;justify-content:space-between;gap:8px}
-.login form#auth .authLinks button {margin:0;border:none;color:var(--accent);width:auto;min-height:44px;padding:4px}
+.login form#auth .authLinks button {margin:0;border:none;color:var(--accent-text);width:auto;min-height:44px;padding:4px}
 .login #auth .otp {display:grid;grid-template-columns:minmax(0,1fr) auto}
 .login #auth .otp button {padding-inline:8px;font-size:13px}
 
@@ -1773,14 +1773,14 @@ body:has(.appPage) {overscroll-behavior-y:contain}
 .occupancy {display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--line)}
 .occupancy button {flex:1;position:relative;background:none;color:#536779;border:0;min-height:44px;font-size:14px;padding:6px 3px;margin:0}
 .occupancy b {font-size:13px;margin-left:5px;font-weight:600}
-.occupancy button[aria-pressed=true] {color:var(--accent);font-weight:700}
+.occupancy button[aria-pressed=true] {color:var(--accent-text);font-weight:700}
 .occupancy button[aria-pressed=true]::after {content:"";position:absolute;bottom:-1px;left:20%;right:20%;height:3px;border-radius:3px;background:var(--accent)}
 .homePage .houseCards article.row small {margin-top:3px;line-height:18px}
 .homePage .houseCards article.row b {font-size:15px;line-height:21px}
 .homePage .houseCards article.row em {display:inline-block;vertical-align:1px;padding:2px 5px}
 .unitPrice {font-weight:600;white-space:nowrap;color:#324e5c}
 .appPage .blank {padding:20px 10px;margin:0;box-shadow:none;color:#627580}
-.appPage nav button.selected {color:var(--accent);background:#ffebd6}
+.appPage nav button.selected {color:var(--accent-text);background:#ffebd6}
 .rentsPage .leaseCard article.row {gap:6px}
 .rentsPage .leaseCard article.row > div:first-child > b {font-size:16px}
 .rentsPage .leaseCard article.row small,.rentsPage .leaseDates,.rentsPage .leaseFacts,.rentsPage .leaseMeta {margin-top:3px}
@@ -1789,7 +1789,7 @@ body:has(.appPage) {overscroll-behavior-y:contain}
 .rentsPage .historyStack :is(.ledgerItem,.historyArchive) {padding:0;margin:0}
 .rentsPage .ledgerItem summary {padding:10px 12px}
 .rentsPage .ledgerItem small {margin-top:2px}
-.appPage .leaseTools button[data-a=depositManager],.settingsPage .renameLink {color:var(--accent)}
+.appPage .leaseTools button[data-a=depositManager],.settingsPage .renameLink {color:var(--accent-text)}
 .repairsPage > label select {margin:0 0 8px;height:44px;min-height:44px;padding:7px 12px}
 .repairsPage .card h3 {margin:9px 0 5px;padding-top:8px}
 .repairsPage .chart {font-size:12px;line-height:16px}
@@ -1803,7 +1803,7 @@ body:has(.appPage) {overscroll-behavior-y:contain}
 .settingsPage .settingList article.row small {margin:0}
 .settingsPage .settingList article.row button {min-width:0;width:100%}
 .settingsPage .switchAccount {margin-top:0}
-#modal .reportTabs button[aria-pressed=true],#modal .leaseCycle input:checked+span {color:var(--accent)}
+#modal .reportTabs button[aria-pressed=true],#modal .leaseCycle input:checked+span {color:var(--accent-text)}
 #modal .reportSummary {color:#70330c;background:#fff1e0;padding:12px}
 #modal .reportSummary > b {font-size:22px}
 #modal #dialogBody :is(input,select):not([type=checkbox],[type=radio]),.login #auth input {height:42px;min-height:42px;font-size:16px;padding-block:7px;border-radius:9px}
@@ -1817,7 +1817,7 @@ body:has(.appPage) {overscroll-behavior-y:contain}
 #modal .utilities .utilityLine {margin-top:6px}
 #modal .trashList {gap:0}
 #modal .trashList article.row small {margin-top:2px}
-#modal .trashList article.row button[data-a=restore] {color:var(--accent)}
+#modal .trashList article.row button[data-a=restore] {color:var(--accent-text)}
 #modal .trashList:empty::after {content:"回收站为空";text-align:center;padding:20px;color:#58707d}
 #modal .member {padding:10px;margin:6px 0}
 #modal .member button {font-size:13px}
@@ -1842,7 +1842,7 @@ main[data-pull]::before {content:attr(data-pull);position:fixed;top:calc(var(--t
 
 
 /* Warm surfaces, dark text and a common action height. */
-:root {--action:#ffb369;--action-text:#4a2108;--soft:#fff0dd}
+:root {--action:#ff7e00;--action-text:#4a2108;--soft:#fff0dd}
 .appPage .overview {color:var(--action-text)}
 .overview .reportLink {background:#fff9f0;color:#813405;border:none}
 body :is(.appPage,.login,#modal) button.primary,
@@ -1863,7 +1863,7 @@ body :is(.appPage,.login,#modal) button.primary,
 #modal .utilities .secretBox button {
   position:static;display:flex;align-items:center;justify-content:center;margin:0;padding:0;
   width:52px;min-width:0;height:44px;min-height:44px;border:none;border-radius:9px;
-  background:var(--soft);color:var(--accent);font-size:14px;white-space:nowrap
+  background:var(--soft);color:var(--accent-text);font-size:14px;white-space:nowrap
 }
 #modal .utilities[data-mode=full] .utilityLine {grid-template-columns:34px minmax(0,1fr)}
 #modal .utilities[data-mode=full] .secretBox {grid-column:2}
@@ -1872,8 +1872,76 @@ body :is(.appPage,.login,#modal) button.primary,
 #modal #dialogBody article.row button {display:inline-flex;align-items:center;justify-content:center;line-height:1.25}
 button:active:not(:disabled) {filter:brightness(.95)}
 
-#modal .localRows summary {padding:13px 4px;color:var(--accent);font-weight:600;border-bottom:1px solid var(--line)}
-#modal .utilities .row select {color:var(--accent)}
+#modal .localRows summary {padding:13px 4px;color:var(--accent-text);font-weight:600;border-bottom:1px solid var(--line)}
+#modal .utilities .row select {color:var(--accent-text)}
 #modal .utilities .utilityLine b {align-self:start;padding-top:12px}
 #modal #dialogBody article.row > div:first-child {min-width:0;overflow-wrap:anywhere}
 #modal #dialogBody article.row > div:last-child button {max-width:100%;white-space:normal}
+
+/* One control scale for the app, login, status chips and dialogs. */
+:root {
+  --action:#ff7e00; --action-text:#321900; --soft:#fff0df;
+  --accent:#ff7e00; --accent-text:#8b3900; --md-blue-soft:var(--soft);
+  --control-height:44px; --control-radius:10px;
+  --control-font:600 14px/1.3 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+body {accent-color:var(--action)}
+.appPage .overview {background:linear-gradient(112deg,#ffb766,var(--action));color:var(--action-text)}
+.appPage .overview small {color:#512500}
+.appPage .overview .reportLink {background:#fff8ee;color:var(--action-text)}
+.occupancy button[aria-pressed=true]::after,.login .brand svg {background:var(--action)}
+body button,body .currentBook {
+  font:var(--control-font) !important;
+  min-height:var(--control-height) !important;
+  letter-spacing:normal !important;
+  text-align:center !important;
+  border-radius:var(--control-radius) !important;
+  box-shadow:none !important;
+}
+body button:where(:not(.dueLink,.alert,nav button)) {
+  height:auto !important;
+  color:var(--accent-text) !important;
+  background:var(--soft) !important;
+  border:0 !important;
+  padding-block:6px !important;
+}
+body button:is(.primary,[aria-pressed=true],[data-a=switch],[data-a=renameBook]):not(nav button),
+body #modal .bookActions .currentBook {
+  background:var(--action) !important;
+  color:var(--action-text) !important;
+}
+body .appPage nav button.selected {background:var(--soft);color:var(--accent-text);box-shadow:inset 0 3px var(--action) !important}
+body .appPage .headerTools button {width:44px;padding:0}
+body .appPage .headerTools .bell svg {stroke:var(--accent-text)}
+body .appPage .occupancy {gap:5px;padding:6px}
+body .appPage .occupancy button b {font:inherit;color:inherit}
+body .appPage .occupancy button::after {display:none}
+body .appPage .settingList article.row button {min-width:72px;padding-inline:8px}
+body .appPage .leaseCard article.row button {flex:1 1 0;min-width:0;padding-inline:4px;white-space:normal}
+body #modal #dialogBody .bookGroup article.row {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;
+}
+body #modal #dialogBody .bookGroup article.row>div:last-child {max-width:none;width:auto}
+body #modal #dialogBody .bookGroup .bookActions {
+  display:grid;grid-auto-flow:column;grid-auto-columns:60px;gap:6px;align-items:center;
+}
+body #modal #dialogBody .bookGroup .bookActions > :is(button,.currentBook) {
+  display:inline-flex;align-items:center;justify-content:center;
+  width:100%;height:var(--control-height) !important;margin:0;padding:0;
+  white-space:nowrap;border:0;box-sizing:border-box;
+}
+body #modal footer:has(button + button) button {height:var(--control-height) !important;padding-inline:4px}
+body #modal #dialogBody article.row:has(>div>button + button)>div:last-child {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:6px;
+}
+body #modal #dialogBody article.row:has(>div>button + button)>div:last-child button {margin:0;padding-inline:6px}
+body #modal #dialogBody article.row:has([data-a=csv],[data-a=import]) {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+body #modal #dialogBody article.row:has([data-a=csv],[data-a=import])>div:last-child {max-width:none;width:100%}
+body #modal .reportTabs button {margin:0;padding-inline:2px}
+body #modal #dialogBody .utilities .secretBox button {height:var(--control-height) !important}
+body #modal .leaseCycle span {display:grid;place-items:center;font:var(--control-font);min-height:var(--control-height)}
+body #modal .leaseCycle input:checked+span {background:var(--action);color:var(--action-text);box-shadow:none}
+@media(max-width:359px) {
+  body #modal #dialogBody .bookGroup .bookActions {grid-auto-columns:54px}
+  body #modal #dialogBody .bookGroup article.row {gap:5px}
+}
