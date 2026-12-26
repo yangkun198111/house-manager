@@ -75,7 +75,11 @@ function showError(e) {
 }
 function statusText() {
   const el = document.querySelector("#status");
-  if (el && state) el.dataset.sync = busy || state.queue.length ? "pending" : warning ? "error" : "ok";
+  if (el && state) {
+    el.dataset.sync = busy ? "busy" : warning ? "error" : state.queue.length ? "pending" : "ok";
+    el.title=warning || "点击刷新并同步";
+    el.setAttribute("aria-busy",String(busy));
+  }
   if (el && state)
     el.textContent = busy
       ? "同步中…"
@@ -130,7 +134,8 @@ function render() {
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
- <nav>${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav></div>`;
+ <nav aria-label="主导航">${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav></div>`;
+  main.querySelector("nav .selected")?.setAttribute("aria-current","page");
   statusText();
 }
 function dueGroups(contracts, today) {
@@ -218,11 +223,16 @@ function home() {
     hs = live(db, "houses"),
     today = localDay();
   const alerts = dueGroups(cs, today);
-  return `<section class="hero">${city()}<div class="row heroTop">在租月租金（元）${button("reports", "数据统计", "", "reportLink")}</div><strong>¥ ${yuan(sum(cs, "rent_cents"))}</strong><div class="stats">${["总房源", "已租", "空置", "空置率"].map((t, i) => `<span>${t}<b>${[hs.length, cs.length, hs.length - cs.length, vacancyRate(hs.length - cs.length, hs.length)][i]}</b></span>`).join("")}</div></section>
- ${alerts.length ? button("due", dueSummary(alerts, today), "", "alert dueLink") : ""}
- ${group("房源管理", primary("house", "＋ 新增房源"))}
- <div class="houseTools"><input id="search" type="search" aria-label="搜索房源名称或地址" placeholder="搜索房源或地址" value="${esc(query)}">
- <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div></div><div id="houses" class="houseCards">${houseList()}</div>`;
+  const counts=[hs.length,cs.length,hs.length-cs.length];
+  const filters=["","已租","空置"].map((key,i)=>
+    `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
+  return `<section class="overview">
+    <div><small>在租月租金</small><strong>¥ ${yuan(sum(cs,"rent_cents"))}</strong></div>
+    <div><small>空置率</small><strong>${vacancyRate(counts[2],counts[0])}</strong></div>
+    ${button("reports","数据统计","","reportLink")}</section>
+    ${alerts.length ? button("due",dueSummary(alerts,today),"","alert dueLink") : ""}
+    <div class="propertySearch"><input id="search" type="search" aria-label="搜索房源、地址或租客" placeholder="搜索房源、地址或租客" value="${esc(query)}">${primary("house","＋ 新增房源")}</div>
+    <div class="houseCards"><div class="occupancy" role="group" aria-label="房源筛选">${filters}</div><div id="houses">${houseList()}</div></div>`;
 }
 function vacancyRate(count, total) {
   return total
@@ -314,22 +324,23 @@ function reportDialog() {
   draw();
 }
 function houseList() {
+  const leases=new Map(active(state.db).map(c=>[c.house_id,c]));
+  const tenants=new Map(live(state.db,"tenants").map(t=>[t.uuid,t.name]));
+  const term=query.trim().toLowerCase();
   return (
     live(state.db, "houses")
       .map((h) => {
-        const c = active(state.db).find((c) => c.house_id === h.uuid),
+        const c = leases.get(h.uuid),
           status = c ? "已租" : "空置";
         if (
           (filter && filter !== status) ||
-          !(h.name + h.address).toLowerCase().includes(query.toLowerCase())
+          ![h.name,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
         )
           return "";
         return row(
           `<em class="${c ? "green" : ""}">${status}</em> ${esc(h.name)}`,
-          (h.address ? esc(h.address) : '<span class="missingAddress">地址未填写</span>') +
-            " · ¥ " +
-            yuan(c?.rent_cents ?? h.base_rent_cents) +
-            "/月",
+          '<span class="unitPrice">¥ '+yuan(c?.rent_cents ?? h.base_rent_cents)+'/月</span>'+
+            (h.address ? " · "+esc(h.address) : ""),
           button("house", "详情", h.uuid) +
             button(
               c ? "focus" : "contract",
@@ -451,9 +462,9 @@ function settings() {
     row("我的物业", esc(bookTitle(book)), button("books", "管理物业")) +
     (book.role === "member"
       ? ""
-      : row("成员管理", "管理物业成员及权限", button("members", "管理"))) +
-    row("回收站", "查看已删除的房源与记录", button("trash", "查看")) +
-    row("数据与备份", "导入、导出及备份数据", button("dataTools", "打开")) +
+      : row("成员管理", "", button("members", "管理"))) +
+    row("回收站", "", button("trash", "查看")) +
+    row("数据与备份", "", button("dataTools", "打开")) +
     row(
       "闹钟",
       alarmSettings().enabled
@@ -614,9 +625,9 @@ function dataTools() {
 function input(name, label, value = "", type = "text", required = true) {
   const optional = !required || label.includes("（选填）");
   const cleanLabel = label.replace("（选填）", "");
-  const placeholders = { name: "请输入姓名", phone: "请输入手机号码", id_card: "请输入证件号码", address: "请输入详细地址", item: "请输入维修项目", remark: "请输入备注", area: "请输入面积", amount: "请输入金额", cost: "请输入金额" };
-  const placeholder = ["date", "number"].includes(type) ? "" : (placeholders[name] || "请输入" + cleanLabel);
-  return `<label class="fieldLabel"><span class="fieldTitle">${esc(cleanLabel)}${optional ? '<small class="optionalTag">选填</small>' : ""}</span><input name="${name}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
+  const placeholders = { name: cleanLabel.includes("房源")?"请输入房源名称":"请输入姓名", phone: "请输入手机号码", id_card: "请输入证件号码", address: "请输入详细地址", item: "请输入维修项目", remark: "请输入备注", area: "请输入面积", amount: "请输入金额", cost: "请输入金额" };
+  const placeholder = ["date", "number"].includes(type) ? "" : (placeholders[name] || "");
+  return `<label class="fieldLabel field-${name}"><span class="fieldTitle">${esc(cleanLabel)}${optional ? '<small class="optionalTag">选填</small>' : ""}</span><input name="${name}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
 }
 function select(name, label, options, value) {
   return `<label>${label}<select name="${name}">${options.map(([k, l]) => `<option value="${esc(k)}" ${k == value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;

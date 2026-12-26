@@ -588,6 +588,43 @@ function purgeDialog(kind,key) {
     ()=>changeTrash(kind,key,"purge",rows.length,true),
     "确定");
 }
+async function refreshPage(){
+  if (!session || busy || modal.open) return;
+  if (blocked && !state.denied) return act("resolve");
+  const turn=epoch;
+  await sync();
+  if(turn!==epoch || !session) return;
+  if(!modal.open)notify(warning || (state.queue.length ? "仍有待同步记录" : "已刷新"));
+}
+// A pull starts only at the top of a signed-in page. Never interrupt forms,
+// horizontal swipes or multi-touch zoom, and do not reload the document.
+let pullStart=null;
+function endPull(){
+  pullStart=null;
+  delete main.dataset.pull;
+}
+main.addEventListener("touchstart", e=>{
+  endPull();
+  if(!session||busy||scrollY>0||modal.open||e.touches.length!==1||
+     e.target.closest("input,select,textarea,nav,button,summary"))return;
+  const {clientX:x,clientY:y}=e.touches[0];
+  pullStart={x,y,turn:epoch};
+},{passive:true});
+main.addEventListener("touchmove",e=>{
+  if(!pullStart)return;
+  if(e.touches.length!==1||scrollY>0||modal.open)return endPull();
+  const {clientX:x,clientY:y}=e.touches[0],dy=y-pullStart.y;
+  if(dy<0||Math.abs(x-pullStart.x)>Math.max(12,dy))return endPull();
+  if(dy<12){delete main.dataset.pull;return;}
+  if(e.cancelable)e.preventDefault();
+  main.dataset.pull=dy>=74?"松开刷新":"下拉刷新";
+},{passive:false});
+main.addEventListener("touchcancel",endPull);
+main.addEventListener("touchend",()=>{
+  const ready=pullStart?.turn===epoch&&main.dataset.pull==="松开刷新";
+  endPull();
+  if(ready)refreshPage().catch(showError);
+});
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
@@ -606,12 +643,17 @@ async function act(a, id) {
   switch (a) {
     case "tab":
       window.scrollTo(0,0);
+      const changed = page!==+id;
       page = +id;
       focusContract = "";
-      return render();
+      render();
+      if(changed) main.firstElementChild.classList.add("pageEnter");
+      return;
     case "filter":
       filter = id;
-      return render();
+      main.querySelectorAll(".occupancy button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.id===id)));
+      main.querySelector("#houses").innerHTML=houseList();
+      return;
     case "reports":
       return reportDialog();
     case "depositManager":
@@ -705,7 +747,7 @@ async function act(a, id) {
       return switchTo(session, id);
     case "sync":
       if (modal.open) modal.close();
-      return sync();
+      return refreshPage();
     case "dataTools":
       return dataTools();
     case "inbox":

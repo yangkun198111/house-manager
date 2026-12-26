@@ -68,7 +68,7 @@ try {
           if(!h||box(h).top+scrollY<38)errors.push("heading unsafe");
           const nav=document.querySelector("nav");
           if(nav&&box(nav.querySelector("button")).bottom>innerHeight-21)errors.push("nav unsafe");
-          for(const group of document.querySelectorAll(".headerTools,.leaseTools,.chips,.leaseCard article>div:last-child,.houseCards article>div:last-child,nav")){
+          for(const group of document.querySelectorAll(".headerTools,.leaseTools,.occupancy,.propertySearch,.leaseCard article>div:last-child,.houseCards article>div:last-child,nav")){
             const buttons=[...group.querySelectorAll("button")];
             for(const [i,button] of buttons.entries()){
               const a=box(button);
@@ -258,6 +258,15 @@ try {
   await click("首页");
   const due = p.locator('button[data-a="due"]');
   await checkLayout("home");
+  await p.locator("#search").fill("更正租客");
+  assert.equal(await p.locator("#houses article").count(),1);
+  await click("空置");
+  assert.equal(await p.locator("#houses article").count(),0);
+  await click("已租");
+  assert.equal(await p.locator("#houses article").count(),1);
+  await click("全部");
+  await p.locator("#search").fill("");
+  await p.locator("#search").blur();
   await due.waitFor();
   assert.equal(await due.count(), 1);
   assert.equal(await p.locator("main .alert[data-a=focus]").count(), 0);
@@ -678,6 +687,26 @@ try {
   await idle();
   assert.equal(await p.evaluate(() => state.db.houses.length),countBefore+81);
   assert.equal(await p.evaluate(() => state.queue.length),0);
+  await click("首页");
+  await p.locator("#search").fill("批量房源");
+  await click("空置");
+  await p.evaluate(()=>window.scrollTo(0,0));
+  assert.ok(await p.locator("#houses article").nth(5).evaluate(el=>el.getBoundingClientRect().bottom < document.querySelector("nav").getBoundingClientRect().top),"390x844 首屏至少显示六套普通房源");
+  const refreshResponse=p.waitForResponse(r=>r.url().endsWith("/sync") && r.request().method()==="POST");
+  await p.evaluate(()=>{
+    const target=document.querySelector("header h1");
+    for(const [type,y] of [["touchstart",40],["touchmove",132],["touchend",132]]){
+      const event=new Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(event,"touches",{value:type==="touchend"?[]:[{clientX:60,clientY:y}]});
+      target.dispatchEvent(event);
+    }
+  });
+  assert.equal((await refreshResponse).status(),200);
+  await idle();
+  assert.equal(await p.locator("#search").inputValue(),"批量房源");
+  assert.equal(await p.locator(".occupancy [aria-pressed=true]").getAttribute("aria-label"),"空置");
+  await p.locator("#search").fill("");
+  await click("全部");
   // Competing server writes represent a second device at the same cursor.
   await p.evaluate(async()=>{
     const [local,other]=state.db.houses;

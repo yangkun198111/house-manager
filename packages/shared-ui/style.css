@@ -1626,8 +1626,8 @@ dialog.houseDialog > form { min-width: 0; width: 100%; }
 :root {
   --top:env(safe-area-inset-top,0px); --bottom:env(safe-area-inset-bottom,0px);
   --side:max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
-  --gutter:clamp(12px,4vw,22px); --line:#e1e7ef; --ink:#132743;
-  --accent:#165bc6; --md-blue:var(--accent); --md-bg:#f5f7fa;
+  --gutter:clamp(10px,3.2vw,20px); --line:#e1e7ef; --ink:#132743;
+  --accent:#086c69; --md-blue:var(--accent); --md-bg:#f5f7fa;
 }
 html {scroll-padding-block:calc(var(--top) + 12px) calc(var(--bottom) + 86px)}
 body {color:var(--ink);background:var(--md-bg);font-variant-numeric:tabular-nums}
@@ -1638,12 +1638,12 @@ body main, body main:has(> .appPage) {
 body main:has(.login) {padding-bottom:calc(var(--bottom) + 18px)}
 button {touch-action:manipulation}
 button:focus-visible,summary:focus-visible {outline:3px solid #79abf5;outline-offset:2px}
-.appPage > header {height:auto;min-height:54px;margin:0 0 10px;gap:6px}
+.appPage > header {height:auto;min-height:44px;margin:0 0 6px;gap:6px}
 .appPage > header h1 {margin:0;flex:none;font-size:clamp(18px,5.3vw,22px);line-height:1.4;font-weight:700}
 .appPage header .headerTools {padding:0;gap:4px;flex:0 1 auto;min-width:0}
 .appPage header .headerTools button {margin:0;border:0;box-shadow:none}
 .appPage header .headerTools .bell {background:transparent;color:#324966}
-.appPage header .headerTools .avatarButton {background:#e4edfd;color:#174f9b}
+.appPage header .headerTools .avatarButton {background:#d9f0ec;color:#155854}
 .appPage header #status {min-width:0;max-width:30vw;min-height:44px;padding:0 5px;font-size:12px;color:#51647c}
 #status::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#168365;margin:0 5px 2px 0}
 #status[data-sync=pending]::before {background:#c38420}
@@ -1651,7 +1651,7 @@ button:focus-visible,summary:focus-visible {outline:3px solid #79abf5;outline-of
 .appPage nav {padding:4px calc(8px + var(--side)) calc(4px + var(--bottom));box-shadow:none;gap:0}
 .appPage nav button {margin:0;gap:2px;line-height:17px;min-height:52px}
 .appPage nav button.selected {background:transparent;font-weight:700;color:var(--accent)}
-.appPage > div.row {margin:16px 0 10px;min-height:44px;gap:8px;flex-wrap:wrap}
+.appPage > div.row {margin:8px 0 6px;min-height:44px;gap:8px;flex-wrap:wrap}
 .appPage > div.row h2 {margin:0;font-size:17px;font-weight:650}
 .appPage > div.row button, .appPage.homePage > div.row button.primary {
   height:auto;min-height:44px;margin:0;padding:9px 13px;border-radius:10px;white-space:nowrap
@@ -1659,42 +1659,30 @@ button:focus-visible,summary:focus-visible {outline:3px solid #79abf5;outline-of
 .appPage > div.row > :last-child:not(h2) {margin-left:auto}
 .appPage > article.row, .appPage .leaseCard article.row,.appPage .card,
 .appPage .ledgerItem,.appPage .historyArchive,.appPage .archivedLease {
-  background:white;border:1px solid var(--line);box-shadow:none;border-radius:14px;margin:10px 0;padding:14px
+  background:white;border:1px solid var(--line);box-shadow:none;border-radius:14px;margin:7px 0;padding:10px 12px
 }
 .appPage article.row small {line-height:1.5;font-size:13px;color:#586b83}
-.homePage .hero {height:auto;min-height:0;padding:12px 16px 14px;gap:0;background:linear-gradient(110deg,#112f55,#195c99);box-shadow:none}
-.homePage .hero .city {opacity:.25;width:42%}
-.homePage .hero .reportLink {min-height:40px;background:transparent;border:none;padding:5px 0 5px 12px;font-size:14px}
-.homePage .hero strong {white-space:normal;overflow-wrap:anywhere;margin:0 0 12px;line-height:1.15;font-size:clamp(24px,7.4vw,34px)}
-.homePage .hero .stats {gap:6px;padding-top:9px}
-.homePage .hero .stats span {font-size:12px;line-height:18px}
-.homePage .hero .stats b {font-size:16px;line-height:23px;white-space:normal;overflow-wrap:anywhere}
 .homePage .dueLink {min-height:48px;background:#fff5e6;color:#874604;border:0;padding:10px 12px}
 .homePage .dueLink .dueSummary small {color:#915626}
-.homePage .houseTools {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:12px}
-.homePage .houseTools #search {min-width:0;margin:0;font-size:14px;padding:8px 10px;background:white}
-.homePage .houseTools .chips {display:flex;gap:0;margin:0;background:#e8edf4;padding:2px;border-radius:11px}
-.homePage .houseTools .chips button {flex:1;min-height:40px;min-width:44px;padding:4px 8px;color:#4a607a;background:transparent;border:0;white-space:nowrap;font-size:13px}
-.homePage .houseTools .chips button.selected {color:var(--accent);background:white;box-shadow:0 1px 3px #15254115;font-weight:650}
 .homePage .houseCards {background:#fff;border-radius:14px;border:1px solid var(--line)}
-.homePage .houseCards article.row {border:0;border-radius:0;background:none;margin:0;padding:13px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.homePage .houseCards article.row {border:0;border-radius:0;background:none;margin:0;padding:9px 11px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .homePage .houseCards article.row + article.row {border-top:1px solid var(--line)}
 .homePage .houseCards article.row > div:last-child {gap:4px;width:auto;flex-wrap:nowrap}
 .homePage .houseCards article.row button {background:transparent;border:0;min-height:44px;height:auto;min-width:44px;padding:6px 8px;font-size:14px;color:#526781}
-.homePage .houseCards article.row button:is([data-a=contract],[data-a=focus]) {color:var(--accent);background:#eef4ff}
+.homePage .houseCards article.row button:is([data-a=contract],[data-a=focus]) {color:var(--accent);background:#e6f5f1}
 .homePage .houseCards article.row b {font-size:16px}
 .homePage .houseCards article.row small {margin-top:6px}
 .leaseTools {display:flex;gap:6px}
 .rentsPage > div.row .leaseTools button {font-size:13px;padding-inline:10px}
 .rentsPage .leaseCard article.row {display:flex;flex-direction:column;align-items:stretch}
-.rentsPage .leaseCard article.row > div:last-child {display:flex;gap:8px;width:100%;max-width:none;padding-top:10px;border-top:1px solid var(--line)}
+.rentsPage .leaseCard article.row > div:last-child {display:flex;gap:8px;width:100%;max-width:none;padding-top:6px;border-top:1px solid var(--line)}
 .rentsPage .leaseCard article.row > div:last-child:empty {display:none}
 .rentsPage .leaseCard article.row button {flex:1;margin:0;min-height:44px;border-radius:10px}
 .rentsPage .leaseCard article.row [data-a=close] {order:-1;color:#9a4140;border-color:transparent}
 .rentsPage .leaseCard article.row button.primary {flex:1.35}
-.rentsPage .leaseCard .leaseFacts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-block:8px;gap:8px}
+.rentsPage .leaseCard .leaseFacts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-block:2px;gap:6px}
 .rentsPage .leaseFacts span {white-space:normal;overflow-wrap:anywhere}
-.rentsPage .leaseFacts b {display:block;font-size:17px}
+.rentsPage .leaseFacts b {display:inline;font-size:15px}
 .rentsPage .leaseMeta {color:#38567c}
 .repairTotals {display:grid;grid-template-columns:1fr 1fr;gap:12px;color:#5c6d83;font-size:13px}
 .repairTotals b {display:block;font-size:18px;color:var(--ink);overflow-wrap:anywhere;margin-top:5px}
@@ -1703,7 +1691,7 @@ button:focus-visible,summary:focus-visible {outline:3px solid #79abf5;outline-of
 .repairsPage .chart meter {margin-block:5px;accent-color:var(--accent)}
 .repairsPage article.row button {border:0;background:transparent;color:var(--accent);overflow-wrap:anywhere}
 .settingsPage > :is(.profile.profileCompact,.settingList,.switchAccount) {margin:0 0 12px;width:100%}
-.settingsPage .settingList article.row {min-height:64px;padding:9px 13px;gap:8px}
+.settingsPage .settingList article.row {min-height:52px;padding:4px 13px;gap:8px}
 .settingsPage .settingList article.row button {min-height:44px;border:0;color:var(--accent);padding:4px;text-align:right}
 .settingsPage .profileIdentity {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 .settingsPage .profileIdentity small {grid-column:1}
@@ -1727,25 +1715,25 @@ dialog#modal[open] {
   border:none;border-radius:18px;background:#fff;color:var(--ink);overflow:hidden;
   box-shadow:0 16px 54px #10213d30;animation:none
 }
-#modal > .row {position:static;flex:none;margin:0;min-height:56px;padding:6px 14px;gap:8px;border-bottom:1px solid var(--line)}
+#modal > .row {position:static;flex:none;margin:0;min-height:48px;padding:2px 12px;gap:8px;border-bottom:1px solid var(--line)}
 #modal > .row h2 {margin:0;min-width:0;overflow-wrap:anywhere;font-size:17px;line-height:24px}
 #modal > .row button[data-a=dismiss] {margin:0;min-height:44px;padding:4px 8px;flex:none;background:transparent;border:0;color:#4a607a}
-#modal #dialogBody {display:block;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;scroll-padding:14px;padding:16px;margin:0;overflow-wrap:anywhere}
+#modal #dialogBody {display:block;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;scroll-padding:12px;padding:12px;margin:0;overflow-wrap:anywhere}
 #modal #dialogBody > :first-child {margin-top:0}
 #modal #dialogBody > :last-child {margin-bottom:0}
-#modal footer {flex:none;padding:10px 16px 12px;border-top:1px solid var(--line);background:white}
+#modal footer {flex:none;padding:8px 12px;border-top:1px solid var(--line);background:white}
 #modal footer button.primary {margin:0;width:100%;min-height:46px;position:static;border-radius:11px;font-size:16px;box-shadow:none}
 #modal.destructive footer button.primary {background:#b42318;border-color:#b42318}
 #modal #dialogBody > button:not([hidden]) {position:static;display:block;width:100%;min-height:44px;height:auto;margin:10px 0 0;padding:10px;border-radius:10px;box-shadow:none}
 #modal #dialogBody > button.danger {background:white;color:#ae342f;border:1px solid #efceca;margin-top:20px}
-#modal #dialogBody article.row {border-radius:0;padding:12px 0;margin:0;border:0;border-bottom:1px solid var(--line);box-shadow:none}
+#modal #dialogBody article.row {border-radius:0;padding:8px 0;margin:0;border:0;border-bottom:1px solid var(--line);box-shadow:none}
 #modal #dialogBody article.row > div:last-child {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px}
 #modal #dialogBody article.row button, #modal .member button {margin:0;min-height:44px;padding:7px 10px;height:auto}
 #modal .reportTabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
 #modal .reportTabs button {border:none;min-width:0;font-size:13px;white-space:nowrap}
 #modal :is(input,select):not([type=checkbox],[type=radio]) {max-width:100%;min-width:0;font-size:16px;min-height:44px}
-#modal .houseGrid {gap:12px}
-#modal .houseGrid :is(input,select) {height:46px;padding:8px;margin-bottom:0}
+#modal .houseGrid {gap:8px 10px}
+#modal .houseGrid :is(input,select) {height:42px;padding:7px 9px;margin:0}
 #modal .leaseCycle > div {gap:4px}
 #modal .leaseCycle span {font-size:13px}
 #modal .member {overflow-wrap:anywhere}
@@ -1756,7 +1744,7 @@ dialog#modal[open] {
   .rentsPage > div.row .leaseTools {width:100%}
   .leaseTools button {flex:1}
   #modal #dialogBody {padding:12px}
-  #modal .houseGrid {grid-template-columns:minmax(0,1fr)}
+  #modal .houseGrid {grid-template-columns:repeat(2,minmax(0,1fr))}
   #modal .houseGrid .fullRow {grid-column:1/-1}
   #modal #dialogBody article.row:has(button + button) {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
   #modal #dialogBody article.row:has(button + button) > div:last-child {width:100%;max-width:100%}
@@ -1767,9 +1755,100 @@ dialog#modal[open] {
   #modal footer button.primary {min-height:42px;padding-block:6px}
 }
 @media(min-width:700px) {
-  .homePage .houseCards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:none;border:0;gap:12px}
+  .homePage #houses {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:8px}
   .homePage .houseCards article.row {border:1px solid var(--line);background:white;border-radius:14px}
   .homePage .houseCards .blank {grid-column:1/-1}
 }
 #modal.destructive footer:has([data-a=dismiss]) {display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #modal.destructive footer button {min-width:0;margin:0;min-height:46px;font-size:16px}
+
+/* Compact dashboard and lists */
+:root {--md-blue-soft:#e5f3ef;--ink:#142f37;--line:#dfe8e8;--md-bg:#f3f6f6}
+body,button,input,select {font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+body {font-size:14px;line-height:1.45}
+body:has(.appPage) {overscroll-behavior-y:contain}
+.appPage header #status::before {background:none;border:1.6px solid currentColor;border-right-color:transparent;width:10px;height:10px;vertical-align:middle}
+.appPage header #status::after {content:"";position:absolute}
+.appPage header #status[data-sync=error]{color:#a13e2c}
+.appPage header #status[data-sync=pending]{color:#915826}
+.appPage .overview {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) auto;align-items:center;gap:10px;padding:13px 14px;border-radius:14px;color:white;background:linear-gradient(115deg,#103943,#096b68)}
+.overview small {font-size:12px;color:#cce9e6;margin:0 0 3px;line-height:17px}
+.overview strong {display:block;font-weight:650;font-size:clamp(18px,5.1vw,23px);line-height:1.25;overflow-wrap:anywhere}
+.overview .reportLink {font-size:13px;padding:7px 10px;margin:0;min-height:40px;border-radius:10px;white-space:nowrap}
+.homePage .dueLink {margin:8px 0;gap:7px;padding:7px 11px;min-height:44px}
+.homePage .dueLink .dueSummary {flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 8px}
+.homePage .dueSummary small {margin:0}
+.homePage .dueLink i {animation:none;margin:0;background:#ce771b;flex:none}
+.homePage .propertySearch {display:flex;align-items:center;gap:8px;margin:9px 0}
+.homePage .propertySearch #search {flex:1;min-width:0;height:44px;margin:0;padding:8px 11px;font-size:14px;background:white}
+.homePage .propertySearch button.primary {flex:none;min-height:44px;padding:8px 12px;border-radius:10px}
+.occupancy {display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--line)}
+.occupancy button {flex:1;position:relative;background:none;color:#536779;border:0;min-height:44px;font-size:14px;padding:6px 3px;margin:0}
+.occupancy b {font-size:13px;margin-left:5px;font-weight:600}
+.occupancy button[aria-pressed=true] {color:var(--accent);font-weight:700}
+.occupancy button[aria-pressed=true]::after {content:"";position:absolute;bottom:-1px;left:20%;right:20%;height:3px;border-radius:3px;background:var(--accent)}
+.homePage .houseCards article.row small {margin-top:3px;line-height:18px}
+.homePage .houseCards article.row b {font-size:15px;line-height:21px}
+.homePage .houseCards article.row em {display:inline-block;vertical-align:1px;padding:2px 5px}
+.unitPrice {font-weight:600;white-space:nowrap;color:#324e5c}
+.appPage .blank {padding:20px 10px;margin:0;box-shadow:none;color:#627580}
+.appPage nav button.selected {color:var(--accent);background:#e6f4f0}
+.rentsPage .leaseCard article.row {gap:6px}
+.rentsPage .leaseCard article.row > div:first-child > b {font-size:16px}
+.rentsPage .leaseCard article.row small,.rentsPage .leaseDates,.rentsPage .leaseFacts,.rentsPage .leaseMeta {margin-top:3px}
+.rentsPage .leaseCard .leaseMeta {font-weight:550;color:#106864}
+.rentsPage .historyStack {gap:6px}
+.rentsPage .historyStack :is(.ledgerItem,.historyArchive) {padding:0;margin:0}
+.rentsPage .ledgerItem summary {padding:10px 12px}
+.rentsPage .ledgerItem small {margin-top:2px}
+.appPage .leaseTools button[data-a=depositManager],.settingsPage .renameLink {color:var(--accent)}
+.repairsPage > label select {margin:0 0 8px;height:44px;min-height:44px;padding:7px 12px}
+.repairsPage .card h3 {margin:9px 0 5px;padding-top:8px}
+.repairsPage .chart {font-size:12px;line-height:16px}
+.repairsPage .chart meter {margin:2px 0}
+.repairsPage > article.row {margin:0;padding:7px 12px;border-radius:0;border-width:0 0 1px}
+.repairsPage > article.row:first-of-type {border-radius:12px 12px 0 0}
+.repairsPage > article.row:last-of-type {border-radius:0 0 12px 12px}
+.settingsPage .profile.profileCompact {padding:12px 14px;margin-bottom:8px}
+.settingsPage .settingList article.row b {font-weight:550;font-size:15px}
+.settingsPage .settingList article.row small:empty {display:none}
+.settingsPage .settingList article.row small {margin:0}
+.settingsPage .settingList article.row button {min-width:0;width:100%}
+.settingsPage .switchAccount {margin-top:0}
+#modal .reportTabs button[aria-pressed=true],#modal .leaseCycle input:checked+span {color:var(--accent)}
+#modal .reportSummary {color:#174d50;background:#e9f6f2;padding:12px}
+#modal .reportSummary > b {font-size:22px}
+#modal #dialogBody :is(input,select):not([type=checkbox],[type=radio]),.login #auth input {height:42px;min-height:42px;font-size:16px;padding-block:7px;border-radius:9px}
+#modal .fieldTitle {font-size:13px;line-height:18px;margin:0 0 4px;gap:3px;flex-wrap:wrap}
+#modal #dialogBody > label {display:block;margin-bottom:9px}
+#modal #dialogBody > label :is(input,select) {margin-bottom:0}
+#modal #dialogBody .houseGrid .fieldLabel {margin:0}
+#modal #dialogBody .houseGrid input[type=date] {font-size:14px;padding-inline:4px}
+#modal #dialogBody .leaseCycle {margin:2px 0}
+#modal #dialogBody .utilities {padding:10px;margin-top:12px}
+#modal .utilities .utilityLine {margin-top:6px}
+#modal .trashList {gap:0}
+#modal .trashList article.row small {margin-top:2px}
+#modal .trashList article.row button[data-a=restore] {color:var(--accent)}
+#modal .trashList:empty::after {content:"回收站为空";text-align:center;padding:20px;color:#58707d}
+#modal .member {padding:10px;margin:6px 0}
+#modal .member button {font-size:13px}
+.login #auth :is(input,select):not(#otp) {margin-bottom:10px}
+.login .brand svg {background:var(--accent)}
+.login .authLinks button {background:transparent}
+input:focus,select:focus,#modal input:focus,#modal select:focus {outline:2px solid var(--accent);outline-offset:-1px}
+@media(max-width:359px) {
+  .appPage .overview {padding:12px 10px;gap:6px}
+  .overview .reportLink {padding:6px 7px;font-size:12px}
+  #modal .houseGrid :is(.field-start_date,.field-end_date,.field-next_due_date) {grid-column:1/-1}
+  #modal .houseGrid .fieldTitle {font-size:12px}
+  .homePage .propertySearch button.primary {padding-inline:9px}
+}
+main[data-pull]::before {content:attr(data-pull);position:fixed;top:calc(var(--top) + 10px);left:50%;transform:translateX(-50%);z-index:5;padding:9px 18px;border-radius:22px;background:#143d42;color:white;box-shadow:0 3px 12px #10263626;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+  .pageEnter > :not(header,nav),dialog#modal[open] {animation:pageIn .16s ease-out}
+  #status[data-sync=busy]::before {animation:refreshSpin .8s linear infinite}
+  button {transition:background-color .13s,color .13s,transform .13s}
+  @keyframes pageIn {from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
+  @keyframes refreshSpin {to{transform:rotate(360deg)}}
+}
