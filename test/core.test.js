@@ -12,7 +12,7 @@ import {
   payment,
   active,
 } from "../packages/domain/index.js";
-import { encodeFile, decodeFile, planImport } from "../packages/contracts/index.js";
+import { encodeFile, decodeFile, planImport, operationBase, rebaseOperations } from "../packages/contracts/index.js";
 const id = () => crypto.randomUUID();
 const house = {
   uuid: id(),
@@ -838,4 +838,45 @@ test("并发错误密码不能绕过限速，来源总额度也限制多账号�
   for(let i=0;i<25;i++) assert.equal(await attempt("other"+i+"@example.org"),401);
   assert.equal(await attempt("last@example.org"),429);
   assert.equal(DB.db.prepare("SELECT count(*) AS count FROM auth_attempts").get().count,30);
+});
+
+test("多设备修改不同房源可安全合并，修改同一房源则比较并保留本机操作", async () => {
+  const {register,sync}=fixture();
+  const a=await register("concurrent@example.org");
+  const other={...house,uuid:id(),name:"另一套"};
+  await sync(a,[["houses",house],["houses",other]]);
+  const baseline=(await sync(a)).db;
+  const changes=[["houses",{...house,name:"本机修改"}]];
+  const op={changes,base:operationBase(baseline,changes)};
+  await sync(a,[["houses",{...other,name:"第二设备修改"}]],1);
+  const remote=await sync(a);
+  const book=a.books[0];
+  const result=rebaseOperations(remote.db,[op],book,Date.now());
+  assert.equal(result.ok,true);
+  assert.equal(result.db.houses.find(r=>r.uuid===house.uuid).name,"本机修改");
+  assert.equal(result.db.houses.find(r=>r.uuid===other.uuid).name,"第二设备修改");
+  await sync(a,op.changes,remote.rev);
+  const after=(await sync(a)).db;
+  const next=[["houses",{...house,name:"待上传"}]];
+  const conflict=rebaseOperations(after,[{changes:next,base:operationBase(baseline,next)}],book,Date.now());
+  assert.equal(conflict.ok,false);
+  assert.equal(conflict.details[0].local.name,"待上传");
+  assert.equal(conflict.details[0].cloud.name,"本机修改");
+  assert.equal(rebaseOperations(after,[{changes:next}],book,Date.now()).ok,false);
+  assert.equal(after.houses.find(r=>r.uuid===house.uuid).name,"本机修改");
+});
+
+test("多操作队列顺序重放，遇到重复收租和权限撤销安全暂停", () => {
+  const base=apply(empty(),create,1);
+  const paymentRows=payment(contract,id(),"2024-01-31");
+  const op={changes:paymentRows,base:operationBase(base,paymentRows)};
+  const remote=apply(base,payment(contract,id(),"2024-01-31"),2);
+  assert.equal(rebaseOperations(remote,[op],{role:"owner"},3).ok,false);
+  assert.equal(rebaseOperations(base,[op],{role:"member",rights:[]},3).ok,false);
+  const changes=[["houses",{...house,name:"一"}]];
+  const one={changes,base:operationBase(base,changes)};
+  const updated=apply(base,changes,2);
+  const changes2=[["houses",{...house,name:"二"}]];
+  const two={changes:changes2,base:operationBase(updated,changes2)};
+  assert.equal(rebaseOperations(base,[one,two],{role:"owner"},3).db.houses[0].name,"二");
 });

@@ -441,6 +441,26 @@ function renameProfile(origin) {
     "保存昵称",
   );
 }
+function conflictSummary() {
+  const data=state.conflict;
+  if(!data)return "";
+  const labels={houses:"房源",tenants:"租客",contracts:"合同",rent_records:"租金流水",repairs:"维修"};
+  const fieldLabels={name:"名称",address:"地址",area:"面积",meter_info:"表号/读数",remark:"备注",
+    item:"项目",phone:"电话",id_card:"证件",status:"状态",is_deleted:"删除标记",
+    base_rent_cents:"基础月租",rent_cents:"月租",deposit_cents:"押金",cost_cents:"费用",
+    amount_cents:"金额",start_date:"开始日期",end_date:"结束日期",next_due_date:"下次交租日",
+    pay_cycle:"付款周期",repair_date:"维修日期",paid_at:"入账日期",payer:"承担方",
+    period_start:"付款起始",period_end:"付款截止",restored_from_trash:"历史恢复标记",
+    house_id:"所属房源",tenant_id:"租客",contract_id:"所属合同"};
+  const present=(key,v)=>v===undefined||v===null?"无":key.endsWith("_cents")?"¥ "+yuan(v):esc(Array.isArray(v)?JSON.stringify(v):v);
+  const sections=(data.details||[]).slice(0,20).map(({kind,local,cloud})=>{
+    const keys=new Set([...Object.keys(local||{}),...Object.keys(cloud||{})]);
+    const rows=[...keys].filter(k=>k!=="uuid"&&JSON.stringify(local?.[k])!==JSON.stringify(cloud?.[k])).map(k=>
+      "<li><b>"+esc(fieldLabels[k]||k)+"</b><small>本机："+present(k,local?.[k])+" · 云端："+present(k,cloud?.[k])+"</small></li>").join("");
+    return '<section class="member"><b>'+esc(labels[kind]||kind)+" · "+esc(local?.name||local?.item||cloud?.name||"记录")+"</b><ul>"+rows+"</ul></section>";
+  }).join("");
+  return "<p>"+esc(data.reason)+"</p>"+sections;
+}
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
@@ -610,7 +630,7 @@ async function act(a, id) {
       return dialog(
         "同步已暂停",
         `<p>本机有 ${state.queue.length} 条操作未同步。${allowed("export") ? "请先导出本机副本。" : "可联系管理员调整权限。"}放弃后无法恢复。</p>` +
-          button("json", "导出本机副本"),
+          conflictSummary() + button("json", "导出本机副本"),
         async () => {
           const { db, rev, membership } = await post(
             scope.workspace_id + "/sync",
@@ -626,6 +646,7 @@ async function act(a, id) {
             ...state,
             queue: [],
             denied: false,
+            conflict: null,
             cursor: rev,
             db,
             last: Date.now(),

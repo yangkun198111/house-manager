@@ -300,8 +300,9 @@ async function commit(changes, localUtility) {
     attempt_count: 0,
     last_error: "",
     changes,
+    base: operationBase(state.db, changes),
   };
-  check(new Blob([JSON.stringify(op)]).size < 88000, "操作数据过大");
+  check(new Blob([JSON.stringify(wireOperation(op))]).size < 88000, "操作数据过大");
   await save({ ...state, utilities, db, queue: [...state.queue, op] });
   if (turn !== epoch) return;
   reminders();
@@ -323,11 +324,14 @@ async function commitImport(changes) {
     notify("导入数据已与本机一致");
     return;
   }
-  const ops = plan.batches.map(batch => ({
-    ...scope, op_id: uid(), created_at: now,
-    attempt_count: 0, last_error: "", changes: batch,
-  }));
-  check(ops.every(op => new Blob([JSON.stringify(op)]).size < 88000), "操作数据过大");
+  let before = state.db;
+  const ops = plan.batches.map(batch => {
+    const op = {...scope, op_id:uid(), created_at:now,
+      attempt_count:0,last_error:"",changes:batch,base:operationBase(before,batch)};
+    before = apply(before,batch,now);
+    return op;
+  });
+  check(ops.every(op => new Blob([JSON.stringify(wireOperation(op))]).size < 88000), "操作数据过大");
   await save({ ...state, db: plan.db, queue: [...state.queue, ...ops] });
   if (turn !== epoch) return;
   reminders();
@@ -336,6 +340,11 @@ async function commitImport(changes) {
   modal.close();
   render();
   notify("已合并到本机，将分批同步 " + ops.length + " 个批次");
+}
+function wireOperation(op) {
+  if (!op) return undefined;
+  const {base, ...wire} = op;
+  return wire;
 }
 async function sync() {
   if (!session || busy || (blocked && !state?.denied)) return;
@@ -347,7 +356,8 @@ async function sync() {
     if (turn !== epoch) return;
     const url = scope.workspace_id + "/sync";
     const send = (op) =>
-      post(url, { ...scope, cursor: state.cursor, op, clock: Date.now() });
+      post(url, { ...scope, cursor: state.cursor, op:wireOperation(op), clock: Date.now() });
+    let rebases=0;
     while (state.queue.length) {
       const [op, ...queue] = state.queue;
       try {
@@ -356,7 +366,26 @@ async function sync() {
         blocked = true;
         throw e;
       }
-      const { rev } = await send(op);
+      let rev;
+      try {
+        ({rev} = await send(op));
+      } catch(e) {
+        if (e.status !== 409 || rebases >= 2) throw e;
+        const remote = await post(url,{...scope,cursor:0,clock:Date.now()});
+        if (turn !== epoch) return;
+        if (remote.rev === state.cursor) throw e;
+        await updateMembership(remote.membership);
+        if (turn !== epoch) return;
+        const merged=rebaseOperations(remote.db,state.queue,remote.membership,Date.now());
+        if(!merged.ok) {
+          await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev}});
+          throw Object.assign(Error(merged.reason),{status:409});
+        }
+        await save({...state,db:merged.db,cursor:remote.rev,conflict:null});
+        if(turn!==epoch)return;
+        rebases++;
+        continue;
+      }
       if (turn !== epoch) return;
       await save({ ...state, queue, cursor: rev });
       if (turn !== epoch) return;
@@ -429,6 +458,7 @@ async function sync() {
     await save({
       ...state,
       denied: false,
+      conflict: null,
       db: merged,
       cursor: rev,
       last: now,

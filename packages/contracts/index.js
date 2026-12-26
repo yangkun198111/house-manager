@@ -139,6 +139,41 @@ export function planImport(db, input, now) {
   return { db: next, batches };
 }
 
+// Capture only canonical business fields (not local utilities or server
+// timestamps). Keep this base locally; it is never sent with an API operation.
+export function operationBase(db, changes) {
+  return changes.map(([kind,row]) => {
+    const old = db[kind].find(r => r.uuid === row.uuid);
+    return {kind, uuid:row.uuid, before:old ? clean(kind,old) : null};
+  });
+}
+export function rebaseOperations(remote, queue, book, now) {
+  validate(remote);
+  let next = remote;
+  for (const op of queue) {
+    if (!Array.isArray(op.base) || op.base.length !== op.changes.length)
+      return {ok:false,reason:"旧版本待同步操作没有原始记录，请核对后处理",details:[]};
+    const actual = operationBase(next, op.changes);
+    const differences = [];
+    for (let i=0;i<actual.length;i++) {
+      const b=op.base[i], a=actual[i], [kind,row]=op.changes[i];
+      if (b.kind !== a.kind || b.uuid !== a.uuid)
+        return {ok:false,reason:"待同步记录不匹配",details:[]};
+      if (JSON.stringify(b.before) !== JSON.stringify(a.before))
+        differences.push({kind,uuid:a.uuid,local:clean(kind,row),cloud:a.before,base:b.before});
+    }
+    if (differences.length)
+      return {ok:false,reason:"同一记录在其他设备已有修改，请核对",details:differences};
+    try {
+      check(mayWrite(book,next,op.changes),"操作权限已变更");
+      next=apply(next,op.changes,now);
+    } catch(e) {
+      return {ok:false,reason:"无法安全合并："+e.message,details:[]};
+    }
+  }
+  return {ok:true,db:next};
+}
+
 // Verify the actual rows, never a client-provided action or role.
 export function mayWrite(book, db, changes) {
   if (allows(book, "import")) return true;

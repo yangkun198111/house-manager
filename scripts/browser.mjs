@@ -543,6 +543,34 @@ try {
   await idle();
   assert.equal(await p.evaluate(() => state.db.houses.length),countBefore+81);
   assert.equal(await p.evaluate(() => state.queue.length),0);
+  // Competing server writes represent a second device at the same cursor.
+  await p.evaluate(async()=>{
+    const [local,other]=state.db.houses;
+    await commit([["houses",{...local,name:"本机合并记录"}]]);
+    await post(scope.workspace_id+"/sync",{
+      ...scope,cursor:state.cursor,clock:Date.now(),
+      op:{...scope,op_id:uid(),changes:[["houses",{...other,name:"另一设备记录"}]]}
+    });
+    await sync();
+  });
+  await idle();
+  assert.equal(await p.evaluate(()=>state.db.houses.filter(h=>["本机合并记录","另一设备记录"].includes(h.name)).length),2);
+  await p.evaluate(async()=>{
+    const local=state.db.houses.find(h=>h.name==="本机合并记录");
+    await commit([["houses",{...local,name:"本机冲突版本"}]]);
+    await post(scope.workspace_id+"/sync",{
+      ...scope,cursor:state.cursor,clock:Date.now(),
+      op:{...scope,op_id:uid(),changes:[["houses",{...local,name:"云端冲突版本"}]]}
+    });
+    await sync();
+  });
+  assert.equal(await p.evaluate(()=>state.queue.length),1);
+  await p.locator('[data-a="resolve"]').click();
+  await p.getByText(/本机：本机冲突版本 · 云端：云端冲突版本/).waitFor();
+  await click("放弃本机修改并重新下载");
+  await idle();
+  assert.ok(await p.evaluate(()=>state.db.houses.some(h=>h.name==="云端冲突版本")));
+  assert.equal(await p.evaluate(()=>state.queue.length),0);
   // Verify the reset UI in its own context. Server-side email, OTP and
   // session revocation are tested without real delivery in core.test.js.
   const resetPage = await browser.newPage({viewport:{width:390,height:844}});
