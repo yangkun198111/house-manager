@@ -435,7 +435,7 @@ jobs:
             const inPanel = (name) =>
               panel.getByRole("button", { name, exact: true }).click();
             await panel.getByText(nickname + "的房源", { exact: true }).waitFor();
-            await inPanel("修改昵称");
+            await inPanel("修改昵称 ›");
             await fill("nickname", "南巷房东");
             await inPanel("保存昵称");
             await panel.getByText("南巷房东的房源", { exact: true }).waitFor();
@@ -445,7 +445,7 @@ jobs:
             await inPanel("保存物业名");
             await panel.getByText("南巷公寓", { exact: true }).waitFor();
             await inPanel("关闭");
-            await click("修改昵称");
+            await click("修改昵称 ›");
             await fill("nickname", nickname);
             await inPanel("保存昵称");
             await p.locator("main").getByText("南巷公寓", { exact: true }).waitFor();
