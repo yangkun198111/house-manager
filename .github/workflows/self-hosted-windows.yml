@@ -1,4 +1,4 @@
-name: House Manager - Windows self-hosted runner
+name: House Manager - Windows self-hosted runner + OPPO real device
 on:
   workflow_dispatch:
     inputs:
@@ -6,33 +6,45 @@ on:
         description: Build Android debug APK on this PC
         type: boolean
         default: true
+      install_on_phone:
+        description: Install and launch APK on connected Android phone
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   windows-check:
-    # Manual dispatch only. Do not add pull_request triggers to a self-hosted runner
-    # in this public repository.
-    runs-on: [self-hosted, Windows, X64, house-manager]
-    timeout-minutes: 45
+    # Use the runner's standard labels. No custom label is required.
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Verify local toolchain
+      - name: Verify local toolchain and connected phone
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           node --version
           java -version
-          if (Get-Command adb -ErrorAction SilentlyContinue) {
-            adb version
-            adb devices
-          } else {
-            Write-Warning 'Android platform-tools (adb) not found on PATH'
+          $adb = 'C:\\Android\\platform-tools\\adb.exe'
+          if (-not (Test-Path $adb)) {
+            $cmd = Get-Command adb -ErrorAction SilentlyContinue
+            if ($cmd) { $adb = $cmd.Source } else { throw "ADB not found. Expected C:\\Android\\platform-tools\\adb.exe" }
           }
-          if (Get-Command gcloud -ErrorAction SilentlyContinue) {
-            gcloud --version
-          } else {
-            Write-Warning 'gcloud CLI not found; Firebase Test Lab cannot run on this host yet'
+          & $adb version
+          & $adb start-server
+          $deviceLines = & $adb devices
+          $ready = @($deviceLines | Select-String -Pattern '^\\S+\\s+device$')
+          if ($ready.Count -eq 0) {
+            Write-Host ($deviceLines -join "`n")
+            throw 'No authorized Android device found. Unlock the OPPO phone, enable USB debugging, and accept the RSA prompt.'
           }
+          if ($ready.Count -gt 1) { Write-Host 'Multiple devices detected; the first authorized device will be used.' }
+          $serial = (($ready[0].Line -split '\\s+')[0])
+          "ADB_EXE=$adb" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ANDROID_DEVICE_SERIAL=$serial" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Using Android device: $serial"
+          & $adb -s $serial shell getprop ro.product.model
+          & $adb -s $serial shell getprop ro.build.version.release
       - name: Build Android APK
         if: inputs.run_android_build
         shell: pwsh
@@ -45,10 +57,29 @@ jobs:
           node --test
           ./gradlew.bat -p apps/android assembleDebug
           if ($LASTEXITCODE -ne 0) { throw 'Android Gradle build failed' }
-      - name: Upload debug APK
-        if: success() && inputs.run_android_build
+          if (-not (Test-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk')) { throw 'Debug APK was not produced' }
+      - name: Install and launch on OPPO real phone
+        if: success() && inputs.run_android_build && inputs.install_on_phone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'real-device-evidence' | Out-Null
+          $apk = (Resolve-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk').Path
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL install -r $apk
+          if ($LASTEXITCODE -ne 0) { throw 'ADB install failed. Check package signature conflict or device authorization; existing app was not uninstalled.' }
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell monkey -p cn.house.manager 1
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to launch cn.house.manager' }
+          Start-Sleep -Seconds 12
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL logcat -d -t 3000 | Out-File -Encoding utf8 'real-device-evidence/logcat.txt'
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell screencap -p /sdcard/house-manager-test.png
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL pull /sdcard/house-manager-test.png 'real-device-evidence/screenshot.png'
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys package cn.house.manager | Out-File -Encoding utf8 'real-device-evidence/package-info.txt'
+      - name: Upload APK and real-device evidence
+        if: always() && inputs.run_android_build
         uses: actions/upload-artifact@v4
         with:
-          name: house-manager-windows-debug-apk
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          name: house-manager-oppo-real-device-test
+          path: |
+            apps/android/app/build/outputs/apk/debug/app-debug.apk
+            real-device-evidence/
+          if-no-files-found: warn
