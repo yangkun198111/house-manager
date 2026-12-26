@@ -1,5 +1,8 @@
 name: House Manager - Windows self-hosted runner + OPPO real device
 on:
+  push:
+    branches:
+      - android/apk-cloud-v2
   workflow_dispatch:
     inputs:
       run_android_build:
@@ -34,7 +37,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
           if ($LASTEXITCODE -ne 0) { throw 'Android SDK package installation failed' }
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -67,7 +70,7 @@ jobs:
           & $adb -s $serial shell getprop ro.product.model
           & $adb -s $serial shell getprop ro.build.version.release
       - name: Build Android APK
-        if: inputs.run_android_build
+        if: github.event_name == 'push' || inputs.run_android_build
         shell: powershell
         env:
           API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
@@ -80,7 +83,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Android Gradle build failed' }
           if (-not (Test-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk')) { throw 'Debug APK was not produced' }
       - name: Install and launch on OPPO real phone
-        if: success() && inputs.run_android_build && inputs.install_on_phone
+        if: success() && (github.event_name == 'push' || inputs.run_android_build) && (github.event_name == 'push' || inputs.install_on_phone)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -96,7 +99,7 @@ jobs:
           & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL pull /sdcard/house-manager-test.png 'real-device-evidence/screenshot.png'
           & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys package cn.house.manager | Out-File -Encoding utf8 'real-device-evidence/package-info.txt'
       - name: Upload APK and real-device evidence
-        if: always() && inputs.run_android_build
+        if: always() && (github.event_name == 'push' || inputs.run_android_build)
         uses: actions/upload-artifact@v4
         with:
           name: house-manager-oppo-real-device-test
