@@ -130,16 +130,18 @@ try {
     await p.locator("#waterSecret").getAttribute("type"),
     "password",
   );
-  for (const width of [320, 390]) {
+  for (const width of [320, 360, 390, 430]) {
     await p.setViewportSize({ width, height: 844 });
     const size = await houseDialog.evaluate((d) => [
       d.scrollWidth - d.clientWidth,
       d.scrollHeight - d.clientHeight,
     ]);
-    assert.equal(size[0], 0, "房源弹窗不应横向溢出");
+    assert.equal(size[0], 0, "房源弹窗不应横向溢出 width=" + width);
+    assert.equal(await houseDialog.locator("form").evaluate(f => f.scrollWidth - f.clientWidth), 0, "房源表单内部不应横向溢出 width=" + width);
     assert.ok(size[1] >= 0, "房源弹窗允许内部纵向滚动");
     assert.ok(await houseDialog.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "房源弹窗应保持在屏幕内");
   }
+  await p.setViewportSize({ width: 390, height: 844 });
   await utilities.selectOption("accounts");
   await click("保存");
   await houseDialog.waitFor({ state: "hidden" });
@@ -148,16 +150,18 @@ try {
   await click("签约");
   await fill("name", "示例租客");
   const lease = p.locator("dialog[open]");
-  for (const width of [320, 390]) {
+  for (const width of [320, 360, 390, 430]) {
     await p.setViewportSize({ width, height: 844 });
     const overflow = await lease.evaluate((d) => [
       d.scrollWidth - d.clientWidth,
       d.scrollHeight - d.clientHeight,
     ]);
-    assert.equal(overflow[0], 0, "签约弹窗不应横向溢出");
+    assert.equal(overflow[0], 0, "签约弹窗不应横向溢出 width=" + width);
+    assert.equal(await lease.locator("form").evaluate(f => f.scrollWidth - f.clientWidth), 0, "签约表单内部不应横向溢出 width=" + width);
     assert.ok(overflow[1] >= 0, "签约弹窗允许内部纵向滚动");
     assert.ok(await lease.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "签约弹窗应保持在屏幕内");
   }
+  await p.setViewportSize({ width: 390, height: 844 });
   const amount = lease.locator(".rentPreview b");
   for (const [cycle, expected] of [
     ["季付", "9,600.36"],
@@ -201,7 +205,7 @@ try {
   await fill("rent", "3200.12");
   await click("保存修改");
   await click("首页");
-  const due = p.getByRole("button", { name: "到期通知", exact: true });
+  const due = p.locator('button[data-a="due"]');
   await due.waitFor();
   assert.equal(await due.count(), 1);
   assert.equal(await p.locator("main .alert[data-a=focus]").count(), 0);
@@ -387,17 +391,17 @@ try {
   const inPanel = (name) =>
     panel.getByRole("button", { name, exact: true }).click();
   await panel.getByText(nickname + "的房源", { exact: true }).waitFor();
-  await inPanel("修改昵称");
+  await inPanel("修改昵称 ›");
   await fill("nickname", "南巷房东");
   await inPanel("保存昵称");
   await panel.getByText("南巷房东的房源", { exact: true }).waitFor();
-  assert.equal(await accountButton.innerText(), "南巷房东");
+  assert.equal(await accountButton.innerText(), "南");
   await inPanel("改名");
   await fill("name", "南巷公寓");
   await inPanel("保存物业名");
   await panel.getByText("南巷公寓", { exact: true }).waitFor();
   await inPanel("关闭");
-  await click("修改昵称");
+  await click("修改昵称 ›");
   await fill("nickname", nickname);
   await inPanel("保存昵称");
   await p.locator("main").getByText("南巷公寓", { exact: true }).waitFor();
@@ -436,7 +440,7 @@ try {
   await verify("register", "second@example.org");
   await click("注册并登录");
   await idle();
-  assert.equal(await accountButton.innerText(), "second");
+  assert.equal(await accountButton.innerText(), "S");
 
   await click("设置");
   await click("管理");
