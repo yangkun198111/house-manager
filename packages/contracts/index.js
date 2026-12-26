@@ -21,6 +21,10 @@ export const fields = {
 export function clean(k, r) {
   check(types.includes(k));
   const obj = { uuid: r.uuid, is_deleted: r.is_deleted ?? 0 };
+  if (r.trash_group !== undefined && obj.is_deleted) {
+    check(typeof r.trash_group === "string" && /^[a-f0-9-]{36}$/.test(r.trash_group), "回收分组标记无效");
+    obj.trash_group = r.trash_group;
+  }
   for (const f of fields[k].split(" ")) {
     const v = r[f];
     if (f.endsWith("_cents") || f === "pay_cycle")

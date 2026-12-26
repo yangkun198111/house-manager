@@ -3,6 +3,10 @@ import { validEmail } from "./delivery.js";
 import { sendCode, verifyCode, digest } from "./otp.js";
 import {
   types,
+  allows,
+  linkedRecords,
+  inTrash,
+  trashChanges,
   apply,
   canManage,
   check,
@@ -448,50 +452,77 @@ async function route(request, env) {
       createdId,
     };
   }
-  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members|purge)$/);
+  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members|purge|trash)$/);
   check(match);
   const w = match[1];
   const member =
     "SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1";
   const me = await sql(member, w, u).first();
   permit(me);
-  if (match[2] === "purge") {
-    const kind = String(b.kind || "");
-    const key = String(b.uuid || "");
+  if (match[2] === "purge" || match[2] === "trash") {
+    const kind = String(b.kind || ""), key = String(b.uuid || "");
     requireThat(types.includes(kind) && /^[a-f0-9-]{36}$/.test(key), 400, "删除目标无效");
-    const role = await sql("SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1", w, u).first();
-    permit(role?.role === "owner");
-    const current = await sql("SELECT rev FROM workspaces WHERE id=?", w).first();
-    requireThat(Number.isSafeInteger(b.cursor) && b.cursor === current.rev, 409, "云端数据已更新，请同步后重试");
-    const target = await sql("SELECT data FROM " + kind + " WHERE workspace_id=? AND uuid=?", w, key).first();
-    requireThat(target, 404, "记录不存在");
-    const record = JSON.parse(target.data);
-    requireThat(record.is_deleted || (kind === "contracts" && record.status === "closed" && !record.restored_from_trash), 409, "仅可永久删除回收站记录");
-    // Never cascade through contracts, payments or repairs: financial history
-    // and live relationships must be explicitly resolved before purging.
-    const dependents = {
-      houses: [["contracts","house_id"],["repairs","house_id"]],
-      tenants: [["contracts","tenant_id"]],
-      contracts: [["rent_records","contract_id"],["deposit_records","contract_id"]],
-      rent_records: [],
-      repairs: [],
-      deposit_records: []
-    };
-    for (const [table, field] of dependents[kind]) {
-      const linked = await sql("SELECT uuid FROM " + table + " WHERE workspace_id=? AND " + field + "=? LIMIT 1", w, key).first();
-      requireThat(!linked, 409, "存在关联记录，请先处理关联单据");
-    }
-    const guards = dependents[kind].map(([table, field]) =>
-      "NOT EXISTS(SELECT 1 FROM " + table + " WHERE workspace_id='" + w + "' AND " + field + "='" + key + "')"
-    );
-    const statements = [
-      guard("(SELECT rev FROM workspaces WHERE id=?)=? AND EXISTS(SELECT 1 FROM " + kind + " WHERE workspace_id=? AND uuid=?)" + (guards.length ? " AND " + guards.join(" AND ") : ""), w, current.rev, w, key),
-      clear,
-      sql("DELETE FROM " + kind + " WHERE workspace_id=? AND uuid=?", w, key),
-      sql("UPDATE workspaces SET rev=rev+1,floor=rev+1 WHERE id=?", w)
+    const purging = match[2] === "purge";
+    const result = await env.DB.batch([
+      sql("SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1",w,u),
+      sql("SELECT rev FROM workspaces WHERE id=?",w),
+      ...types.map(k=>sql("SELECT data FROM "+k+" WHERE workspace_id=?",w))
+    ]);
+    const membership=result[0].results[0], current=result[1].results[0];
+    permit(purging ? membership?.role==="owner" : allows(membership,"import"));
+    requireThat(current && Number.isSafeInteger(b.cursor) && b.cursor===current.rev,409,"云端数据已更新，请同步后重试");
+    const db=Object.fromEntries(types.map((k,i)=>[k,result[i+2].results.map(r=>JSON.parse(r.data))]));
+    requireThat(db[kind].some(r=>r.uuid===key),404,"记录不存在");
+    const rows=linkedRecords(db,kind,key), root=rows[0][1];
+    const rev=current.rev+1;
+    const batch=[
+      guard("EXISTS("+member+" AND role=? AND rights=?) AND (SELECT rev FROM workspaces WHERE id=?)=?",w,u,membership.role,membership.rights,w,current.rev),
+      clear
     ];
-    await env.DB.batch(statements);
-    return { rev: current.rev + 1 };
+    if (purging) {
+      requireThat(inTrash(kind,root),409,"仅可永久删除回收站记录");
+      requireThat(rows.length===1 || b.includeRelated===true,409,"存在 "+(rows.length-1)+" 条关联记录，请先整体移入回收站并确认永久删除");
+      requireThat(rows.slice(1).every(([,r])=>r.is_deleted),409,"关联单据尚未移入回收站，请先整体移入回收站");
+      if (b.includeRelated===true)
+        requireThat(b.count===rows.length,409,"关联资料数量已更新，请同步后重新确认");
+      // Delete descendants before parents in one transaction. IDs are selected
+      // from the authorized workspace snapshot, and the revision is guarded.
+      for (const k of [...types].reverse()) {
+        const ids=rows.filter(([t])=>t===k).map(([,r])=>r.uuid);
+        for(let i=0;i<ids.length;i+=500)
+          batch.push(sql("DELETE FROM "+k+" WHERE workspace_id=? AND uuid IN (SELECT value FROM json_each(?))",w,JSON.stringify(ids.slice(i,i+500))));
+      }
+      batch.push(sql("UPDATE workspaces SET rev=?,floor=? WHERE id=?",rev,rev,w));
+    } else {
+      requireThat(["archive","restore"].includes(b.mode),400,"无效操作");
+      const group=id();
+      let changes;
+      try {
+        changes=trashChanges(db,kind,key,b.mode,group);
+        apply(db,changes,now); // validate the complete atomic change before writing
+      } catch(e) {
+        throw Object.assign(Error(e.message==="存在关联记录，请先处理关联单据"?"关联上级资料仍在回收站，请先恢复房源或合同":e.message),{status:409});
+      }
+      requireThat(b.count===changes.length,409,"关联资料数量已更新，请同步后重新确认");
+      for (const k of types) {
+        const ids=changes.filter(([t])=>t===k).map(([,r])=>r.uuid);
+        for(let i=0;i<ids.length;i+=500) {
+          const args=JSON.stringify(ids.slice(i,i+500));
+          if(b.mode==="archive")
+            batch.push(sql("UPDATE "+k+" SET rev=?,data=json_set(data,'$.is_deleted',1,'$.deleted_at',?,'$.updated_at',?,'$.version',version+1,'$.trash_group',?) WHERE workspace_id=? AND uuid IN (SELECT value FROM json_each(?))",rev,now,now,group,w,args));
+          else {
+            // Preserve closed-lease history; never reopen a lease on recovery.
+            const extra=k==="contracts"?" , '$.restored_from_trash', json('true')":"";
+            let expr="json_remove(json_set(data,'$.is_deleted',0,'$.deleted_at',NULL,'$.updated_at',?,'$.version',version+1), '$.trash_group')";
+            if(k==="contracts") expr="CASE WHEN status='closed' THEN json_set("+expr+extra+") ELSE "+expr+" END";
+            batch.push(sql("UPDATE "+k+" SET rev=?,data="+expr+" WHERE workspace_id=? AND uuid IN (SELECT value FROM json_each(?))",rev,now,...(k==="contracts"?[now]:[]),w,args));
+          }
+        }
+      }
+      batch.push(sql("UPDATE workspaces SET rev=? WHERE id=?",rev,w));
+    }
+    await env.DB.batch(batch);
+    return {rev};
   }
   if (match[2] === "members") {
     permit(canManage(me.role, "member"));
@@ -705,7 +736,7 @@ async function route(request, env) {
  // email address, IP, token or provider error text.
 function routeCategory(request) {
   const path = new URL(request.url).pathname;
-  if (/^\/api\/[a-f0-9-]{36}\/(sync|members|purge)$/.test(path)) return path.split("/").at(-1);
+  if (/^\/api\/[a-f0-9-]{36}\/(sync|members|purge|trash)$/.test(path)) return path.split("/").at(-1);
   const name=path.slice(5);
   return path.startsWith("/api/") && ["health","login","register","refresh","logout","send-code","reset-password-code","reset-password","migrate-email","migrate-email-code","profile","books","invitations","forget-device"].includes(name) ? name : "other";
 }

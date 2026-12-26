@@ -942,3 +942,95 @@ test("生产健康检查及异常事件不含请求中的账号、密码、账�
   assert.deepEqual(await failed.json(),{ok:false});
   assert.equal(events.at(-1).status,503);
 });
+
+test("房屋关联资料整体回收、恢复、永久删除：租客及其他房屋保留，禁止误删在租和未退押金", async () => {
+  const {register,sync,call,accept,DB}=fixture();
+  const owner=await register("trash-group@example.org"), guest=await register("trash-viewer@example.org");
+  const c={...contract,deposit_cents:50000};
+  const other={...house,uuid:id(),name:"保留房源"};
+  const otherLease={...c,uuid:id(),house_id:other.uuid,status:"closed"};
+  const repair={uuid:id(),house_id:house.uuid,repair_date:"2024-01-31",item:"门锁",cost_cents:3301,payer:"房东",remark:""};
+  const earlier={...repair,uuid:id(),is_deleted:1};
+  const otherRepair={...repair,uuid:id(),house_id:other.uuid};
+  const receipt={uuid:id(),contract_id:c.uuid,kind:"receive",paid_at:"2024-01-31",amount_cents:50000,remark:""};
+  const refund={...receipt,uuid:id(),kind:"refund",paid_at:"2024-02-01"};
+  const trash=(mode,cursor,count,status=200,token=owner.access_token,kind="houses",uuid=house.uuid)=>
+    call(owner.workspace_id+"/trash",{kind,uuid,mode,cursor,count},token,status);
+  const purge=(cursor,count,includeRelated,status=200,token=owner.access_token)=>
+    call(owner.workspace_id+"/purge",{kind:"houses",uuid:house.uuid,cursor,count,includeRelated},token,status);
+  await sync(owner,[...create.slice(0,2),["contracts",c],["houses",other],["contracts",otherLease],["repairs",repair],["repairs",earlier],["repairs",otherRepair],["deposit_records",receipt]]);
+  assert.match((await trash("archive",1,5,409)).error,/在租合同/);
+  await sync(owner,payment(c,id(),"2024-02-01",123),1);
+  assert.match((await trash("archive",2,5,409)).error,/未结清押金/);
+  await sync(owner,[["deposit_records",refund]],2);
+  await call(owner.workspace_id+"/members",{account:"trash-viewer@example.org",status:1,role:"member",rights:["trash","houses"]},owner.access_token);
+  await accept(guest);
+  await trash("archive",3,6,403,guest.access_token);
+  await trash("archive",2,6,409);
+  await trash("archive",3,5,409);
+  await trash("archive",3,6);
+  let snap=await sync(owner);
+  assert.equal(snap.rev,4);
+  assert.equal(snap.db.houses.find(r=>r.uuid===house.uuid).is_deleted,1);
+  assert.equal(snap.db.contracts.find(r=>r.uuid===c.uuid).is_deleted,1);
+  assert.equal(snap.db.rent_records[0].is_deleted,1);
+  assert.ok(snap.db.deposit_records.every(r=>r.is_deleted===1));
+  assert.equal(snap.db.repairs.find(r=>r.uuid===earlier.uuid).trash_group,undefined);
+  assert.equal(snap.db.houses.find(r=>r.uuid===other.uuid).is_deleted,0);
+  assert.equal(snap.db.contracts.find(r=>r.uuid===otherLease.uuid).is_deleted,0);
+  assert.equal(snap.db.tenants[0].is_deleted,0);
+  const marker=snap.db.houses.find(r=>r.uuid===house.uuid).trash_group;
+  assert.ok(marker);
+  assert.equal(decodeFile(owner,encodeFile(owner,snap.db,false,1)).find(([k,r])=>k==="houses"&&r.uuid===house.uuid)[1].trash_group,marker);
+  await purge(4,7,false,409);
+  await purge(4,7,true,403,guest.access_token);
+  await trash("restore",4,1,409,owner.access_token,"contracts",c.uuid);
+  await trash("restore",4,6);
+  snap=await sync(owner);
+  assert.equal(snap.rev,5);
+  assert.equal(snap.db.contracts.find(r=>r.uuid===c.uuid).status,"closed");
+  assert.equal(snap.db.contracts.find(r=>r.uuid===c.uuid).restored_from_trash,true);
+  assert.equal(snap.db.rent_records[0].amount_cents,123);
+  assert.deepEqual(depositSummary(snap.db,c.uuid),{received:50000,refunded:50000,balance:0});
+  assert.equal(snap.db.repairs.find(r=>r.uuid===earlier.uuid).is_deleted,1);
+  assert.equal(snap.db.houses.find(r=>r.uuid===house.uuid).trash_group,undefined);
+  await trash("archive",5,6);
+  await purge(6,6,true,409);
+  await purge(5,7,true,409);
+  await purge(6,7,true);
+  snap=await sync(owner,null,6);
+  assert.ok(snap.reset);
+  assert.equal(snap.rev,7);
+  assert.deepEqual(snap.db.houses.map(r=>r.uuid),[other.uuid]);
+  assert.deepEqual(snap.db.contracts.map(r=>r.uuid),[otherLease.uuid]);
+  assert.deepEqual(snap.db.repairs.map(r=>r.uuid),[otherRepair.uuid]);
+  assert.equal(snap.db.rent_records.length,0);
+  assert.equal(snap.db.deposit_records.length,0);
+  assert.equal(snap.db.tenants.length,1);
+  assert.deepEqual(DB.db.prepare("PRAGMA foreign_key_check").all(),[]);
+});
+
+test("旧回收站的退租合同必须先回收关联流水，批量 520 条原子恢复及永久删除", async()=>{
+  const {register,sync,call,DB}=fixture();
+  const owner=await register("trash-large@example.org");
+  const c={...contract,status:"closed"};
+  await sync(owner,[...create.slice(0,2),["contracts",c]]);
+  const records=Array.from({length:520},()=>["rent_records",{
+    uuid:id(),contract_id:c.uuid,period_start:"2024-01-31",period_end:"2024-01-31",paid_at:"2024-01-31",amount_cents:1,remark:""
+  }]);
+  let rev=1;
+  for(let i=0;i<records.length;i+=80)rev=(await sync(owner,records.slice(i,i+80),rev)).rev;
+  const change=(mode,count,status=200)=>call(owner.workspace_id+"/trash",{kind:"contracts",uuid:c.uuid,mode,cursor:rev,count},owner.access_token,status);
+  const purge=(status)=>call(owner.workspace_id+"/purge",{kind:"contracts",uuid:c.uuid,cursor:rev,count:521,includeRelated:true},owner.access_token,status);
+  assert.match((await purge(409)).error,/尚未移入/);
+  await change("archive",520,409);
+  rev=(await change("archive",521)).rev;
+  assert.equal((await sync(owner)).db.rent_records.filter(r=>r.is_deleted).length,520);
+  rev=(await change("restore",521)).rev;
+  assert.equal((await sync(owner)).db.rent_records.filter(r=>!r.is_deleted).length,520);
+  rev=(await change("archive",521)).rev;
+  await purge(200);
+  assert.equal((await sync(owner)).db.rent_records.length,0);
+  assert.equal((await sync(owner)).db.houses.length,1);
+  assert.deepEqual(DB.db.prepare("PRAGMA foreign_key_check").all(),[]);
+});

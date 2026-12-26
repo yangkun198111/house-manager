@@ -504,6 +504,91 @@ function conflictSummary() {
   }).join("");
   return "<p>"+esc(data.reason)+"</p>"+sections;
 }
+function trashName(k,r) {
+  if(k==="contracts")return nameOf("houses",r.house_id)+" · "+nameOf("tenants",r.tenant_id);
+  if(k==="rent_records"||k==="deposit_records") {
+    const c=state.db.contracts.find(c=>c.uuid===r.contract_id);
+    const label=k==="rent_records"?"租金":r.kind==="receive"?"实收押金":"退还押金";
+    return esc(label+" ¥ "+yuan(r.amount_cents)+" · "+r.paid_at)+(c?" · "+nameOf("houses",c.house_id):"");
+  }
+  return esc(r.name||r.item||recordLabels[k]);
+}
+function trashCounts(rows) {
+  return types.map(k=>[recordLabels[k],rows.filter(([t])=>t===k).length])
+    .filter(([,n])=>n).map(([label,n])=>label+" "+n+" 条").join("、");
+}
+function trashPreview(rows) {
+  return '<section class="alarmSettingsNote"><small>'+esc(trashCounts(rows))+'</small></section>';
+}
+function trashOnline() {
+  check(navigator.onLine,"整体处理关联资料需要联网");
+  check(!busy&&!blocked&&!state.queue.length,"请先完成云端同步后再处理关联资料");
+}
+async function changeTrash(kind,key,mode,count,includeRelated=false) {
+  trashOnline();
+  // Prevent periodic sync and local edits from racing the irreversible request.
+  const turn=epoch;
+  busy=true;statusText();
+  clearTimeout(timer);
+  try {
+    await post(scope.workspace_id+(mode==="purge"?"/purge":"/trash"),{
+      ...scope,kind,uuid:key,mode,cursor:state.cursor,count,includeRelated
+    });
+    if(turn!==epoch)return;
+    // Keep unaffected cached rows and encrypted utility credentials until
+    // the authoritative full snapshot has arrived.
+    await save({...state,cursor:0});
+    if(turn!==epoch)return;
+    modal.close();
+  } finally {
+    if(turn===epoch) {busy=false;statusText();}
+  }
+  if(turn===epoch) {
+    await sync();
+    if(!warning&&!blocked&&state.cursor>0)notify(mode==="purge"?"已永久删除":mode==="archive"?"已移入回收站":"已恢复资料");
+  }
+}
+function archiveDialog(kind,key) {
+  const rows=linkedRecords(state.db,kind,key), root=rows[0][1];
+  const affected=rows.filter(([,r])=>!r.is_deleted);
+  const block=archiveBlock(state.db,rows);
+  if(block) return dialog("暂不能删除",
+    '<p>'+esc(block)+'</p>'+trashPreview(rows)+
+    (rows.some(([k,r])=>k==="contracts"&&!r.is_deleted&&r.status==="active")?button("focus", "查看在租合同", rows.find(([k,r])=>k==="contracts"&&!r.is_deleted&&r.status==="active")[1].uuid):button("depositManager","查看押金管理")));
+  const group=affected.length>1;
+  if(group&&!allowed("import")) return dialog("关联资料需要管理权限",
+    "<p>此记录包含关联单据，请联系具有全部业务维护权限的管理员整体处理。</p>"+trashPreview(affected));
+  return dialog("移入回收站",
+    '<p>'+trashName(kind,root)+'</p>'+trashPreview(affected)+
+    (group?"<p>将同时移入以上关联资料。暂时从正常列表及统计中移除，可整体恢复；不会删除其他房屋或租客档案。需联网并完成同步。</p>":"<p>此记录可从回收站恢复，尚未永久删除。</p>"),
+    ()=>group?changeTrash(kind,key,"archive",affected.length):commit([[kind,{...root,is_deleted:1}]]),
+    group?"确认整体移入回收站":"确认移入回收站");
+}
+function restoreTrash(kind,key) {
+  const rows=restoreRows(state.db,kind,key);
+  const changes=trashChanges(state.db,kind,key,"restore");
+  try {apply(state.db,changes,Date.now());}
+  catch(e) {return dialog("暂不能恢复","<p>"+esc(e.message==="存在关联记录，请先处理关联单据"?"请先恢复关联房源、合同或租客档案，再恢复此记录。":e.message)+"</p>"+button("trash","返回回收站"));}
+  if(rows.length===1)return commit(changes);
+  check(allowed("import"),"整体恢复需要全部业务维护权限");
+  return dialog("整体恢复资料",trashPreview(rows)+"<p>只恢复本次成组移入回收站的资料；之前已删除的记录不会恢复。已退租合同仍为历史合同。</p>",
+    ()=>changeTrash(kind,key,"restore",rows.length),"确认整体恢复");
+}
+function purgeDialog(kind,key) {
+  const rows=linkedRecords(state.db,kind,key),root=rows[0][1];
+  check(currentBook().role==="owner","仅物业所有者可永久删除");
+  if(rows.slice(1).some(([,r])=>!r.is_deleted)) {
+    // Older closed leases appear in trash even while their ledger remains
+    // live. First make the full group recoverable rather than silently purge.
+    return archiveDialog(kind,key);
+  }
+  return dialog("永久删除",
+    '<p>'+trashName(kind,root)+'</p>'+trashPreview(rows)+
+    '<p>以上资料将从本机及云端永久删除，无法在回收站恢复。租客档案和其他房屋不会被连带删除。建议先导出备份。</p>'+
+    '<label>输入“永久删除”确认<input name="confirm" required autocomplete="off" placeholder="永久删除"></label>',
+    v=>{check(v.confirm.trim()==="永久删除","请输入“永久删除”确认");return changeTrash(kind,key,"purge",rows.length,true);},
+    "确认永久删除");
+}
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
@@ -567,30 +652,17 @@ async function act(a, id) {
         close ? "结清并释放房源" : "确定收租",
       );
     }
-    case "delete":
+    case "delete": {
+      const [kind,key]=id.split(":");
+      return archiveDialog(kind,key);
+    }
     case "restore": {
-      const [k, key] = id.split(":");
-      const r = db[k].find((v) => v.uuid === key);
-      return commit([[k, { ...r, is_deleted: a === "delete" ? 1 : 0, ...(a === "restore" && k === "contracts" && r.status === "closed" ? { restored_from_trash: true } : {}) }]]);
+      const [kind,key]=id.split(":");
+      return restoreTrash(kind,key);
     }
     case "purge": {
-      const [kind, key] = id.split(":");
-      check(types.includes(kind) && !!db[kind].find((r) => r.uuid === key), "记录不存在");
-      check(currentBook().role === "owner", "仅物业所有者可永久删除");
-      check(!busy && !blocked && !state.queue.length, "请先完成云端同步后再删除");
-      return dialog("永久删除", "确定永久删除此记录吗？", async () => {
-        await post(scope.workspace_id + "/purge", {
-          account_id: scope.account_id,
-          workspace_id: scope.workspace_id,
-          kind,
-          uuid: key,
-          cursor: state.cursor
-        });
-        await save({ ...state, cursor: 0, db: empty(), queue: [] });
-        modal.close();
-        render();
-        await sync();
-      }, "确定");
+      const [kind,key]=id.split(":");
+      return purgeDialog(kind,key);
     }
     case "trash":
       return dialog(
@@ -598,15 +670,14 @@ async function act(a, id) {
         '<div class="trashList">' + types
           .flatMap((k) =>
             db[k]
-              .filter((r) => r.is_deleted || (k === "contracts" && r.status === "closed" && !r.restored_from_trash))
+              .filter((r) => inTrash(k,r))
               .map((r) =>
                 row(
-                  k === "contracts"
-                    ? nameOf("houses", r.house_id) + " · " + nameOf("tenants", r.tenant_id)
-                    : esc(r.name || r.item || r.uuid),
-                  k === "contracts"
-                    ? "已退租 · " + esc(r.start_date) + " 至 " + esc(r.end_date) + " · 恢复后仍为已退租"
-                    : (r.deleted_at ? new Date(r.deleted_at).toLocaleDateString() : "已移入回收站"),
+                  trashName(k,r),
+                  (k === "contracts"
+                    ? (r.status==="closed"?"已退租":"已删除合同") + " · " + esc(r.start_date) + " 至 " + esc(r.end_date)
+                    : recordLabels[k]+" · "+(r.deleted_at ? new Date(r.deleted_at).toLocaleDateString() : "已移入回收站"))+
+                    (linkedRecords(db,k,r.uuid).length>1?" · 关联："+esc(trashCounts(linkedRecords(db,k,r.uuid).slice(1))):""),
                   (button("restore", "恢复", k + ":" + r.uuid) || '<button type="button" disabled title="当前账号没有该记录的恢复权限">无恢复权限</button>') + (currentBook().role === "owner" ? button("purge", "删除", k + ":" + r.uuid, "danger") : ""),
                 ),
               ),

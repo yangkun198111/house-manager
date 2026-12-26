@@ -549,6 +549,53 @@ try {
   await panel.getByText("数据同步").waitFor();
   await click("关闭");
   await trustedLogin("second@example.org");
+  // Use real dialog actions against an isolated ledger, not production data.
+  const trashFixture=await p.evaluate(async()=>{
+    const h={uuid:uid(),name:"待回收房源",address:"",area:"",base_rent_cents:10000,deposit_cents:10000,meter_info:"",remark:""};
+    const keep={...h,uuid:uid(),name:"保留房源"};
+    const t={uuid:uid(),name:"关联租客",phone:"",id_card:"",remark:""};
+    const c={uuid:uid(),house_id:h.uuid,tenant_id:t.uuid,start_date:"2024-01-01",end_date:"2024-12-31",next_due_date:"2024-02-01",pay_cycle:1,rent_cents:10000,deposit_cents:10000,status:"closed"};
+    const rent={uuid:uid(),contract_id:c.uuid,period_start:"2024-01-01",period_end:"2024-01-31",paid_at:"2024-01-01",amount_cents:10000,remark:""};
+    const d={uuid:uid(),contract_id:c.uuid,kind:"receive",amount_cents:10000,paid_at:"2024-01-01",remark:""};
+    const refund={...d,uuid:uid(),kind:"refund",paid_at:"2024-02-01"};
+    const r={uuid:uid(),house_id:h.uuid,repair_date:"2024-01-01",item:"回收维修",cost_cents:1000,payer:"房东",remark:""};
+    await commit([["houses",h],["houses",keep],["tenants",t],["contracts",c],["rent_records",rent],["deposit_records",d],["deposit_records",refund],["repairs",r]]);
+    await save({...state,utilities:{...state.utilities,[keep.uuid]:{test:"保留本机加密资料的标记"}}});
+    await sync();
+    return {house:h.uuid,keep:keep.uuid,contract:c.uuid};
+  });
+  await idle();
+  const trashHouse=()=>p.locator('[data-a="house"][data-id="'+trashFixture.house+'"]').click();
+  const openTrash=async()=>{await click("设置");await p.locator(".settingList article").filter({hasText:"回收站"}).getByRole("button",{name:"查看",exact:true}).click();};
+  const trashRow=()=>p.locator(".trashList article").filter({has:p.getByText("待回收房源",{exact:true})});
+  await click("首页");
+  await trashHouse();
+  await click("移入回收站");
+  await p.getByText(/合同 1 条、租金流水 1 条、维修记录 1 条、押金流水 2 条/).waitFor();
+  await click("关闭");
+  assert.equal(await p.evaluate(id=>state.db.houses.find(h=>h.uuid===id).is_deleted,trashFixture.house),0);
+  await trashHouse();await click("移入回收站");await click("确认整体移入回收站");
+  await idle();
+  await openTrash();
+  await trashRow().getByRole("button",{name:"恢复",exact:true}).click();
+  await p.getByRole("heading",{name:"整体恢复资料",exact:true}).waitFor();
+  await click("确认整体恢复");
+  await idle();await p.reload();await idle();
+  assert.equal(await p.evaluate(id=>state.db.contracts.find(c=>c.uuid===id).restored_from_trash,trashFixture.contract),true);
+  await click("首页");await trashHouse();await click("移入回收站");await click("确认整体移入回收站");await idle();
+  await openTrash();
+  await trashRow().getByRole("button",{name:"删除",exact:true}).click();
+  await p.getByRole("heading",{name:"永久删除",exact:true}).waitFor();
+  await fill("confirm","错误");await click("确认永久删除");
+  await p.getByText("请输入“永久删除”确认",{exact:true}).waitFor();
+  await fill("confirm","永久删除");await click("确认永久删除");
+  await idle();await p.reload();await idle();
+  assert.deepEqual(await p.evaluate(({house,keep,contract})=>({
+    removed:!state.db.houses.some(r=>r.uuid===house)&&!state.db.contracts.some(r=>r.uuid===contract),
+    kept:state.db.houses.some(r=>r.uuid===keep),
+    utility:state.utilities[keep]?.test,tenant:state.db.tenants.some(r=>r.name==="关联租客")
+  }),trashFixture),{removed:true,kept:true,utility:"保留本机加密资料的标记",tenant:true});
+  await click("设置");
   // Real file chooser and upload queue, in the isolated second account.
   const countBefore = await p.evaluate(() => state.db.houses.length);
   const file = await p.evaluate(() => {

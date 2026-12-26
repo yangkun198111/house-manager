@@ -44,6 +44,54 @@ export function depositSummary(db, contractId, today = "9999-12-31") {
   }
   return {received,refunded,balance:received-refunded};
 }
+// Enumerate only descendants; tenants shared with other properties are never
+// included when removing a house or its lease.
+export const recordLabels = {
+  houses:"房源", tenants:"租客", contracts:"合同", rent_records:"租金流水",
+  repairs:"维修记录", deposit_records:"押金流水"
+};
+export function linkedRecords(db, kind, uuid) {
+  const root = (db[kind] || []).find(r => r.uuid === uuid);
+  check(root, "记录不存在");
+  const rows = [[kind, root]];
+  const leases = kind === "houses" || kind === "tenants"
+    ? db.contracts.filter(c => c[kind === "houses" ? "house_id" : "tenant_id"] === uuid)
+    : kind === "contracts" ? [root] : [];
+  if (kind !== "contracts") for (const c of leases) rows.push(["contracts", c]);
+  const leaseIds = new Set(leases.map(c => c.uuid));
+  for (const k of ["rent_records", "deposit_records"])
+    for (const r of db[k] || []) if (leaseIds.has(r.contract_id)) rows.push([k,r]);
+  if (kind === "houses") for (const r of db.repairs) if (r.house_id === uuid) rows.push(["repairs",r]);
+  return rows;
+}
+export function inTrash(kind,r) {
+  return !!r.is_deleted || (kind === "contracts" && r.status === "closed" && !r.restored_from_trash);
+}
+export function archiveBlock(db, rows) {
+  const leases = rows.filter(([k,r]) => k === "contracts" && !r.is_deleted).map(([,r])=>r);
+  if (leases.some(c=>c.status === "active")) return "尚有在租合同，请先结清退租，再移入回收站。";
+  if (leases.some(c=>depositSummary(db,c.uuid).balance !== 0))
+    return "尚有未结清押金，请先核对押金管理中的实际收退记录。";
+  return "";
+}
+export function restoreRows(db, kind, uuid) {
+  const rows = linkedRecords(db,kind,uuid), root=rows[0][1];
+  check(inTrash(kind,root), "仅可恢复回收站记录");
+  return rows.filter(([,r],i)=>i===0 || (root.trash_group && r.is_deleted && r.trash_group===root.trash_group));
+}
+export function trashChanges(db,kind,uuid,mode,group) {
+  const rows=linkedRecords(db,kind,uuid), root=rows[0][1];
+  if (mode==="archive") {
+    check(!root.is_deleted,"该记录已在回收站");
+    check(!archiveBlock(db,rows),archiveBlock(db,rows));
+    return rows.filter(([,r])=>!r.is_deleted).map(([k,r])=>[k,{...r,is_deleted:1,trash_group:group}]);
+  }
+  check(mode==="restore","无效操作");
+  return restoreRows(db,kind,uuid).map(([k,r])=>{
+    const {trash_group,...rest}=r;
+    return [k,{...rest,is_deleted:0,...(k==="contracts"&&r.status==="closed"?{restored_from_trash:true}:{})}];
+  });
+}
 export function propertyStats(db, today, houseId = "") {
   check(validDate(today));
   const houses = live(db, "houses").filter(
@@ -112,6 +160,8 @@ export function validate(db) {
           [0, 1].includes(r.is_deleted),
       );
       ids[k].add(r.uuid);
+      if (r.trash_group !== undefined)
+        check(r.is_deleted === 1 && /^[a-f0-9-]{36}$/.test(r.trash_group), "回收分组标记无效");
       for (const [field, v] of Object.entries(r)) {
         if (field.endsWith("_cents"))
           check(
