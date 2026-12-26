@@ -606,6 +606,7 @@ async function act(a, id) {
   const db = state.db;
   switch (a) {
     case "tab":
+      window.scrollTo(0,0);
       page = +id;
       focusContract = "";
       return render();
@@ -626,6 +627,7 @@ async function act(a, id) {
       return dueDialog();
     case "focus":
       modal.close();
+      window.scrollTo(0,0);
       focusContract = id;
       page = 1;
       return render();

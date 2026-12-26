@@ -26,18 +26,32 @@ public class Main extends Activity {
   db=openOrCreateDatabase("house.db",MODE_PRIVATE,null);
   db.execSQL("CREATE TABLE IF NOT EXISTS partitions(account_id TEXT,workspace_id TEXT,kind TEXT,body TEXT,PRIMARY KEY(account_id,workspace_id,kind))");
   WebView web=new WebView(this);
-  setContentView(web);
-  web.setOnApplyWindowInsetsListener((view,insets)->{
-   if(Build.VERSION.SDK_INT>=30){
-    android.graphics.Insets bars=insets.getInsets(
+  // Size the browser viewport itself. WebView content can draw through
+  // its own padding, including fixed-position web elements and dialogs.
+  android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+  frame.setBackgroundColor(0xfff5f7fa);
+  frame.addView(web, new android.widget.FrameLayout.LayoutParams(-1,-1));
+  if(Build.VERSION.SDK_INT>=30){
+   getWindow().setDecorFitsSystemWindows(false);
+   getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+   getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+   frame.setOnApplyWindowInsetsListener((view,insets)->{
+    android.graphics.Insets safe=insets.getInsetsIgnoringVisibility(
       WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-    view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
-   }else{
-    view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
-      insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-   }
-   return insets;
-  });
+    int keyboard=insets.getInsets(WindowInsets.Type.ime()).bottom;
+    view.setPadding(safe.left,safe.top,safe.right,Math.max(safe.bottom,keyboard));
+    return WindowInsets.CONSUMED;
+   });
+  }
+  // On API 26–29 leave fitting and adjustResize to the window decor.
+  setContentView(frame);
+  if(Build.VERSION.SDK_INT>=30){
+   android.view.WindowInsetsController controller=getWindow().getInsetsController();
+   int light=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+     android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+   if(controller!=null) controller.setSystemBarsAppearance(light,light);
+   frame.requestApplyInsets();
+  }
   web.getSettings().setJavaScriptEnabled(true);
   web.getSettings().setDomStorageEnabled(true);
   web.getSettings().setAllowFileAccess(false);

@@ -44,6 +44,51 @@ try {
       .first()
       .waitFor();
   await p.goto("http://127.0.0.1:" + port);
+  async function checkLayout(label) {
+    for(const [width,height] of [[320,568],[360,740],[390,844],[430,900],[740,360],[360,330]]){
+      await p.setViewportSize({width,height});
+      const problems=await p.evaluate(()=>{
+        const root=document.documentElement;
+        root.style.setProperty("--top","38px");
+        root.style.setProperty("--bottom","22px");
+        root.style.setProperty("--side",innerWidth>600?"32px":"0px");
+        const errors=[];
+        const box=el=>el.getBoundingClientRect();
+        if(root.scrollWidth>innerWidth+1)errors.push("page overflow");
+        const d=document.querySelector("dialog[open]");
+        if(d){
+          const form=d.querySelector("form");
+          if(box(d).top<37||box(d).bottom>innerHeight-21)errors.push("dialog unsafe");
+          if(form.scrollWidth>form.clientWidth+1)errors.push("form overflow");
+          if(form.clientHeight<50)errors.push("not enough room to scroll");
+          const footer=d.querySelector("footer");
+          if(footer && (box(footer).top<box(form).bottom-1||box(footer).bottom>box(d).bottom+1))errors.push("footer overlap");
+        } else {
+          const h=document.querySelector("header")||document.querySelector(".login .brand");
+          if(!h||box(h).top+scrollY<38)errors.push("heading unsafe");
+          const nav=document.querySelector("nav");
+          if(nav&&box(nav.querySelector("button")).bottom>innerHeight-21)errors.push("nav unsafe");
+          for(const group of document.querySelectorAll(".headerTools,.leaseTools,.chips,.leaseCard article>div:last-child,.houseCards article>div:last-child,nav")){
+            const buttons=[...group.querySelectorAll("button")];
+            for(const [i,button] of buttons.entries()){
+              const a=box(button);
+              if(a.left<0||a.right>innerWidth+1)errors.push("button outside "+button.innerText);
+              for(const other of buttons.slice(i+1)){
+                const b=box(other);
+                if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)errors.push("buttons overlap");
+              }
+            }
+          }
+        }
+        return errors;
+      });
+      assert.deepEqual(problems,[],label+" "+width+"x"+height+" "+problems.join(","));
+    }
+    await p.evaluate(()=>["--top","--bottom","--side"].forEach(k=>document.documentElement.style.removeProperty(k)));
+    await p.setViewportSize({width:390,height:844});
+  }
+  await p.getByRole("heading",{name:"邮箱登录"}).waitFor();
+  await checkLayout("login");
   const health=await p.request.get("http://127.0.0.1:"+port+"/api/health");
   assert.equal(health.status(),200);
   assert.deepEqual(await health.json(),{ok:true});
@@ -116,6 +161,7 @@ try {
     const body = r.postData() || "";
     if (body.includes(secret) || body.includes(accountNo)) leaks.push(r.url());
   });
+  await checkLayout("house form");
   const houseDialog = p.locator("dialog.houseDialog");
   for (const label of ["水费", "电费", "燃气"]) {
     await p.getByLabel(label + "账号").fill(accountNo + label);
@@ -175,6 +221,7 @@ try {
     await lease.getByRole("radio", { name: cycle, exact: true }).check();
     assert.equal(await amount.innerText(), "¥ " + expected);
   }
+  await checkLayout("lease form");
   const start = lease.locator("[name=start_date]"),
     end = lease.locator("[name=end_date]");
   const original = await start.inputValue();
@@ -190,6 +237,7 @@ try {
   await click("保存");
   // Editing an unpaid contract updates its fields and survives reopening.
   await click("收租");
+  await checkLayout("leases");
   await click("编辑");
   await p.getByRole("heading", { name: "编辑合同" }).waitFor();
   await fill("name", "更正租客");
@@ -209,6 +257,7 @@ try {
   await click("保存修改");
   await click("首页");
   const due = p.locator('button[data-a="due"]');
+  await checkLayout("home");
   await due.waitFor();
   assert.equal(await due.count(), 1);
   assert.equal(await p.locator("main .alert[data-a=focus]").count(), 0);
@@ -218,6 +267,7 @@ try {
   assert.doesNotMatch(await p.locator("dialog").innerText(), /应收|到期/);
   await click("关闭");
   await click("设置");
+  await checkLayout("settings");
   const openAlarm = async () => {
     await p
       .locator(".settingList article")
@@ -227,6 +277,7 @@ try {
     await p.getByRole("heading", { name: "闹钟", exact: true }).waitFor();
   };
   await openAlarm();
+  await checkLayout("alarm");
   const enabled = p.locator("[name=enabled]"),
     clock = p.locator("[name=alarmTime]"),
     rentDays = p.locator("[name=rentDays]"),
@@ -308,6 +359,7 @@ try {
 
   // Deposit receipt is separate from the rent record, including offline.
   await click("打开押金管理");
+  await checkLayout("deposits");
   await click("押金详情");
   await click("收取押金");
   await fill("amount","500");
@@ -341,7 +393,9 @@ try {
   assert.deepEqual(leaks, []);
   await click("维修");
   assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+  await checkLayout("repairs");
   await click("添加维修");
+  await checkLayout("repair form");
   await fill("item", "门锁");
   await fill("cost", "33.01");
   await click("保存");
@@ -351,6 +405,7 @@ try {
   const reports = p.locator("[data-a=reports]");
   await reports.click();
   const report = p.locator("dialog[open] .reportBody");
+  await checkLayout("report");
   await report.getByText("本月实收租金").waitFor();
   assert.match(await report.innerText(), /3,200\.12/);
   assert.equal(await report.locator(".reportBar").count(), 6);
@@ -577,6 +632,7 @@ try {
   await trashHouse();await click("移入回收站");await click("确认整体移入回收站");
   await idle();
   await openTrash();
+  await checkLayout("trash");
   await trashRow().getByRole("button",{name:"恢复",exact:true}).click();
   await p.getByRole("heading",{name:"整体恢复资料",exact:true}).waitFor();
   await click("确认整体恢复");
@@ -586,6 +642,7 @@ try {
   await openTrash();
   await trashRow().getByRole("button",{name:"删除",exact:true}).click();
   await p.getByRole("heading",{name:"永久删除",exact:true}).waitFor();
+  await checkLayout("purge");
   await fill("confirm","错误");await click("确认永久删除");
   await p.getByText("请输入“永久删除”确认",{exact:true}).waitFor();
   await fill("confirm","永久删除");await click("确认永久删除");

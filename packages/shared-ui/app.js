@@ -75,6 +75,7 @@ function showError(e) {
 }
 function statusText() {
   const el = document.querySelector("#status");
+  if (el && state) el.dataset.sync = busy || state.queue.length ? "pending" : warning ? "error" : "ok";
   if (el && state)
     el.textContent = busy
       ? "同步中…"
@@ -87,7 +88,7 @@ function authView(register = false) {
   const draft = sessionStorage.getItem("draft") || "";
   if (!draft.includes("@")) sessionStorage.removeItem("draft");
   main.innerHTML = `<section class="login"><div class="brand">${icon(4)} 房管家</div>
- <div class="hero"><h1>${register ? "注册房管家" : "管理我的房源"}</h1><p>房屋档案 · 租金流水 · 到期提醒</p>${city()}</div>
+ 
  <form id="auth" data-register="${register}" data-migrate="${migrate}" data-reset="${reset}"><h2>${reset ? "重置密码" : migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
  ${migrate ? "<small>验证后保留原有房源和记录，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
  <label>邮箱地址<input name="account" type="email" autocomplete="username" required maxlength="150" placeholder="请输入邮箱地址" value="${esc(draft.includes("@") ? draft : "")}"></label>
@@ -99,8 +100,8 @@ function authView(register = false) {
  ${button("sendCode", "发送验证码")}</div></div>
  ${migrate || reset ? "" : '<small id="trustHint">验证成功后，此设备再次登录免验证码</small>'}
  <button class="primary">${reset ? "确认重置密码" : migrate ? "确认迁移" : register ? "注册并登录" : "登录"}</button>
- ${button(register || migrate || reset ? "login" : "register", register || migrate || reset ? "返回登录" : "注册新账号")}
- ${!register && !migrate && !reset ? button("resetPassword", "忘记密码？") : ""}</form></section>`;
+ <div class="authLinks">${button(register || migrate || reset ? "login" : "register", register || migrate || reset ? "返回登录" : "注册新账号")}
+ ${!register && !migrate && !reset ? button("resetPassword", "忘记密码？") : ""}</div></form></section>`;
   updateSendButton();
   updateTrust().catch(showError);
 }
@@ -123,9 +124,9 @@ function render() {
   if (!session) return authView();
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
-  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","settingsPage"][page]}"><header><div class="brand">${icon(4)} 房管家</div><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
+  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","settingsPage"][page]}"><header><h1>${["资产总览","合同与收租","维修支出","设置"][page]}</h1><div class="headerTools"><button id="status" data-a="sync"></button>${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
- <div class="pageHeading"><h1>${["资产总览", "合同与收租", "维修支出", "设置"][page]}</h1><button id="status" data-a="sync"></button></div>
+
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, settings][page]()}
@@ -220,8 +221,8 @@ function home() {
   return `<section class="hero">${city()}<div class="row heroTop">在租月租金（元）${button("reports", "数据统计", "", "reportLink")}</div><strong>¥ ${yuan(sum(cs, "rent_cents"))}</strong><div class="stats">${["总房源", "已租", "空置", "空置率"].map((t, i) => `<span>${t}<b>${[hs.length, cs.length, hs.length - cs.length, vacancyRate(hs.length - cs.length, hs.length)][i]}</b></span>`).join("")}</div></section>
  ${alerts.length ? button("due", dueSummary(alerts, today), "", "alert dueLink") : ""}
  ${group("房源管理", primary("house", "＋ 新增房源"))}
- <input id="search" type="search" placeholder="搜索房源名称或地址" value="${esc(query)}">
- <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div><div id="houses" class="houseCards">${houseList()}</div>`;
+ <div class="houseTools"><input id="search" type="search" aria-label="搜索房源名称或地址" placeholder="搜索房源或地址" value="${esc(query)}">
+ <div class="chips">${["", "已租", "空置"].map((t) => button("filter", t || "全部", t, t === filter ? "selected" : "")).join("")}</div></div><div id="houses" class="houseCards">${houseList()}</div>`;
 }
 function vacancyRate(count, total) {
   return total
@@ -352,9 +353,10 @@ function rents() {
     group(
       focusContract ? "合同详情" : "租赁合同",
       focusContract
-        ? button("focus", "全部合同")
-        : primary("contract", "＋ 新签合同"),
+        ? '<div class="leaseTools">'+button("depositManager","打开押金管理")+button("focus", "全部合同")+'</div>'
+        : '<div class="leaseTools">'+button("depositManager","打开押金管理")+primary("contract", "＋ 新签合同")+'</div>',
     ) +
+
     (cs.map((c) =>
       '<div class="leaseCard">' +
       row(
@@ -374,7 +376,7 @@ function rents() {
             "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
             '</div></details>').join("")
       : "") +
-    row("押金管理","独立登记实收与退还",button("depositManager","打开押金管理")) +
+
     group("历史记录") +
     (payments.length ? (() => {
       const recordCard = (r) => {
@@ -423,12 +425,12 @@ function repairs() {
       [["", "全部房源"], ...houseOptions()],
       repairHouse,
     ) +
-    `<section class="card">累计维修 ¥ ${yuan(sum(list, "cost_cents"))} · 房东承担 ¥ ${yuan(
+    `<section class="card"><div class="repairTotals"><span>累计维修<b>¥ ${yuan(sum(list, "cost_cents"))}</b></span><span>房东承担<b>¥ ${yuan(
       sum(
         list.filter((r) => r.payer === "房东"),
         "cost_cents",
       ),
-    )}<h3>近 6 个月</h3><div class="chart">${months.map((m, i) => `<div>${yuan(total[i])}<meter min="0" max="${Math.max(1, ...total)}" value="${total[i]}"></meter>${m.slice(5)} 月</div>`).join("")}</div></section>` +
+    )}</b></span></div><h3>近 6 个月</h3><div class="chart">${months.map((m, i) => `<div>${yuan(total[i])}<meter min="0" max="${Math.max(1, ...total)}" value="${total[i]}"></meter>${m.slice(5)} 月</div>`).join("")}</div></section>` +
     group("维修明细", primary("repair", "添加维修")) +
     (list
       .map((r) =>
@@ -627,7 +629,9 @@ function dialog(title, body, submit, label = "保存") {
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   modal.innerHTML =
     group(title, button("dismiss", label === "确定收租" || title === "永久删除" ? "取消" : "关闭")) +
-    `<form>${body}<div class="error"></div>${submit ? '<button class="primary">' + label + "</button>" : ""}</form>`;
+    `<form id="dialogBody">${body}<div class="error"></div></form>` +
+    (submit ? '<footer><button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
+  modal.classList.toggle("destructive", ["永久删除","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
   const errorNode = formNode.querySelector(".error");
   errorNode.setAttribute("role", "alert");
@@ -636,22 +640,22 @@ function dialog(title, body, submit, label = "保存") {
   formNode.onsubmit = async (e) => {
     e.preventDefault();
     if (!submit) return;
-    const btn =
-      e.target.querySelector("[type=submit]") ||
-      e.target.querySelector("button:not([type])");
+    const btn = modal.querySelector("footer button");
     if (btn) btn.disabled = true;
     try {
       check(openedAt === state.cursor, "同步版本已更新，请关闭后重新打开");
       await submit(Object.fromEntries(new FormData(e.target)));
     } catch (err) {
       showError(err);
+      if(errorNode.isConnected) errorNode.scrollIntoView({block:"nearest"});
       if (btn && modal.open) { btn.disabled = true; btn.dataset.blocked = "true"; }
     } finally {
       if (btn && btn.dataset.blocked !== "true") btn.disabled = false;
     }
   };
-  formNode.addEventListener("input", () => { const btn = formNode.querySelector("button.primary"); if (btn?.dataset.blocked === "true") { btn.disabled = false; delete btn.dataset.blocked; } });
+  formNode.addEventListener("input", () => { const btn = modal.querySelector("footer button"); if (btn?.dataset.blocked === "true") { btn.disabled = false; delete btn.dataset.blocked; } });
   modal.showModal();
+  formNode.scrollTop = 0;
 }
 const utilityTypes = [
   ["water", "水费"],
