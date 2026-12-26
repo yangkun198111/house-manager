@@ -1,6 +1,9 @@
 name: Production API health monitor
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/staged-production-20261226, android/apk-cloud-v2]
+    paths: ['.github/workflows/production-health.yml']
   schedule:
     - cron: '17,47 * * * *'
 permissions:

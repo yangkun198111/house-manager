@@ -19,7 +19,17 @@ concurrency:
   group: house-manager-oppo-real-device
   cancel-in-progress: false
 jobs:
+  api-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify new cloud schema before installing the APK
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 --retry 2 https://house-manager-v2-api.leechen317.workers.dev/api/health > /tmp/house-health.json
+          jq -e '.ok == true' /tmp/house-health.json >/dev/null
   verify-phone:
+    needs: api-health
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 10
     outputs:
@@ -172,18 +182,13 @@ jobs:
           $appPid = ((& $adb -s $serial shell pidof -s cn.house.manager) -join '').Trim()
           if ($appPid -notmatch '^\d+$') { throw 'House Manager did not stay alive after launch' }
           "App PID: $appPid" | Out-File -Encoding utf8 -Append (Join-Path $env:EVIDENCE_DIR 'launch.txt')
-          & $adb -s $serial logcat -d "--pid=$appPid" -s AndroidRuntime:E | Out-File -Encoding utf8 (Join-Path $env:EVIDENCE_DIR 'logcat.txt')
+          $crash = @(& $adb -s $serial logcat -d "--pid=$appPid" -s AndroidRuntime:E | Select-String 'FATAL EXCEPTION')
+          "AndroidRuntime fatal exception count: $($crash.Count)" | Out-File -Encoding utf8 (Join-Path $env:EVIDENCE_DIR 'crash-count.txt')
+          if ($crash.Count -ne 0) { throw 'Application fatal exception detected' }
           $foreground = & $adb -s $serial shell dumpsys activity activities | Select-String 'mResumedActivity|topResumedActivity'
-          if (-not ($foreground -match 'cn\.house\.manager/')) { throw 'House Manager is not the foreground app; screenshot skipped' }
-          $remote = '/sdcard/house-manager-test-' + $env:GITHUB_RUN_ID + '.png'
-          try {
-            & $adb -s $serial shell screencap -p $remote
-            if ($LASTEXITCODE -ne 0) { throw 'App screenshot capture failed' }
-            & $adb -s $serial pull $remote (Join-Path $env:EVIDENCE_DIR 'screenshot.png')
-            if ($LASTEXITCODE -ne 0) { throw 'App screenshot download failed' }
-          } finally {
-            & $adb -s $serial shell rm -f $remote
-          }
+          if (-not ($foreground -match 'cn\.house\.manager/')) { throw 'House Manager is not the foreground app' }
+          # The user's installed app may already show real tenant or property
+          # information. Do not take screenshots or upload raw application logs.
           & $adb -s $serial shell dumpsys package cn.house.manager | Select-String 'versionCode=|versionName=|targetSdk=' | Out-File -Encoding utf8 (Join-Path $env:EVIDENCE_DIR 'package-info.txt')
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify installed app version' }
           Write-Host 'OPPO real-device install, launch, foreground and process checks passed'
