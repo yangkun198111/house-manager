@@ -83,21 +83,24 @@ function statusText() {
 }
 function authView(register = false) {
   const migrate = !register && location.hash === "#migrate-email";
+  const reset = !register && location.hash === "#reset-password";
   const draft = sessionStorage.getItem("draft") || "";
   if (!draft.includes("@")) sessionStorage.removeItem("draft");
   main.innerHTML = `<section class="login"><div class="brand">${icon(4)} 房管家</div>
  <div class="hero"><h1>${register ? "注册房管家" : "管理我的房源"}</h1><p>房屋档案 · 租金流水 · 到期提醒</p>${city()}</div>
- <form id="auth" data-register="${register}" data-migrate="${migrate}"><h2>${migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
+ <form id="auth" data-register="${register}" data-migrate="${migrate}" data-reset="${reset}"><h2>${reset ? "重置密码" : migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
  ${migrate ? "<small>验证后保留原有房源和记录，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
  <label>邮箱地址<input name="account" type="email" autocomplete="username" required maxlength="150" placeholder="请输入邮箱地址" value="${esc(draft.includes("@") ? draft : "")}"></label>
- ${input("password", "密码（至少 8 位）", "", "password")}
+ ${input("password", reset ? "新密码（至少 8 位）" : "密码（至少 8 位）", "", "password")}
+ ${reset ? input("confirmPassword", "确认新密码", "", "password") : ""}
  ${register ? input("code", "注册邀请码（非共享确认码，选填）", "", "text", false) : ""}
  <div id="otpFields"><label for="otp">邮箱验证码</label>
  <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
  ${button("sendCode", "发送验证码")}</div></div>
- ${migrate ? "" : '<small id="trustHint">验证成功后，此设备再次登录免验证码</small>'}
- <button class="primary">${migrate ? "确认迁移" : register ? "注册并登录" : "登录"}</button>
- ${button(register || migrate ? "login" : "register", register || migrate ? "返回登录" : "注册新账号")}</form></section>`;
+ ${migrate || reset ? "" : '<small id="trustHint">验证成功后，此设备再次登录免验证码</small>'}
+ <button class="primary">${reset ? "确认重置密码" : migrate ? "确认迁移" : register ? "注册并登录" : "登录"}</button>
+ ${button(register || migrate || reset ? "login" : "register", register || migrate || reset ? "返回登录" : "注册新账号")}
+ ${!register && !migrate && !reset ? button("resetPassword", "忘记密码？") : ""}</form></section>`;
   updateSendButton();
   updateTrust().catch(showError);
 }

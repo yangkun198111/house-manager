@@ -21,10 +21,10 @@ export async function digest(env, values) {
     v.toString(16).padStart(2, "0"),
   ).join("");
 }
-export async function sendCode(env, sql, account, address, purpose, ip) {
+export async function sendCode(env, sql, account, address, purpose, ip, deliverCode = true) {
   if (
     !validEmail(address) ||
-    !["login", "register", "migrate"].includes(purpose)
+    !["login", "register", "migrate", "reset"].includes(purpose)
   )
     fail(400, "请填写有效邮箱");
   if (!configured(env)) fail(503, "邮件验证码服务尚未配置");
@@ -57,9 +57,14 @@ export async function sendCode(env, sql, account, address, purpose, ip) {
     now - 3600000,
   ).first();
   if (!reservation) fail(429, "发送过于频繁，请稍后再试");
+  const accepted = { sent: true, retry_after: 60, expires_in: 300 };
+  // Reserve the same quota even for an unknown password-reset address.
+  // Return the same response without sending mail or creating a valid proof.
+  if (!deliverCode) return accepted;
   try {
     await deliver(env, address, purpose, code);
   } catch {
+    if (purpose === "reset") return accepted;
     fail(502, "验证码发送失败，请稍后重试或联系管理员");
   }
   // Only the latest successfully accepted request for this address remains valid.
@@ -71,7 +76,7 @@ export async function sendCode(env, sql, account, address, purpose, ip) {
     ),
     sql("UPDATE otp_requests SET proof=? WHERE id=?", proof, id),
   ]);
-  return { sent: true, retry_after: 60, expires_in: 300 };
+  return accepted;
 }
 export async function verifyCode(env, sql, account, address, purpose, code) {
   if (!code) fail(400, "请刷新登录或注册页面，发送并填写邮箱验证码");

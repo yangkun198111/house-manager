@@ -543,6 +543,33 @@ try {
   await idle();
   assert.equal(await p.evaluate(() => state.db.houses.length),countBefore+81);
   assert.equal(await p.evaluate(() => state.queue.length),0);
+  // Verify the reset UI in its own context. Server-side email, OTP and
+  // session revocation are tested without real delivery in core.test.js.
+  const resetPage = await browser.newPage({viewport:{width:390,height:844}});
+  const resetPayloads = [];
+  await resetPage.route("**/api/reset-password-code", async route => {
+    resetPayloads.push(route.request().postDataJSON());
+    await route.fulfill({json:{sent:true,retry_after:60,expires_in:300}});
+  });
+  await resetPage.route("**/api/reset-password", async route => {
+    resetPayloads.push(route.request().postDataJSON());
+    await route.fulfill({json:{reset:true}});
+  });
+  await resetPage.goto("http://127.0.0.1:"+port);
+  await resetPage.getByRole("button",{name:"忘记密码？",exact:true}).click();
+  await resetPage.getByRole("heading",{name:"重置密码",exact:true}).waitFor();
+  await resetPage.locator("[name=account]").fill("reset-ui@example.org");
+  await resetPage.getByRole("button",{name:"发送验证码",exact:true}).click();
+  await resetPage.getByText(/秒后重发/).waitFor();
+  await resetPage.locator("[name=password]").fill("new-test-password");
+  await resetPage.locator("[name=confirmPassword]").fill("new-test-password");
+  await resetPage.locator("[name=otp]").fill("123456");
+  await resetPage.getByRole("button",{name:"确认重置密码",exact:true}).click();
+  await resetPage.getByRole("heading",{name:"邮箱登录",exact:true}).waitFor();
+  assert.equal(resetPayloads.length,2);
+  assert.equal(resetPayloads[0].password,undefined);
+  assert.deepEqual(resetPayloads[1],{account:"reset-ui@example.org",password:"new-test-password",otp:"123456"});
+  await resetPage.close();
   console.log("Browser smoke passed");
 } finally {
   server.kill();

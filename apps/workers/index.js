@@ -1,6 +1,6 @@
 import { invite, inbox, respond } from "./invites.js";
 import { validEmail } from "./delivery.js";
-import { sendCode, verifyCode } from "./otp.js";
+import { sendCode, verifyCode, digest } from "./otp.js";
 import {
   types,
   apply,
@@ -185,6 +185,31 @@ async function route(request, env) {
       request.headers.get("CF-Connecting-IP") || "local",
     );
   }
+  // Password recovery is a separate purpose and cannot use a login,
+  // registration or invitation code. Existing login mail is unchanged.
+  if (path === "/api/reset-password-code" || path === "/api/reset-password") {
+    requireThat(validEmail(account), 400, "请填写有效邮箱");
+    const user = await sql("SELECT * FROM users WHERE account=? AND status=1", account).first();
+    if (path.endsWith("-code")) {
+      return sendCode(env, sql, account, account, "reset",
+        request.headers.get("CF-Connecting-IP") || "local", !!user);
+    }
+    requireThat(typeof b.password === "string" && b.password.length >= 8 && b.password.length <= 128,
+      400, "请输入 8–128 位新密码");
+    await verifyCode(env, sql, account, account, "reset", b.otp);
+    requireThat(user, 400, "验证码错误或已失效，请重新获取或核对后输入");
+    const salt = id(), passwordHash = await derive(b.password, salt);
+    const target = await digest(env, ["destination", account]);
+    await env.DB.batch([
+      guard("EXISTS(SELECT 1 FROM users WHERE id=? AND status=1 AND password_hash=?)", user.id, user.password_hash),
+      clear,
+      sql("UPDATE users SET salt=?,password_hash=? WHERE id=?", salt, passwordHash, user.id),
+      sql("DELETE FROM sessions WHERE user_id=?", user.id),
+      sql("DELETE FROM trusted_devices WHERE user_id=?", user.id),
+      sql("UPDATE otp_requests SET proof=NULL WHERE target=?", target)
+    ]);
+    return { reset: true };
+  }
   const access = await hash(
     request.headers.get("Authorization")?.replace(/^Bearer /, "") || "",
   );
@@ -273,6 +298,8 @@ async function route(request, env) {
         );
       } else {
         uid = user.id;
+        // Close the race between a successful password check and password reset.
+        steps.push(guard("EXISTS(SELECT 1 FROM users WHERE id=? AND status=1 AND password_hash=?)", uid, user.password_hash), clear);
       }
     }
     let device_token;

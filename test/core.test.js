@@ -776,3 +776,32 @@ test("分批恢复含已删除父记录的完整备份，并保留正常关联",
   assert.equal(plan.db.contracts[0].is_deleted,1);
   assert.ok(plan.batches.length>1);
 });
+
+test("忘记密码：独立验证码、错误校验、撤销旧会话和设备、保留账本", async () => {
+  const {call, issue, messages, DB, sync} = fixture();
+  const account="reset@example.org", password="dummy-password", fresh="new-password-123";
+  const a=await call("register",{account,password,otp:await issue(account),trust_device:true});
+  a.workspace_id=a.books[0].id;
+  await sync(a,[["houses",house]]);
+  DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
+  const unknown=await call("reset-password-code",{account:"unknown@example.org"});
+  assert.equal(messages.length,1);
+  const known=await call("reset-password-code",{account});
+  assert.deepEqual(known,unknown);
+  assert.equal(messages.at(-1).purpose,"reset");
+  const otp=messages.at(-1).code;
+  await call("login",{account,password,otp}, "",400);
+  await call("reset-password",{account,password:fresh,otp:otp==="000000"?"111111":"000000"},"",400);
+  assert.deepEqual(await call("reset-password",{account,password:fresh,otp}),{reset:true});
+  await call("reset-password",{account,password:fresh,otp},"",400);
+  await call("profile",{},a.access_token,401);
+  await call("refresh",{refresh_token:a.refresh_token},"",401);
+  await call("login",{account,password,device_token:a.device_token},"",401);
+  await call("login",{account,password:fresh,device_token:a.device_token},"",428);
+  DB.db.exec("UPDATE otp_requests SET created_at=created_at-61000");
+  await call("send-code",{account,password:fresh,purpose:"login"});
+  const b=await call("login",{account,password:fresh,otp:messages.at(-1).code});
+  assert.equal(b.account_id,a.account_id);
+  assert.equal(b.books[0].id,a.workspace_id);
+  assert.equal((await sync({...b,workspace_id:a.workspace_id})).db.houses[0].uuid,house.uuid);
+});

@@ -183,7 +183,8 @@ async function updateTrust() {
   if (
     !form ||
     form.dataset.register === "true" ||
-    form.dataset.migrate === "true"
+    form.dataset.migrate === "true" ||
+    form.dataset.reset === "true"
   )
     return;
   const { account, otp } = form.elements,
@@ -272,15 +273,16 @@ async function requestCode() {
   const btn = form.querySelector("[data-a=sendCode]");
   if (btn.disabled || !form.elements.account.reportValidity()) return;
   const migrate = form.dataset.migrate === "true";
+  const reset = form.dataset.reset === "true";
   if (migrate && !form.elements.legacy.reportValidity()) return;
-  const purpose = form.dataset.register === "true" ? "register" : "login";
+  const purpose = reset ? "reset" : form.dataset.register === "true" ? "register" : "login";
   btn.disabled = true;
   form.elements.otp.value = "";
   btn.dataset.pending = "1";
   btn.textContent = "发送中…";
   try {
     const result = await post(
-      migrate ? "migrate-email-code" : "send-code",
+      reset ? "reset-password-code" : migrate ? "migrate-email-code" : "send-code",
       {
         account,
         purpose,
@@ -297,7 +299,7 @@ async function requestCode() {
       form.elements.account.value.trim().toLowerCase() === account
     ) {
       form.elements.otp.focus();
-      notify("验证邮件已发送，5 分钟内有效");
+      notify(reset ? "若邮箱已注册，重置邮件将发送，5 分钟内有效" : "验证邮件已发送，5 分钟内有效");
     }
   } catch (e) {
     if (form.isConnected)
@@ -442,8 +444,14 @@ function renameProfile(origin) {
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();
+  if (a === "resetPassword") {
+    const email = document.querySelector("#auth [name=account]")?.value || "";
+    if (email.includes("@")) sessionStorage.setItem("draft", email);
+    location.hash = "#reset-password";
+    return authView();
+  }
   if (a === "login" || a === "register") {
-    if (location.hash === "#migrate-email") location.hash = "";
+    if (["#migrate-email", "#reset-password"].includes(location.hash)) location.hash = "";
     return authView(a === "register");
   }
   if (!session) return;
@@ -710,6 +718,16 @@ document.addEventListener("submit", async (e) => {
       location.hash = "";
       authView();
       notify("迁移成功，请使用邮箱登录");
+      return;
+    }
+    if (e.target.dataset.reset === "true") {
+      check(v.password === v.confirmPassword, "两次输入的新密码不一致");
+      await post("reset-password", {account:v.account,password:v.password,otp:v.otp}, false);
+      await storage.remove(await deviceKey(v.account));
+      sessionStorage.setItem("draft", v.account);
+      location.hash = "";
+      authView();
+      notify("密码已重置，其他设备已退出，请重新登录");
       return;
     }
     const key = await deviceKey(v.account);

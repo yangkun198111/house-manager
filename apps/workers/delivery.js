@@ -53,7 +53,7 @@ export function mailContent(purpose, code) {
       ? "注册"
       : purpose === "migrate"
         ? "迁移邮箱"
-        : "登录";
+        : purpose === "reset" ? "重置密码" : "登录";
   return {
     subject: "房管家" + action + "验证码",
     text:
