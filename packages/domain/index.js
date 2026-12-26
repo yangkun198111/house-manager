@@ -4,6 +4,7 @@ export const types = [
   "contracts",
   "rent_records",
   "repairs",
+  "deposit_records",
 ];
 export const empty = () => Object.fromEntries(types.map((k) => [k, []]));
 export function check(ok, msg = "数据无效") {
@@ -31,9 +32,18 @@ export function nextDue(start, from, cycle) {
   d.setUTCDate(Math.min(d.getUTCDate(), new Date(start).getUTCDate()));
   return d.toISOString().slice(0, 10);
 }
-export const live = (db, k) => db[k].filter((r) => !r.is_deleted);
+export const live = (db, k) => (db[k] || []).filter((r) => !r.is_deleted);
 export const active = (db) =>
   live(db, "contracts").filter((c) => c.status === "active");
+export function depositSummary(db, contractId, today = "9999-12-31") {
+  let received=0, refunded=0;
+  for(const row of live(db,"deposit_records")) {
+    if ((contractId && row.contract_id!==contractId) || row.paid_at>today) continue;
+    if(row.kind==="receive")received+=row.amount_cents;
+    else if(row.kind==="refund")refunded+=row.amount_cents;
+  }
+  return {received,refunded,balance:received-refunded};
+}
 export function propertyStats(db, today, houseId = "") {
   check(validDate(today));
   const houses = live(db, "houses").filter(
@@ -78,6 +88,10 @@ export function propertyStats(db, today, houseId = "") {
       "paid_at",
       "amount_cents",
     ),
+    deposit: {
+      receive: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="receive"),"paid_at","amount_cents"),
+      refund: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="refund"),"paid_at","amount_cents"),
+    },
     repair: totals(
       live(db, "repairs").filter((r) => ids.has(r.house_id)),
       "repair_date",
@@ -124,6 +138,9 @@ export function validate(db) {
             r.rent_cents > 0,
           "合同日期或租金错误",
         );
+      if (k === "deposit_records")
+        check(["receive","refund"].includes(r.kind) && validDate(r.paid_at) &&
+          Number.isSafeInteger(r.amount_cents) && r.amount_cents>0,"押金流水金额或类型无效");
       if (k === "rent_records")
         check(
           validDate(r.period_start) &&
@@ -142,6 +159,7 @@ export function validate(db) {
     ["contracts", "house_id", "houses"],
     ["contracts", "tenant_id", "tenants"],
     ["rent_records", "contract_id", "contracts"],
+    ["deposit_records", "contract_id", "contracts"],
     ["repairs", "house_id", "houses"],
   ]) {
     const available = new Set(live(db, target).map((r) => r.uuid));
@@ -151,6 +169,18 @@ export function validate(db) {
         "存在关联记录，请先处理关联单据",
       );
   }
+  for (const c of live(db,"contracts")) {
+    const movements=live(db,"deposit_records").filter(r=>r.contract_id===c.uuid)
+      .sort((a,b)=>a.paid_at.localeCompare(b.paid_at)||Number(a.kind==="refund")-Number(b.kind==="refund"));
+    let received=0, balance=0;
+    for(const m of movements) {
+      if(m.kind==="receive"){received+=m.amount_cents;balance+=m.amount_cents;}
+      else balance-=m.amount_cents;
+      check(received<=c.deposit_cents,"实收押金不能超过合同约定押金");
+      check(balance>=0,"退还押金不能超过截至该日已收押金");
+    }
+  }
+
 }
 export function canCollectRent(c, today) {
   return (

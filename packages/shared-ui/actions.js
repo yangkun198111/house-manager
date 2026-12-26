@@ -30,8 +30,8 @@ async function importData(text) {
 const rightHelp = {
   houses: "新增或修改房屋档案",
   lease: "登记租客并签订新合同",
-  collect: "确认租金入账并更新交租日",
-  checkout: "结清尾款、归档合同并释放房源",
+  collect: "确认租金入账、更新交租日及登记实收押金",
+  checkout: "结清尾款、归档合同、释放房源及登记退还押金",
   repairs: "新增或修改维修记录",
   trash: "删除或恢复有维护权限的房源和维修记录",
   export: "将本物业数据导出为 JSON 或 CSV",
@@ -441,10 +441,53 @@ function renameProfile(origin) {
     "保存昵称",
   );
 }
+function depositManager() {
+  const list=live(state.db,"contracts");
+  const all=depositSummary(state.db);
+  dialog("押金管理",'<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(all.balance)+'</b><div><span>累计实收<br>¥ '+yuan(all.received)+'</span><span>累计退还<br>¥ '+yuan(all.refunded)+'</span></div></section>'+
+    "<small>按实收、实退登记。历史合同如已有押金但尚未登记，需核对实际金额后补录，不自动推算。</small>"+
+    (list.map(c=>{
+      const d=depositSummary(state.db,c.uuid);
+      return row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
+        (c.status==="active"?"在租":"已退租")+" · 约定 ¥ "+yuan(c.deposit_cents)+" · 未退 ¥ "+yuan(d.balance),
+        button("depositDetail","押金详情",c.uuid));
+    }).join("")||blank("暂无合同")));
+}
+function depositDetail(id) {
+  const c=live(state.db,"contracts").find(r=>r.uuid===id);
+  check(c,"合同不存在");
+  const d=depositSummary(state.db,id);
+  const records=live(state.db,"deposit_records").filter(r=>r.contract_id===id).sort((a,b)=>b.paid_at.localeCompare(a.paid_at));
+  dialog("押金详情",
+    '<section class="reportSummary"><span>未退押金</span><b>¥ '+yuan(d.balance)+'</b><div><span>已收<br>¥ '+yuan(d.received)+'</span><span>已退<br>¥ '+yuan(d.refunded)+'</span></div></section>'+
+    '<small>合同约定押金 ¥ '+yuan(c.deposit_cents)+"</small>"+
+    (allowed("collect")&&d.received<c.deposit_cents?button("depositReceive",c.status==="closed"?"补录已收押金":"收取押金",id,"primary"):"")+
+    (allowed("checkout")&&d.balance>0?button("depositRefund","退还押金",id,"primary"):"")+
+    '<h3>押金流水</h3>'+(records.map(r=>row((r.kind==="receive"?"实收押金":"退还押金")+" ¥ "+yuan(r.amount_cents),esc(r.paid_at+" · "+(r.remark||"无备注")))).join("")||blank("暂无押金流水"))+
+    button("depositManager","返回押金管理"));
+}
+function depositEntry(id,kind) {
+  const c=live(state.db,"contracts").find(r=>r.uuid===id);
+  check(c && allowed(kind==="receive"?"collect":"checkout"),"没有此项操作权限");
+  const d=depositSummary(state.db,id);
+  const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
+  check(max>0,"当前无可登记金额");
+  dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):"退还押金",
+    "<small>本次最多 ¥ "+yuan(max)+"，只登记实际发生的金额。</small>"+
+    input("amount","金额（元）",(max/100).toFixed(2),"number")+
+    input("paid_at","发生日期",localDay(),"date")+
+    input("remark","备注（选填）","","text",false),
+    v=>{
+      const amount=cents(v.amount);
+      check(amount>0&&amount<=max,"押金金额超出可登记范围");
+      check(validDate(v.paid_at)&&v.paid_at<=localDay(),"发生日期不能晚于今天");
+      return commit([["deposit_records",{uuid:uid(),contract_id:id,kind,amount_cents:amount,paid_at:v.paid_at,remark:v.remark}]]);
+    },"确认登记");
+}
 function conflictSummary() {
   const data=state.conflict;
   if(!data)return "";
-  const labels={houses:"房源",tenants:"租客",contracts:"合同",rent_records:"租金流水",repairs:"维修"};
+  const labels={houses:"房源",tenants:"租客",contracts:"合同",rent_records:"租金流水",repairs:"维修",deposit_records:"押金流水"};
   const fieldLabels={name:"名称",address:"地址",area:"面积",meter_info:"表号/读数",remark:"备注",
     item:"项目",phone:"电话",id_card:"证件",status:"状态",is_deleted:"删除标记",
     base_rent_cents:"基础月租",rent_cents:"月租",deposit_cents:"押金",cost_cents:"费用",
@@ -486,6 +529,14 @@ async function act(a, id) {
       return render();
     case "reports":
       return reportDialog();
+    case "depositManager":
+      return depositManager();
+    case "depositDetail":
+      return depositDetail(id);
+    case "depositReceive":
+      return depositEntry(id,"receive");
+    case "depositRefund":
+      return depositEntry(id,"refund");
     case "due":
       return dueDialog();
     case "focus":

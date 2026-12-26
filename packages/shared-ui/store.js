@@ -101,6 +101,7 @@ async function switchTo(next, book) {
     const saved = await storage.get(partition(scope));
     if (turn !== epoch) return;
     state = saved || { db: empty(), queue: [], cursor: 0 };
+    if (!state.db.deposit_records) state.db.deposit_records=[];
     await storage.set("session", session);
   } else await storage.remove("session");
   main.inert = false;

@@ -238,6 +238,7 @@ function reportDialog() {
         ["rent", "租金"],
         ["vacancy", "空置率"],
         ["repair", "维修"],
+        ["deposit", "押金"],
       ]
         .map(
           ([key, label]) =>
@@ -279,6 +280,14 @@ function reportDialog() {
             ),
           )
           .join("") || blank("房源已全部出租"));
+      return;
+    }
+    if(mode==="deposit") {
+      const {receive,refund}=stats.deposit;
+      body.innerHTML='<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span></div></section>'+
+        '<small>押金按实际流水独立统计，不计入租金收入。未登记的旧合同押金不自动视为已收。</small>'+
+        '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+'</h3>'+
+        '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+'</h3>';
       return;
     }
     const rent = mode === "rent",
@@ -365,6 +374,7 @@ function rents() {
             "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
             '</div></details>').join("")
       : "") +
+    row("押金管理","独立登记实收与退还",button("depositManager","打开押金管理")) +
     group("历史记录") +
     (payments.length ? (() => {
       const recordCard = (r) => {

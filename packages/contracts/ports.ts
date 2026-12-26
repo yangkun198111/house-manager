@@ -4,7 +4,8 @@ export type Entity =
   | "contracts"
   | "tenants"
   | "repairs"
-  | "rent_records";
+  | "rent_records"
+  | "deposit_records";
 export type Change = [Entity, { uuid: string; [field: string]: unknown }];
 export type Op = Scope & {
   op_id: string;

@@ -4,6 +4,7 @@ import { database } from "../scripts/database.js";
 import worker from "../apps/workers/index.js";
 import {
   propertyStats,
+  depositSummary,
   nextDue,
   canCollectRent,
   cents,
@@ -879,4 +880,41 @@ test("多操作队列顺序重放，遇到重复收租和权限撤销安全暂�
   const changes2=[["houses",{...house,name:"二"}]];
   const two={changes:changes2,base:operationBase(updated,changes2)};
   assert.equal(rebaseOperations(base,[one,two],{role:"owner"},3).db.houses[0].name,"二");
+});
+
+test("独立押金流水部分收取与退还、权限限制、统计和备份兼容", async () => {
+  const {register,sync,call,accept}=fixture();
+  const a=await register("deposit-owner@example.org"), b=await register("deposit-member@example.org");
+  const c={...contract,deposit_cents:50000};
+  await sync(a,[...create.slice(0,2),["contracts",c]]);
+  const receive={uuid:id(),contract_id:c.uuid,kind:"receive",amount_cents:30000,paid_at:"2024-01-31",remark:"首笔"};
+  const refund={uuid:id(),contract_id:c.uuid,kind:"refund",amount_cents:10000,paid_at:"2024-02-01",remark:"部分退还"};
+  const member={account:"deposit-member@example.org",role:"member",status:1,rights:["collect"]};
+  await call(a.workspace_id+"/members",member,a.access_token);
+  await accept(b);
+  const shared={...b,workspace_id:a.workspace_id};
+  await sync(shared,[["deposit_records",receive]],1);
+  await sync(shared,[["deposit_records",refund]],2,403);
+  await sync(a,[["deposit_records",{...receive,uuid:id(),amount_cents:30000}]],2,400);
+  await sync(a,[["deposit_records",{...refund,paid_at:"2024-01-01"}]],2,400);
+  await sync(a,[["deposit_records",{...refund,amount_cents:40000}]],2,400);
+  await sync(a,payment(c,id(),"2024-02-01",123),2);
+  await call(a.workspace_id+"/members",{...member,rights:["checkout"]},a.access_token);
+  await sync(shared,[["deposit_records",refund]],3);
+  const {db}=await sync(a);
+  assert.deepEqual(depositSummary(db,c.uuid),{received:30000,refunded:10000,balance:20000});
+  const report=propertyStats(db,"2024-02-01",house.uuid);
+  assert.equal(report.rent.all,123);
+  assert.equal(report.deposit.receive.all,30000);
+  assert.equal(report.deposit.refund.month,10000);
+  assert.equal(report.vacant.length,1);
+  await call(a.workspace_id+"/purge",{kind:"contracts",uuid:c.uuid,cursor:4},a.access_token,409);
+  for(const csv of [false,true]) {
+    const changes=decodeFile(a,encodeFile(a,db,csv,10));
+    assert.equal(changes.filter(([k])=>k==="deposit_records").length,2);
+  }
+  const legacy={...db};delete legacy.deposit_records;
+  const old=JSON.stringify({schema:1,account_id:a.account_id,workspace_id:a.workspace_id,time:1,db:legacy});
+  assert.equal(decodeFile(a,old).filter(([k])=>k==="deposit_records").length,0);
+  assert.equal(planImport(db,decodeFile(a,old),11).db.deposit_records.length,2);
 });

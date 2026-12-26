@@ -303,6 +303,12 @@ try {
   assert.equal(await p.locator('dialog [name="rent"]').inputValue(), "3200.12");
   await click("关闭");
 
+  // Deposit receipt is separate from the rent record, including offline.
+  await click("打开押金管理");
+  await click("押金详情");
+  await click("收取押金");
+  await fill("amount","500");
+  await click("确认登记");
   await p.context().setOffline(false);
   await idle();
   await p.reload();
@@ -358,6 +364,19 @@ try {
   await click("结清并释放房源");
   await click("待同步 1");
   await idle();
+  await click("打开押金管理");
+  await click("押金详情");
+  await click("退还押金");
+  await fill("amount","200");
+  await click("确认登记");
+  await click("待同步 1");
+  await idle();
+  await click("打开押金管理");
+  await click("押金详情");
+  assert.match(await p.locator("dialog").innerText(),/实收押金 ¥ 500/);
+  assert.match(await p.locator("dialog").innerText(),/退还押金 ¥ 200/);
+  assert.match(await p.locator("dialog .reportSummary").innerText(),/¥ 300/);
+  await click("关闭");
   await click("首页");
   assert.equal(await due.count(), 0);
   await reports.click();
@@ -365,6 +384,11 @@ try {
   await click("空置率");
   await report.getByText("100%", { exact: true }).waitFor();
   await report.getByText("测试房源").waitFor();
+  await p.locator("[data-report=deposit]").click();
+  assert.match(await report.innerText(),/当前未退押金/);
+  assert.match(await report.innerText(),/¥ 300/);
+  assert.match(await report.innerText(),/¥ 500/);
+  assert.match(await report.innerText(),/¥ 200/);
   await click("关闭");
   await click("空置");
   await p.getByText("测试房源", { exact: false }).first().waitFor();

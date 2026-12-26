@@ -16,6 +16,7 @@ export const fields = {
   rent_records:
     "contract_id period_start period_end amount_cents paid_at remark",
   repairs: "house_id repair_date item cost_cents payer remark",
+  deposit_records: "contract_id kind amount_cents paid_at remark",
 };
 export function clean(k, r) {
   check(types.includes(k));
@@ -90,6 +91,8 @@ export function decodeFile(s, text) {
     assertScope(s, file);
     check(file.schema === 1);
     data = file.db;
+    // Version-1 snapshots created before deposits contain no deposit ledger.
+    if (data && !Object.hasOwn(data,"deposit_records")) data.deposit_records=[];
   }
   validate(data);
   return types.flatMap((k) => data[k].map((r) => [k, clean(k, r)]));
@@ -182,6 +185,12 @@ export function mayWrite(book, db, changes) {
     JSON.stringify(clean(k, a)) === JSON.stringify(clean(k, b));
   if (changes.length === 1) {
     const [k, row] = changes[0];
+    if (k==="deposit_records") {
+      const c=db.contracts.find(c=>c.uuid===row.contract_id && !c.is_deleted);
+      return !!c && !row.is_deleted && !db.deposit_records.some(r=>r.uuid===row.uuid) &&
+        (row.kind==="receive" ? can("collect") :
+          row.kind==="refund" && can("checkout"));
+    }
     if (!["houses", "repairs"].includes(k) || !can(k)) return false;
     const prev = db[k].find((r) => r.uuid === row.uuid);
     if ((prev?.is_deleted ?? 0) !== row.is_deleted)

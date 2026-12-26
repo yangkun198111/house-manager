@@ -472,9 +472,10 @@ async function route(request, env) {
     const dependents = {
       houses: [["contracts","house_id"],["repairs","house_id"]],
       tenants: [["contracts","tenant_id"]],
-      contracts: [["rent_records","contract_id"]],
+      contracts: [["rent_records","contract_id"],["deposit_records","contract_id"]],
       rent_records: [],
-      repairs: []
+      repairs: [],
+      deposit_records: []
     };
     for (const [table, field] of dependents[kind]) {
       const linked = await sql("SELECT uuid FROM " + table + " WHERE workspace_id=? AND " + field + "=? LIMIT 1", w, key).first();
@@ -763,6 +764,7 @@ export default {
         ["houses", "contracts", "house_id"],
         ["houses", "repairs", "house_id"],
         ["contracts", "rent_records", "contract_id"],
+        ["contracts", "deposit_records", "contract_id"],
         ["tenants", "contracts", "tenant_id"],
       ]) {
         if (k === parent)
