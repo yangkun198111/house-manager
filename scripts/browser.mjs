@@ -647,7 +647,7 @@ try {
   assert.deepEqual(await panel.locator("button").allTextContents(),["取消","确定"]);
   await click("取消");
   assert.ok(await p.evaluate(id=>state.db.houses.some(h=>h.uuid===id&&h.is_deleted),trashFixture.house));
-  await openTrash();
+  await trashRow().waitFor();
   await trashRow().getByRole("button",{name:"删除",exact:true}).click();
   await click("确定");
   await idle();await p.reload();await idle();

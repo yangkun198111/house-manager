@@ -631,7 +631,7 @@ function dialog(title, body, submit, label = "保存") {
   modal.innerHTML =
     group(title, confirmation ? "" : button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form id="dialogBody">${body}<div class="error"></div></form>` +
-    (submit ? '<footer>'+(confirmation?button("dismiss","取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
+    (submit ? '<footer>'+(confirmation?button(title==="永久删除"?"trash":"dismiss","取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
   modal.classList.toggle("destructive", ["永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
   const errorNode = formNode.querySelector(".error");
