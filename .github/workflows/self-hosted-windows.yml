@@ -28,6 +28,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
+          if ($LASTEXITCODE -ne 0) { throw 'Android SDK package installation failed' }
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
       - name: Verify local toolchain and connected phone
         shell: powershell
         run: |
@@ -64,7 +76,7 @@ jobs:
           node scripts/build.js
           node --check dist/app.js
           node --test
-          ./gradlew.bat -p apps/android assembleDebug
+          gradle -p apps/android assembleDebug
           if ($LASTEXITCODE -ne 0) { throw 'Android Gradle build failed' }
           if (-not (Test-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk')) { throw 'Debug APK was not produced' }
       - name: Install and launch on OPPO real phone
