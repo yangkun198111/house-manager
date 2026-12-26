@@ -805,3 +805,37 @@ test("忘记密码：独立验证码、错误校验、撤销旧会话和设备�
   assert.equal(b.books[0].id,a.workspace_id);
   assert.equal((await sync({...b,workspace_id:a.workspace_id})).db.houses[0].uuid,house.uuid);
 });
+
+test("登录失败限速按账号与来源保护，滚动窗口到期后可登录", async () => {
+  const {call,issue,DB,env} = fixture();
+  const account="limited@example.org", password="dummy-password";
+  const a=await call("register",{account,password,otp:await issue(account),trust_device:true});
+  const bad={account,password:"wrong-password",device_token:a.device_token};
+  for(let i=0;i<5;i++) await call("login",bad,"",401);
+  await call("login",bad,"",429);
+  await call("send-code",{account,password,purpose:"login"},"",429);
+  const response=await worker.fetch(new Request("https://example.org/api/login",{
+    method:"POST",headers:{"CF-Connecting-IP":"192.0.2.10"},
+    body:JSON.stringify({account,password,device_token:a.device_token,trust_device:true})
+  }),env);
+  assert.equal(response.status,200);
+  DB.db.exec("UPDATE auth_attempts SET created_at=created_at-901000");
+  const next=await call("login",{account,password,device_token:(await response.json()).device_token});
+  assert.equal(next.account_id,a.account_id);
+  await worker.scheduled({},env);
+  assert.equal(DB.db.prepare("SELECT count(*) AS count FROM auth_attempts").get().count,0);
+});
+
+test("并发错误密码不能绕过限速，来源总额度也限制多账号尝试", async () => {
+  const {env,DB} = fixture();
+  const attempt = account => worker.fetch(new Request("https://example.org/api/login",{
+    method:"POST",headers:{"CF-Connecting-IP":"192.0.2.15"},
+    body:JSON.stringify({account,password:"wrong-password"})
+  }),env).then(r=>r.status);
+  const statuses=await Promise.all(Array.from({length:10},()=>attempt("missing@example.org")));
+  assert.equal(statuses.filter(v=>v===401).length,5);
+  assert.equal(statuses.filter(v=>v===429).length,5);
+  for(let i=0;i<25;i++) assert.equal(await attempt("other"+i+"@example.org"),401);
+  assert.equal(await attempt("last@example.org"),429);
+  assert.equal(DB.db.prepare("SELECT count(*) AS count FROM auth_attempts").get().count,30);
+});

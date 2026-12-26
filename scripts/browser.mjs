@@ -570,6 +570,18 @@ try {
   assert.equal(resetPayloads[0].password,undefined);
   assert.deepEqual(resetPayloads[1],{account:"reset-ui@example.org",password:"new-test-password",otp:"123456"});
   await resetPage.close();
+  await click("设置");
+  await click("切换账号");
+  await click("使用其他账号登录");
+  await fill("account","second@example.org");
+  await fill("password","deliberately-wrong-password");
+  await p.getByLabel("邮箱验证码").waitFor({state:"hidden"});
+  for(let i=0;i<6;i++) {
+    const response=p.waitForResponse(r=>r.url().endsWith("/api/login") && r.request().method()==="POST");
+    await click("登录");
+    assert.equal((await response).status(),i<5?401:429);
+  }
+  await p.getByText("密码尝试过于频繁，请稍后再试",{exact:true}).waitFor();
   console.log("Browser smoke passed");
 } finally {
   server.kill();

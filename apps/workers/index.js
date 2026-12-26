@@ -39,6 +39,28 @@ async function derive(password, salt) {
     ),
   );
 }
+// Reserve a password attempt before doing CPU-intensive derivation.
+async function checkPassword(env, sql, request, account, user, password) {
+  const target = await digest(env, ["auth-target", account]);
+  const source = await digest(env, ["auth-source", request.headers.get("CF-Connecting-IP") || "local"]);
+  const key = id(), now = Date.now(), windowStart=now-900000;
+  const reserved = await sql(
+    `INSERT INTO auth_attempts(id,target,source,created_at)
+     SELECT ?,?,?,? WHERE
+       (SELECT COUNT(*) FROM auth_attempts WHERE target=? AND source=? AND created_at>?) < 5
+       AND (SELECT COUNT(*) FROM auth_attempts WHERE source=? AND created_at>?) < 30
+       AND (SELECT COUNT(*) FROM auth_attempts WHERE target=? AND created_at>?) < 20
+     RETURNING id`,
+    key,target,source,now,target,source,windowStart,source,windowStart,target,windowStart
+  ).first();
+  requireThat(reserved, 429, "密码尝试过于频繁，请稍后再试");
+  const result = await derive(password, user?.salt || id());
+  const ok = !!(user?.status && user.password_hash === result);
+  // Release successful reservations; failed attempts remain for the rolling
+  // window. Do not remove other in-flight requests.
+  if (ok) await sql("DELETE FROM auth_attempts WHERE id=?", key).run();
+  return ok;
+}
 function requireThat(ok, status, message) {
   if (!ok) throw Object.assign(new Error(message), { status });
 }
@@ -97,9 +119,9 @@ async function route(request, env) {
       "SELECT * FROM users WHERE account=? AND status=1",
       legacy,
     ).first();
-    const result = await derive(b.password, user?.salt || id());
+    const ok = await checkPassword(env, sql, request, legacy, user, b.password);
     requireThat(
-      user && user.password_hash === result,
+      ok,
       401,
       "原账号或密码不正确",
     );
@@ -158,9 +180,9 @@ async function route(request, env) {
         400,
         "请先填写密码",
       );
-      const result = await derive(b.password, user?.salt || id());
+      const ok = await checkPassword(env, sql, request, account, user, b.password);
       requireThat(
-        user?.status && user.password_hash === result,
+        ok,
         401,
         "账号或密码不正确",
       );
@@ -730,6 +752,7 @@ export default {
       env.DB.prepare("DELETE FROM otp_requests WHERE created_at<=?").bind(
         Date.now() - 86400000,
       ),
+      env.DB.prepare("DELETE FROM auth_attempts WHERE created_at<=?").bind(Date.now() - 900000),
       env.DB.prepare("DELETE FROM sessions WHERE renew_until<?").bind(
         Date.now(),
       ),

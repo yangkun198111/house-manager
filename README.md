@@ -39,7 +39,7 @@ node --test
 - [领域计算](packages/domain/index.js) 处理分、日期、状态和关联约束。
 - [端口](packages/contracts/ports.ts)、[文件格式](packages/contracts/index.js) 和 [迁移](packages/contracts/001.sql) 定义数据边界。
 - [共享 SPA](packages/shared-ui) 由 `node scripts/build.js` 生成到 dist。Web 预览与原生包使用相同产物。
-- [Workers](apps/workers/index.js) 导出 fetch 和 scheduled。将入口打包为 ESM，创建空 D1 数据库，依次执行 001.sql、002.sql、003.sql、004.sql、005.sql 并配置邮件服务，绑定名为 DB，并设置每日定时触发器。Web 前后端分域时将 APP_ORIGIN 限定为前端源，原生构建时提供 API_ORIGIN，如 `https://api.example.org`。参考 [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) 和 [Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)。仓库未绑定真实云账户。
+- [Workers](apps/workers/index.js) 导出 fetch 和 scheduled。将入口打包为 ESM，创建空 D1 数据库，依次执行 001.sql、002.sql、003.sql、004.sql、005.sql、006.sql 并配置邮件服务，绑定名为 DB，并设置每日定时触发器。Web 前后端分域时将 APP_ORIGIN 限定为前端源，原生构建时提供 API_ORIGIN，如 `https://api.example.org`。参考 [D1 batch](https://developers.cloudflare.com/d1/worker-api/d1-database/) 和 [Web Crypto](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)。仓库未绑定真实云账户。
 - [Android](apps/android) 需 JDK 17、Gradle 8.11.1、SDK 35。先设置 API_ORIGIN 并生成 dist，再执行 `gradle -p apps/android assembleDebug`。APK 位于 apps/android/app/build/outputs/apk/debug。安装后到设置自检通知与精确闹钟权限。
 - [iOS](apps/ios) 需 macOS、Xcode 与 XcodeGen。生成 dist 后进入 apps/ios 执行 `xcodegen generate`，打开 HouseManager.xcodeproj，设置团队与签名并构建。首次在设置自检时申请通知权限。
 - 阅读 [架构、边界与验收](docs/architecture.md) 和 [迁移与发布说明](docs/release-notes/v2.0.0-alpha.1.md) 后再准备生产发布。
