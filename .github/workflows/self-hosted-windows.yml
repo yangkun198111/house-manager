@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify local toolchain and connected phone
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           node --version
@@ -47,7 +47,7 @@ jobs:
           & $adb -s $serial shell getprop ro.build.version.release
       - name: Build Android APK
         if: inputs.run_android_build
-        shell: pwsh
+        shell: powershell
         env:
           API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
         run: |
@@ -60,7 +60,7 @@ jobs:
           if (-not (Test-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk')) { throw 'Debug APK was not produced' }
       - name: Install and launch on OPPO real phone
         if: success() && inputs.run_android_build && inputs.install_on_phone
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path 'real-device-evidence' | Out-Null
