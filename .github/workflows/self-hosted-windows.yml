@@ -31,14 +31,43 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install Android SDK packages
+      - name: Set up Android SDK (Windows PowerShell compatible)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          $ProgressPreference = 'SilentlyContinue'
+          $sdk = Join-Path $env:LOCALAPPDATA 'HouseManager\AndroidSdk'
+          $tools = Join-Path $sdk 'cmdline-tools\latest'
+          $manager = Join-Path $tools 'bin\sdkmanager.bat'
+          if (!(Test-Path -LiteralPath $manager)) {
+            $stage = Join-Path $env:RUNNER_TEMP ("house-sdk-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            try {
+              $zip = Join-Path $stage 'commandlinetools-win-12266719_latest.zip'
+              Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/android/repository/commandlinetools-win-12266719_latest.zip' -OutFile $zip
+              Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
+              $extracted = Join-Path $stage 'cmdline-tools'
+              if (!(Test-Path (Join-Path $extracted 'bin\sdkmanager.bat'))) { throw 'Android command-line tools archive is invalid' }
+              New-Item -ItemType Directory -Force -Path (Split-Path $tools -Parent) | Out-Null
+              if (Test-Path -LiteralPath $tools) { Remove-Item -LiteralPath $tools -Recurse -Force }
+              Move-Item -LiteralPath $extracted -Destination $tools
+            } finally {
+              Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          $env:ANDROID_HOME = $sdk
+          $env:ANDROID_SDK_ROOT = $sdk
+          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          (Join-Path $tools 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $manager "--sdk_root=$sdk" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Android sdkmanager could not start' }
+          1..30 | ForEach-Object { 'y' } | & $manager "--sdk_root=$sdk" --licenses
+          if ($LASTEXITCODE -ne 0) { throw 'Android SDK license setup failed' }
+          & $manager "--sdk_root=$sdk" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           if ($LASTEXITCODE -ne 0) { throw 'Android SDK package installation failed' }
+          if (!(Test-Path (Join-Path $sdk 'platforms\android-35\android.jar'))) { throw 'Android 35 platform was not installed' }
+          if (!(Test-Path (Join-Path $sdk 'build-tools\35.0.0\aapt2.exe'))) { throw 'Android build tools were not installed' }
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -62,12 +91,14 @@ jobs:
             Write-Host ($deviceLines -join "`n")
             throw 'No authorized Android device found. Unlock the OPPO phone, enable USB debugging, and accept the RSA prompt.'
           }
-          if ($ready.Count -gt 1) { Write-Host 'Multiple devices detected; the first authorized device will be used.' }
+          if ($ready.Count -gt 1) { throw 'Multiple authorized devices detected. Connect only the OPPO test phone.' }
           $serial = (($ready[0].Line -split '\s+')[0])
-          "ADB_EXE=$adb" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "ANDROID_DEVICE_SERIAL=$serial" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ADB_EXE=$adb" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ANDROID_DEVICE_SERIAL=$serial" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Using Android device: $serial"
-          & $adb -s $serial shell getprop ro.product.model
+          $model = (& $adb -s $serial shell getprop ro.product.model).Trim()
+          if ($LASTEXITCODE -ne 0 -or $model -ne 'PFZM10') { throw "Unexpected Android test device: $model" }
+          Write-Host "Device model: $model"
           & $adb -s $serial shell getprop ro.build.version.release
       - name: Build Android APK
         if: github.event_name == 'push' || inputs.run_android_build
@@ -77,8 +108,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           node scripts/build.js
+          if ($LASTEXITCODE -ne 0) { throw 'App asset build failed' }
           node --check dist/app.js
+          if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed' }
           node --test
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
           gradle -p apps/android assembleDebug
           if ($LASTEXITCODE -ne 0) { throw 'Android Gradle build failed' }
           if (-not (Test-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk')) { throw 'Debug APK was not produced' }
@@ -94,10 +128,23 @@ jobs:
           & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell monkey -p cn.house.manager 1
           if ($LASTEXITCODE -ne 0) { throw 'Unable to launch cn.house.manager' }
           Start-Sleep -Seconds 12
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL logcat -d -t 3000 | Out-File -Encoding utf8 'real-device-evidence/logcat.txt'
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell screencap -p /sdcard/house-manager-test.png
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL pull /sdcard/house-manager-test.png 'real-device-evidence/screenshot.png'
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys package cn.house.manager | Out-File -Encoding utf8 'real-device-evidence/package-info.txt'
+          $appPid = ((& $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell pidof -s cn.house.manager) -join '').Trim()
+          if ($appPid -notmatch '^\d+$') { throw 'App process did not stay alive after launch' }
+          "App PID: $appPid" | Out-File -Encoding utf8 'real-device-evidence/launch.txt'
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL logcat -d "--pid=$appPid" -s AndroidRuntime:E | Out-File -Encoding utf8 'real-device-evidence/logcat.txt'
+          $foreground = & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys activity activities | Select-String 'mResumedActivity|topResumedActivity'
+          if ($foreground -match 'cn\.house\.manager/') {
+            $remote = '/sdcard/house-manager-test-' + $env:GITHUB_RUN_ID + '.png'
+            & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell screencap -p $remote
+            if ($LASTEXITCODE -eq 0) {
+              & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL pull $remote 'real-device-evidence/screenshot.png'
+              & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell rm -f $remote
+            }
+          } else {
+            Write-Host 'Screenshot skipped: House Manager is not the foreground app.'
+            throw 'House Manager did not reach the foreground'
+          }
+          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys package cn.house.manager | Select-String 'versionCode=|versionName=|targetSdk=' | Out-File -Encoding utf8 'real-device-evidence/package-info.txt'
       - name: Upload APK and real-device evidence
         if: always() && (github.event_name == 'push' || inputs.run_android_build)
         uses: actions/upload-artifact@v4
@@ -106,4 +153,5 @@ jobs:
           path: |
             apps/android/app/build/outputs/apk/debug/app-debug.apk
             real-device-evidence/
+          retention-days: 7
           if-no-files-found: warn
