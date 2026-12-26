@@ -6,152 +6,199 @@ on:
   workflow_dispatch:
     inputs:
       run_android_build:
-        description: Build Android debug APK on this PC
+        description: Build signed Android test APK on GitHub
         type: boolean
         default: true
       install_on_phone:
-        description: Install and launch APK on connected Android phone
+        description: Install and launch APK on the connected OPPO phone
         type: boolean
         default: true
 permissions:
   contents: read
+concurrency:
+  group: house-manager-oppo-real-device
+  cancel-in-progress: false
 jobs:
-  windows-check:
-    # Use the runner's standard labels. No custom label is required.
+  verify-phone:
     runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 60
+    timeout-minutes: 10
+    outputs:
+      version_code_offset: ${{ steps.probe.outputs.version_code_offset }}
+    steps:
+      - name: Verify authorized OPPO test phone
+        id: probe
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $adb = 'C:\Android\platform-tools\adb.exe'
+          if (-not (Test-Path -LiteralPath $adb)) {
+            $cmd = Get-Command adb -ErrorAction SilentlyContinue
+            if ($cmd) { $adb = $cmd.Source } else { throw 'ADB not found on Windows Runner' }
+          }
+          & $adb version
+          if ($LASTEXITCODE -ne 0) { throw 'ADB version check failed' }
+          & $adb start-server
+          if ($LASTEXITCODE -ne 0) { throw 'ADB server failed to start' }
+          $lines = & $adb devices
+          if ($LASTEXITCODE -ne 0) { throw 'ADB device enumeration failed' }
+          $ready = @($lines | Select-String '^\S+\s+device$')
+          if ($ready.Count -ne 1) { throw 'Connect exactly one authorized OPPO test phone and unlock it' }
+          $serial = (($ready[0].Line -split '\s+')[0])
+          $model = ((& $adb -s $serial shell getprop ro.product.model) -join '').Trim()
+          if ($LASTEXITCODE -ne 0 -or $model -ne 'PFZM10') { throw "Unexpected test device model: $model" }
+          $android = ((& $adb -s $serial shell getprop ro.build.version.release) -join '').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read Android version' }
+          Write-Host "Device model: $model; Android: $android"
+          $package = & $adb -s $serial shell dumpsys package cn.house.manager
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect installed House Manager version' }
+          $installed = [regex]::Match(($package -join "`n"), 'versionCode=(\d+)')
+          $offset = 0
+          if ($installed.Success) {
+            $offset = [Math]::Max(0, [int]$installed.Groups[1].Value - 20001)
+            Write-Host "Installed versionCode: $($installed.Groups[1].Value)"
+          } else {
+            Write-Host 'No existing House Manager installation detected'
+          }
+          "version_code_offset=$offset" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+  build-signed-apk:
+    needs: verify-phone
+    if: github.event_name == 'push' || inputs.run_android_build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Set up Java
-        uses: actions/setup-java@v4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK (Windows PowerShell compatible)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $sdk = Join-Path $env:LOCALAPPDATA 'HouseManager\AndroidSdk'
-          $tools = Join-Path $sdk 'cmdline-tools\latest'
-          $manager = Join-Path $tools 'bin\sdkmanager.bat'
-          if (!(Test-Path -LiteralPath $manager)) {
-            $stage = Join-Path $env:RUNNER_TEMP ("house-sdk-" + [Guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Force -Path $stage | Out-Null
-            try {
-              $zip = Join-Path $stage 'commandlinetools-win-12266719_latest.zip'
-              Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/android/repository/commandlinetools-win-12266719_latest.zip' -OutFile $zip
-              Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
-              $extracted = Join-Path $stage 'cmdline-tools'
-              if (!(Test-Path (Join-Path $extracted 'bin\sdkmanager.bat'))) { throw 'Android command-line tools archive is invalid' }
-              New-Item -ItemType Directory -Force -Path (Split-Path $tools -Parent) | Out-Null
-              if (Test-Path -LiteralPath $tools) { Remove-Item -LiteralPath $tools -Recurse -Force }
-              Move-Item -LiteralPath $extracted -Destination $tools
-            } finally {
-              Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-            }
-          }
-          $env:ANDROID_HOME = $sdk
-          $env:ANDROID_SDK_ROOT = $sdk
-          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          (Join-Path $tools 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & $manager "--sdk_root=$sdk" --version
-          if ($LASTEXITCODE -ne 0) { throw 'Android sdkmanager could not start' }
-          1..30 | ForEach-Object { 'y' } | & $manager "--sdk_root=$sdk" --licenses
-          if ($LASTEXITCODE -ne 0) { throw 'Android SDK license setup failed' }
-          & $manager "--sdk_root=$sdk" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-          if ($LASTEXITCODE -ne 0) { throw 'Android SDK package installation failed' }
-          if (!(Test-Path (Join-Path $sdk 'platforms\android-35\android.jar'))) { throw 'Android 35 platform was not installed' }
-          if (!(Test-Path (Join-Path $sdk 'build-tools\35.0.0\aapt2.exe'))) { throw 'Android build tools were not installed' }
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Verify local toolchain and connected phone
-        shell: powershell
+      - name: Restore existing app signing key (hosted runner only)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          node --version
-          java -version
-          $adb = 'C:\Android\platform-tools\adb.exe'
-          if (-not (Test-Path $adb)) {
-            $cmd = Get-Command adb -ErrorAction SilentlyContinue
-            if ($cmd) { $adb = $cmd.Source } else { throw "ADB not found. Expected C:\Android\platform-tools\adb.exe" }
-          }
-          & $adb version
-          & $adb start-server
-          $deviceLines = & $adb devices
-          $ready = @($deviceLines | Select-String -Pattern '^\S+\s+device$')
-          if ($ready.Count -eq 0) {
-            Write-Host ($deviceLines -join "`n")
-            throw 'No authorized Android device found. Unlock the OPPO phone, enable USB debugging, and accept the RSA prompt.'
-          }
-          if ($ready.Count -gt 1) { throw 'Multiple authorized devices detected. Connect only the OPPO test phone.' }
-          $serial = (($ready[0].Line -split '\s+')[0])
-          "ADB_EXE=$adb" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "ANDROID_DEVICE_SERIAL=$serial" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Using Android device: $serial"
-          $model = (& $adb -s $serial shell getprop ro.product.model).Trim()
-          if ($LASTEXITCODE -ne 0 -or $model -ne 'PFZM10') { throw "Unexpected Android test device: $model" }
-          Write-Host "Device model: $model"
-          & $adb -s $serial shell getprop ro.build.version.release
-      - name: Build Android APK
-        if: github.event_name == 'push' || inputs.run_android_build
-        shell: powershell
+          set -euo pipefail
+          for key in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!key}" ]; then
+              echo "::error::Missing $key; refusing to build an APK with an incompatible signing key"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/house-signing.jks"
+      - name: Build signed test APK with the installed version code or higher
         env:
           API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
+          KEYSTORE_PATH: ${{ runner.temp }}/house-signing.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CI_VERSION_CODE: ${{ needs.verify-phone.outputs.version_code_offset }}
+          CI_VERSION_PATCH_BASE: '34'
         run: |
-          $ErrorActionPreference = 'Stop'
+          set -euo pipefail
           node scripts/build.js
-          if ($LASTEXITCODE -ne 0) { throw 'App asset build failed' }
           node --check dist/app.js
-          if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax check failed' }
           node --test
-          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
           gradle -p apps/android assembleDebug
-          if ($LASTEXITCODE -ne 0) { throw 'Android Gradle build failed' }
-          if (-not (Test-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk')) { throw 'Debug APK was not produced' }
-      - name: Install and launch on OPPO real phone
-        if: success() && (github.event_name == 'push' || inputs.run_android_build) && (github.event_name == 'push' || inputs.install_on_phone)
+          test -s apps/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/house-signing.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: house-manager-signed-test-apk
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  install-and-test-oppo:
+    needs: [verify-phone, build-signed-apk]
+    if: success() && (github.event_name == 'push' || inputs.install_on_phone)
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 15
+    steps:
+      - name: Prepare temporary test paths
+        shell: powershell
+        run: |
+          $suffix = "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "TEST_APK_DIR=$(Join-Path $env:RUNNER_TEMP "house-manager-apk-$suffix")" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "EVIDENCE_DIR=$(Join-Path $env:RUNNER_TEMP "house-manager-evidence-$suffix")" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: actions/download-artifact@v4
+        with:
+          name: house-manager-signed-test-apk
+          path: ${{ env.TEST_APK_DIR }}
+      - name: Install and launch signed APK on OPPO (preserve app data)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path 'real-device-evidence' | Out-Null
-          $apk = (Resolve-Path 'apps/android/app/build/outputs/apk/debug/app-debug.apk').Path
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL install -r $apk
-          if ($LASTEXITCODE -ne 0) { throw 'ADB install failed. Check package signature conflict or device authorization; existing app was not uninstalled.' }
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell monkey -p cn.house.manager 1
-          if ($LASTEXITCODE -ne 0) { throw 'Unable to launch cn.house.manager' }
-          Start-Sleep -Seconds 12
-          $appPid = ((& $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell pidof -s cn.house.manager) -join '').Trim()
-          if ($appPid -notmatch '^\d+$') { throw 'App process did not stay alive after launch' }
-          "App PID: $appPid" | Out-File -Encoding utf8 'real-device-evidence/launch.txt'
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL logcat -d "--pid=$appPid" -s AndroidRuntime:E | Out-File -Encoding utf8 'real-device-evidence/logcat.txt'
-          $foreground = & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys activity activities | Select-String 'mResumedActivity|topResumedActivity'
-          if ($foreground -match 'cn\.house\.manager/') {
-            $remote = '/sdcard/house-manager-test-' + $env:GITHUB_RUN_ID + '.png'
-            & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell screencap -p $remote
-            if ($LASTEXITCODE -eq 0) {
-              & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL pull $remote 'real-device-evidence/screenshot.png'
-              & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell rm -f $remote
-            }
-          } else {
-            Write-Host 'Screenshot skipped: House Manager is not the foreground app.'
-            throw 'House Manager did not reach the foreground'
+          $adb = 'C:\Android\platform-tools\adb.exe'
+          if (-not (Test-Path -LiteralPath $adb)) {
+            $cmd = Get-Command adb -ErrorAction SilentlyContinue
+            if ($cmd) { $adb = $cmd.Source } else { throw 'ADB not found on Windows Runner' }
           }
-          & $env:ADB_EXE -s $env:ANDROID_DEVICE_SERIAL shell dumpsys package cn.house.manager | Select-String 'versionCode=|versionName=|targetSdk=' | Out-File -Encoding utf8 'real-device-evidence/package-info.txt'
-      - name: Upload APK and real-device evidence
-        if: always() && (github.event_name == 'push' || inputs.run_android_build)
+          & $adb version
+          if ($LASTEXITCODE -ne 0) { throw 'ADB version check failed' }
+          & $adb start-server
+          if ($LASTEXITCODE -ne 0) { throw 'ADB server failed to start' }
+          $lines = & $adb devices
+          if ($LASTEXITCODE -ne 0) { throw 'ADB device enumeration failed' }
+          $ready = @($lines | Select-String '^\S+\s+device$')
+          if ($ready.Count -ne 1) { throw 'Connect exactly one authorized OPPO test phone and unlock it' }
+          $serial = (($ready[0].Line -split '\s+')[0])
+          $model = ((& $adb -s $serial shell getprop ro.product.model) -join '').Trim()
+          if ($LASTEXITCODE -ne 0 -or $model -ne 'PFZM10') { throw "Unexpected test device model: $model" }
+          $android = ((& $adb -s $serial shell getprop ro.build.version.release) -join '').Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read Android version' }
+          Write-Host "Device model: $model; Android: $android"
+          New-Item -ItemType Directory -Force -Path $env:EVIDENCE_DIR | Out-Null
+          $apk = Join-Path $env:TEST_APK_DIR 'app-debug.apk'
+          if (-not (Test-Path -LiteralPath $apk)) { throw 'Signed APK artifact was not downloaded' }
+          "Device: $model; Android: $android" | Out-File -Encoding utf8 (Join-Path $env:EVIDENCE_DIR 'launch.txt')
+          & $adb -s $serial install -r $apk
+          if ($LASTEXITCODE -ne 0) { throw 'ADB install failed. Existing app and data have not been uninstalled or cleared.' }
+          & $adb -s $serial shell monkey -p cn.house.manager -c android.intent.category.LAUNCHER 1
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to launch House Manager' }
+          Start-Sleep -Seconds 12
+          $appPid = ((& $adb -s $serial shell pidof -s cn.house.manager) -join '').Trim()
+          if ($appPid -notmatch '^\d+$') { throw 'House Manager did not stay alive after launch' }
+          "App PID: $appPid" | Out-File -Encoding utf8 -Append (Join-Path $env:EVIDENCE_DIR 'launch.txt')
+          & $adb -s $serial logcat -d "--pid=$appPid" -s AndroidRuntime:E | Out-File -Encoding utf8 (Join-Path $env:EVIDENCE_DIR 'logcat.txt')
+          $foreground = & $adb -s $serial shell dumpsys activity activities | Select-String 'mResumedActivity|topResumedActivity'
+          if (-not ($foreground -match 'cn\.house\.manager/')) { throw 'House Manager is not the foreground app; screenshot skipped' }
+          $remote = '/sdcard/house-manager-test-' + $env:GITHUB_RUN_ID + '.png'
+          try {
+            & $adb -s $serial shell screencap -p $remote
+            if ($LASTEXITCODE -ne 0) { throw 'App screenshot capture failed' }
+            & $adb -s $serial pull $remote (Join-Path $env:EVIDENCE_DIR 'screenshot.png')
+            if ($LASTEXITCODE -ne 0) { throw 'App screenshot download failed' }
+          } finally {
+            & $adb -s $serial shell rm -f $remote
+          }
+          & $adb -s $serial shell dumpsys package cn.house.manager | Select-String 'versionCode=|versionName=|targetSdk=' | Out-File -Encoding utf8 (Join-Path $env:EVIDENCE_DIR 'package-info.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify installed app version' }
+          Write-Host 'OPPO real-device install, launch, foreground and process checks passed'
+      - name: Upload app-only evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: house-manager-oppo-real-device-test
-          path: |
-            apps/android/app/build/outputs/apk/debug/app-debug.apk
-            real-device-evidence/
+          name: house-manager-oppo-real-device-evidence
+          path: ${{ env.EVIDENCE_DIR }}
           retention-days: 7
           if-no-files-found: warn
+      - name: Remove temporary test files
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($dir in @($env:TEST_APK_DIR, $env:EVIDENCE_DIR)) {
+            if ($dir -and (Test-Path -LiteralPath $dir)) { Remove-Item -LiteralPath $dir -Recurse -Force }
+          }
