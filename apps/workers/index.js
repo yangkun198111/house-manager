@@ -701,9 +701,29 @@ async function route(request, env) {
   await env.DB.batch(batch);
   return { rev: rev + 1 };
 }
+// Use a fixed route category, never a URL with identifiers, request body,
+ // email address, IP, token or provider error text.
+function routeCategory(request) {
+  const path = new URL(request.url).pathname;
+  if (/^\/api\/[a-f0-9-]{36}\/(sync|members|purge)$/.test(path)) return path.split("/").at(-1);
+  const name=path.slice(5);
+  return path.startsWith("/api/") && ["health","login","register","refresh","logout","send-code","reset-password-code","reset-password","migrate-email","migrate-email-code","profile","books","invitations","forget-device"].includes(name) ? name : "other";
+}
+function observeRequest(env, requestId, category, status, start) {
+  const level=status>=500?"error":status===429?"warn":"info";
+  const event={event:"api_request",request_id:requestId,route:category,status,duration_ms:Math.max(0,Date.now()-start)};
+  // Logging must never break a request. Tests can capture only the sanitized event.
+  try {
+    if(typeof env.observe==="function")env.observe(event);
+    else if(level!=="info"||env.LOG_LEVEL==="info")console[level](JSON.stringify(event));
+  } catch {}
+}
 export default {
   async fetch(request, env) {
+    const requestId=id(), category=routeCategory(request), start=Date.now();
+    const finish=(response)=>{observeRequest(env,requestId,category,response.status,start);return response;};
     const headers = {
+      "X-Request-ID": requestId,
       "Cache-Control": "no-store",
       "Access-Control-Allow-Headers": "authorization,content-type",
       "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -719,15 +739,25 @@ export default {
     )
       headers["Access-Control-Allow-Origin"] = origin;
     if (request.method === "OPTIONS") return new Response(null, { headers });
+    // Data-free readiness probe; do not expose schema, account or mail configuration.
+    if(request.method==="GET" && category==="health") {
+      try {
+        const row=await env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('users','workspaces','houses','tenants','contracts','rent_records','repairs','deposit_records','auth_attempts','sessions','otp_requests')").first();
+        const ok=row?.n===11;
+        return finish(Response.json({ok},{status:ok?200:503,headers}));
+      } catch {
+        return finish(Response.json({ok:false},{status:503,headers}));
+      }
+    }
     try {
       check(request.method === "POST");
-      return Response.json(await route(request, env), { headers });
+      return finish(Response.json(await route(request, env), { headers }));
     } catch (e) {
       const collision = /constraint|guards/i.test(e.message);
       const status =
         e.status ||
         (collision ? 409 : /SQLITE|D1_ERROR/i.test(e.message) ? 500 : 400);
-      return Response.json(
+      return finish(Response.json(
         {
           ...(e.code === "WRITE_DENIED"
             ? { code: e.code, membership: e.membership }
@@ -741,7 +771,7 @@ export default {
                 : "请求或关联数据无效",
         },
         { status, headers },
-      );
+      ));
     }
   },
   async scheduled(event, env) {
@@ -790,6 +820,11 @@ export default {
         env.DB.prepare("DELETE FROM " + k + " WHERE " + where).bind(before),
       );
     }
-    await env.DB.batch(statements);
+    try {
+      await env.DB.batch(statements);
+    } catch(e) {
+      observeRequest(env,id(),"scheduled_cleanup",500,Date.now());
+      throw e;
+    }
   },
 };

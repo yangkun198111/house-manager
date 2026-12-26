@@ -47,7 +47,7 @@ createServer(async (req, res) => {
       let context = env;
       if (
         localSender &&
-        (["/api/send-code", "/api/migrate-email-code"].includes(url.pathname) ||
+        (["/api/send-code", "/api/migrate-email-code", "/api/reset-password-code"].includes(url.pathname) ||
           url.pathname.endsWith("/members"))
       ) {
         try {

@@ -1,0 +1,21 @@
+name: Production API health monitor
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check deployed API readiness without login or real data
+        shell: bash
+        env:
+          API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 --retry 2 "$API_ORIGIN/api/health" > /tmp/house-health.json
+          jq -e '.ok == true' /tmp/house-health.json >/dev/null
+          echo 'Production readiness probe passed'

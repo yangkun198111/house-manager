@@ -43,3 +43,5 @@ node --test
 - [Android](apps/android) 需 JDK 17、Gradle 8.11.1、SDK 35。先设置 API_ORIGIN 并生成 dist，再执行 `gradle -p apps/android assembleDebug`。APK 位于 apps/android/app/build/outputs/apk/debug。安装后到设置自检通知与精确闹钟权限。
 - [iOS](apps/ios) 需 macOS、Xcode 与 XcodeGen。生成 dist 后进入 apps/ios 执行 `xcodegen generate`，打开 HouseManager.xcodeproj，设置团队与签名并构建。首次在设置自检时申请通知权限。
 - 阅读 [架构、边界与验收](docs/architecture.md) 和 [迁移与发布说明](docs/release-notes/v2.0.0-alpha.1.md) 后再准备生产发布。
+
+生产发布前请查看[运维监控与恢复演练](docs/production-ops.md)，先备份并迁移数据库，再更新 Workers 与 APK。

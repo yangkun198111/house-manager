@@ -918,3 +918,27 @@ test("独立押金流水部分收取与退还、权限限制、统计和备份�
   assert.equal(decodeFile(a,old).filter(([k])=>k==="deposit_records").length,0);
   assert.equal(planImport(db,decodeFile(a,old),11).db.deposit_records.length,2);
 });
+
+test("生产健康检查及异常事件不含请求中的账号、密码、账本或地址", async () => {
+  const {env,DB}=fixture();
+  const events=[];
+  env.observe=e=>events.push(e);
+  const healthy=await worker.fetch(new Request("https://example.org/api/health"),env);
+  assert.equal(healthy.status,200);
+  assert.deepEqual(await healthy.json(),{ok:true});
+  const request=new Request("https://example.org/api/"+id()+"/sync?private=secret",{
+    method:"POST",headers:{Authorization:"Bearer secret-token","CF-Connecting-IP":"192.0.2.30"},
+    body:JSON.stringify({account:"private@example.org",password:"secret-password"})
+  });
+  await worker.fetch(request,env);
+  const eventText=JSON.stringify(events);
+  for(const secret of ["private@example.org","secret-token","secret-password","192.0.2.30","private=secret"])
+    assert.ok(!eventText.includes(secret));
+  assert.equal(events.at(-1).route,"sync");
+  assert.equal(events[0].request_id,healthy.headers.get("X-Request-ID"));
+  DB.db.exec("DROP TABLE auth_attempts");
+  const failed=await worker.fetch(new Request("https://example.org/api/health"),env);
+  assert.equal(failed.status,503);
+  assert.deepEqual(await failed.json(),{ok:false});
+  assert.equal(events.at(-1).status,503);
+});

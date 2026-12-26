@@ -44,6 +44,9 @@ try {
       .first()
       .waitFor();
   await p.goto("http://127.0.0.1:" + port);
+  const health=await p.request.get("http://127.0.0.1:"+port+"/api/health");
+  assert.equal(health.status(),200);
+  assert.deepEqual(await health.json(),{ok:true});
   const verify = async (purpose, address) => {
     const received = once(server, "message", {
       signal: AbortSignal.timeout(6000),
