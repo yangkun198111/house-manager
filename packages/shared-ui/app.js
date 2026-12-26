@@ -74,17 +74,9 @@ function showError(e) {
   }
 }
 function statusText() {
-  const el = document.querySelector("#status");
-  if (el && state) {
-    el.dataset.sync = busy ? "busy" : warning ? "error" : state.queue.length ? "pending" : "ok";
-    el.title=warning || "点击刷新并同步";
-    el.setAttribute("aria-busy",String(busy));
-  }
-  if (el && state)
-    el.textContent = busy
-      ? "同步中…"
-      : warning ||
-        (state.queue.length ? "待同步 " + state.queue.length : "已同步");
+  const el=modal.querySelector("#syncInfo");
+  if(el && state) el.textContent=(warning || (busy?"后台同步中":state.verifyImport?"等待核对":"待上传 "+state.queue.length+" 条"))+
+    " · 上次成功 "+(state.last?new Date(state.last).toLocaleString():"暂无");
 }
 function authView(register = false) {
   const migrate = !register && location.hash === "#migrate-email";
@@ -128,7 +120,7 @@ function render() {
   if (!session) return authView();
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
-  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","settingsPage"][page]}"><header><h1>${["资产总览","合同与收租","维修支出","设置"][page]}</h1><div class="headerTools"><button id="status" data-a="sync"></button>${button("account", switcherLabel, "", "avatarButton")}
+  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","settingsPage"][page]}"><header><h1>${["资产总览","合同与收租","维修支出","设置"][page]}</h1><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
 
 
@@ -295,10 +287,14 @@ function reportDialog() {
     }
     if(mode==="deposit") {
       const {receive,refund}=stats.deposit;
-      body.innerHTML='<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span></div></section>'+
-        '<small>押金按实际流水独立统计，不计入租金收入。未登记的旧合同押金不自动视为已收。</small>'+
+      const leases=active(state.db).filter(c=>!picker.value||c.house_id===picker.value);
+      const agreed=leases.reduce((n,c)=>n+c.deposit_cents,0);
+      const missing=leases.reduce((n,c)=>n+Math.max(0,c.deposit_cents-depositSummary(state.db,c.uuid,localDay()).received),0);
+      body.innerHTML='<section class="reportSummary"><span>在租合同约定押金</span><b>¥ '+yuan(agreed)+'</b><small>尚未登记实收 ¥ '+yuan(missing)+'</small></section>'+
+        '<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span></div></section>'+
+        '<small>未退押金按截至今天的实收减退还计算，含退租未结清款项。约定金额不计入实收。</small>'+
         '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+'</h3>'+
-        '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+'</h3>';
+        '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+'</h3>'+button('depositManager','打开押金管理');
       return;
     }
     const rent = mode === "rent",
@@ -539,7 +535,7 @@ function editAlarm() {
           "</section>"
         : ""),
     async (v) => {
-      check(!busy, "正在同步，请稍后再保存");
+
       const next = {
         enabled: !!v.enabled,
         time: v.alarmTime || alarm.time,
@@ -553,7 +549,7 @@ function editAlarm() {
           ),
         "请检查时间和提醒天数",
       );
-      await save({ ...state, alarm: next });
+      await transact(()=>save({ ...state, alarm: next }),turn);
       if (turn !== epoch) return;
       await reminders(true);
       if (turn !== epoch) return;
@@ -595,12 +591,11 @@ function editAlarm() {
 function dataTools() {
   dialog(
     "数据与备份",
+    row("本机明细","含未关联合同的租客",button("localRecords","查看明细"))+
+    row("本机与云端",esc(bookTitle(currentBook()))+" · 本机房源 "+live(state.db,"houses").length+" 套",button("compare","核对数据"))+
     row(
       "数据同步",
-      "上次同步 " +
-        (state.last ? new Date(state.last).toLocaleString() : "暂无") +
-        " · 待上传 " +
-        state.queue.length,
+      '<span id="syncInfo"></span>',
       button("sync", "立即同步"),
     ) +
       (allowed("export")
@@ -635,7 +630,8 @@ function select(name, label, options, value) {
 const houseOptions = () =>
   live(state.db, "houses").map((h) => [h.uuid, h.name]);
 function dialog(title, body, submit, label = "保存") {
-  const openedAt = state.cursor;
+  const openedDb = state.db;
+  modal.recordSource = openedDb;
   modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   const confirmation = title==="永久删除" || title==="删除房屋";
@@ -655,7 +651,8 @@ function dialog(title, body, submit, label = "保存") {
     const btn = modal.querySelector("footer button[type=submit]");
     if (btn) btn.disabled = true;
     try {
-      check(openedAt === state.cursor, "同步版本已更新，请关闭后重新打开");
+      if (confirmation || title==="整体恢复资料" || title==="移入回收站")
+        check(sameRecords(openedDb,state.db), "云端资料已变更，请重新核对删除或恢复范围");
       await submit(Object.fromEntries(new FormData(e.target)));
     } catch (err) {
       showError(err);
@@ -667,6 +664,7 @@ function dialog(title, body, submit, label = "保存") {
   };
   formNode.addEventListener("input", () => { const btn = modal.querySelector("footer button[type=submit]"); if (btn?.dataset.blocked === "true") { btn.disabled = false; delete btn.dataset.blocked; } });
   modal.showModal();
+  statusText();
   formNode.scrollTop = 0;
 }
 const utilityTypes = [

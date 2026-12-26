@@ -1,4 +1,5 @@
 const native = window.HouseBridge || window.webkit?.messageHandlers?.house;
+let transactions = Promise.resolve(), trashPending = false;
 let session = null,
   state,
   scope,
@@ -88,7 +89,7 @@ async function switchTo(next, book) {
   filter = query = focusContract = repairHouse = "";
   toast.hidden = true;
   await writes;
-  busy = blocked = false;
+  trashPending = busy = blocked = false;
   warning = "";
   if (native && (!next || book)) await bridge("schedule", "", "[]");
   if (turn !== epoch) return;
@@ -101,6 +102,7 @@ async function switchTo(next, book) {
     const saved = await storage.get(partition(scope));
     if (turn !== epoch) return;
     state = saved || { db: empty(), queue: [], cursor: 0 };
+    if(state.conflict){blocked=true;warning=state.conflict.reason;}
     if (!state.db.deposit_records) state.db.deposit_records=[];
     await storage.set("session", session);
   } else await storage.remove("session");
@@ -272,9 +274,26 @@ async function utilityCipher(owner, house, data, encrypt) {
   );
   return JSON.parse(new TextDecoder().decode(plain));
 }
-async function commit(changes, localUtility) {
+// Serialize only local transactions. No network request holds this lock.
+function transact(fn, turn = epoch) {
+  const task = transactions.then(async () => {
+    await writes;
+    if (turn !== epoch || !state) return;
+    return fn();
+  });
+  transactions = task.catch(() => {});
+  return task;
+}
+function commit(changes, localUtility) {
+  const source = modal.open && modal.recordSource || state.db;
+  return transact(() => {
+    ensureUnchanged(source,changes);
+    return commitLocal(changes,localUtility);
+  });
+}
+async function commitLocal(changes, localUtility) {
   const turn = epoch;
-  check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
+  check(!trashPending && !blocked, "请先处理同步冲突或等待回收站操作完成");
   check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
   changes = changes.map(([k, r]) => [k, clean(k, r)]);
   check(mayWrite(currentBook(), state.db, changes), "没有此项操作权限");
@@ -314,15 +333,39 @@ async function commit(changes, localUtility) {
 }
 // Import is a single local transaction even when cloud upload is split
 // into several normal, idempotent, versioned sync operations.
-async function commitImport(changes) {
+function ensureUnchanged(source,changes) {
+  if(source===state.db)return;
+  check(JSON.stringify(operationBase(source,changes))===JSON.stringify(operationBase(state.db,changes)),
+    "正在编辑的记录已更新，请重新核对后保存");
+}
+function sameRecords(a,b) {
+  return a===b || types.every(k=>a[k].length===b[k].length &&
+    a[k].every((r,i)=>JSON.stringify(clean(k,r))===JSON.stringify(clean(k,b[k][i]))));
+}
+function commitImport(changes,source=state.db) {
+  return transact(() => {
+    ensureUnchanged(source,changes);
+    return importLocal(changes);
+  });
+}
+function showImported(changes) {
+  filter = query = focusContract = repairHouse = "";
+  page = changes.some(([k,r])=>k==="houses"&&!r.is_deleted) ? 0 :
+    changes.some(([k,r])=>k==="repairs"&&!r.is_deleted) ? 2 : 1;
+  modal.close();
+  render();
+  window.scrollTo(0,0);
+  if(!changes.some(([k,r])=>k==="houses"&&!r.is_deleted)) act("localRecords");
+}
+async function importLocal(changes) {
   const turn = epoch;
-  check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
+  check(!trashPending && !blocked, "请先处理同步冲突或等待回收站操作完成");
   check(allows(currentBook(), "import"), "没有导入权限");
   const now = Date.now();
   const plan = planImport(state.db, changes, now);
   if (!plan.batches.length) {
-    modal.close();
-    notify("导入数据已与本机一致");
+    showImported(changes);
+    notify("与本机一致，未重复添加 · 有效房源 "+live(state.db,"houses").length+" 套");
     return;
   }
   let before = state.db;
@@ -333,23 +376,35 @@ async function commitImport(changes) {
     return op;
   });
   check(ops.every(op => new Blob([JSON.stringify(wireOperation(op))]).size < 88000), "操作数据过大");
-  await save({ ...state, db: plan.db, queue: [...state.queue, ...ops] });
+  await save({ ...state, db: plan.db, verifyImport:true, queue: [...state.queue, ...ops] });
   if (turn !== epoch) return;
   reminders();
   clearTimeout(timer);
   timer = setTimeout(sync, 3000);
-  modal.close();
-  render();
-  notify("已合并到本机，将分批同步 " + ops.length + " 个批次");
+  showImported(changes);
+  notify("本机已合并 "+plan.batches.flat().length+" 条 · 有效房源 "+live(state.db,"houses").length+" 套，等待云端核对");
 }
 function wireOperation(op) {
   if (!op) return undefined;
   const {base, ...wire} = op;
   return wire;
 }
+function ledgerDiff(local,cloud) {
+  return types.map(k=>{
+    const a=new Map(live(local,k).map(r=>[r.uuid,JSON.stringify(clean(k,r))]));
+    const b=new Map(live(cloud,k).map(r=>[r.uuid,JSON.stringify(clean(k,r))]));
+    let localOnly=0, changed=0;
+    for(const [id,value] of a) {
+      if(!b.has(id)) localOnly++;
+      else if(value!==b.get(id)) changed++;
+    }
+    return {k,local:a.size,cloud:b.size,localOnly,cloudOnly:b.size-a.size+localOnly,changed};
+  });
+}
 async function sync() {
-  if (!session || busy || (blocked && !state?.denied)) return;
+  if (!session || !state || busy || (blocked && !state?.denied)) return;
   const turn = epoch;
+  const initialDb=state.db, initialSession=JSON.stringify(session), initialBlock=blocked;
   busy = true;
   statusText();
   try {
@@ -360,7 +415,7 @@ async function sync() {
       post(url, { ...scope, cursor: state.cursor, op:wireOperation(op), clock: Date.now() });
     let rebases=0;
     while (state.queue.length) {
-      const [op, ...queue] = state.queue;
+      const op = state.queue[0];
       try {
         assertScope(scope, op);
       } catch (e) {
@@ -377,20 +432,26 @@ async function sync() {
         if (remote.rev === state.cursor) throw e;
         await updateMembership(remote.membership);
         if (turn !== epoch) return;
-        const merged=rebaseOperations(remote.db,state.queue,remote.membership,Date.now());
-        if(!merged.ok) {
-          await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev}});
-          throw Object.assign(Error(merged.reason),{status:409});
-        }
-        await save({...state,db:merged.db,cursor:remote.rev,conflict:null});
+        await transact(async()=>{
+          const merged=rebaseOperations(remote.db,state.queue,remote.membership,Date.now());
+          if(!merged.ok) {
+            await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev}});
+            throw Object.assign(Error(merged.reason),{status:409});
+          }
+          await save({...state,db:merged.db,cursor:remote.rev,conflict:null});
+        },turn);
         if(turn!==epoch)return;
         rebases++;
         continue;
       }
       if (turn !== epoch) return;
-      await save({ ...state, queue, cursor: rev });
+      await transact(() => {
+        check(state.queue[0]?.op_id === op.op_id, "待上传记录已变动");
+        return save({ ...state, queue:state.queue.slice(1), cursor:rev });
+      },turn);
       if (turn !== epoch) return;
     }
+    const verify = !!state.verifyImport;
     const previousInvites = session.invitations,
       before = session.username,
       previousBooks = session.books;
@@ -404,7 +465,7 @@ async function sync() {
       membership,
       books,
       invitations,
-    } = await send();
+    } = await (verify ? post(url,{...scope,cursor:0,clock:Date.now()}) : send());
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
@@ -439,36 +500,56 @@ async function sync() {
       await storage.set("session", session);
       if (turn !== epoch) return;
     }
-    const merged = empty();
-    for (const k of types) {
-      const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
-      for (const r of db[k]) map.set(r.uuid, r);
-      merged[k] = [...map.values()];
-    }
-    validate(merged);
-    const now = Date.now();
-    let backup = state.backup;
-    if (!backup || now - backup >= 604800000) {
-      await storage.set(
-        "backup_" + partition(scope),
-        encodeFile(scope, merged, false, now),
-      );
+    await transact(async () => {
+      // An edit made while the pull was in flight wins over this stale response.
+      if (state.queue.length) {
+        clearTimeout(timer);
+        timer=setTimeout(sync,250);
+        return;
+      }
+      if (verify && ledgerDiff(state.db,db).some(x=>x.localOnly||x.changed)) {
+        await save({...state,conflict:{reason:"导入后云端与本机存在差异",details:[],rev}});
+        throw Object.assign(Error("导入后云端与本机存在差异，请先核对备份"),{status:409});
+      }
+      const merged = empty();
+      for (const k of types) {
+        const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
+        for (const r of db[k]) map.set(r.uuid, r);
+        merged[k] = [...map.values()];
+      }
+      validate(merged);
+      const now = Date.now();
+      let backup = state.backup;
+      if (!backup || now - backup >= 604800000) {
+        await storage.set(
+          "backup_" + partition(scope),
+          encodeFile(scope, merged, false, now),
+        );
+        if (turn !== epoch) return;
+        backup = now;
+      }
+      if (!verify && !reset && !state.denied && !state.conflict && state.cursor===rev &&
+          state.backup===backup && types.every(k=>!db[k].length)) {
+        state.last=now;
+        blocked=false;
+        warning="";
+        return;
+      }
+      await save({
+        ...state,
+        denied: false,
+        conflict: null,
+        db: merged,
+        verifyImport:false,
+        cursor: rev,
+        last: now,
+        backup,
+      });
       if (turn !== epoch) return;
-      backup = now;
-    }
-    await save({
-      ...state,
-      denied: false,
-      conflict: null,
-      db: merged,
-      cursor: rev,
-      last: now,
-      backup,
-    });
-    if (turn !== epoch) return;
-    blocked = false;
-    warning = "";
-    reminders();
+      blocked = false;
+      warning = "";
+      reminders();
+    },turn);
   } catch (e) {
     if (turn !== epoch) return;
     if (e.status === 403 && e.code === "WRITE_DENIED") {
@@ -499,10 +580,11 @@ async function sync() {
       blocked = true;
     warning = e instanceof TypeError ? "离线 · 等待联网" : e.message;
     if (state.queue.length) {
-      const op = state.queue[0];
-      op.attempt_count++;
-      op.last_error = warning;
-      await save(state);
+      await transact(() => {
+        const op = state.queue[0];
+        if (!op) return;
+        return save({...state, queue:[{...op,attempt_count:op.attempt_count+1,last_error:warning},...state.queue.slice(1)]});
+      },turn);
     }
     if (!blocked && turn === epoch && (!e.status || e.status >= 500)) {
       clearTimeout(timer);
@@ -511,7 +593,19 @@ async function sync() {
   } finally {
     if (turn === epoch) {
       busy = false;
-      if (!modal.open && !document.querySelector("#search:focus")) render();
+      const changed = initialBlock!==blocked || initialSession!==JSON.stringify(session) ||
+        (state && !sameRecords(initialDb,state.db));
+      if (changed && !modal.open && !document.querySelector("#search:focus")) render();
+      else if(changed && document.querySelector("#search:focus")) {
+        const list=document.querySelector("#houses");
+        if(list)list.innerHTML=houseList();
+        document.querySelector("#search").addEventListener("blur",()=>setTimeout(()=>{
+          if(turn===epoch && !modal.open && !document.querySelector("#search:focus"))render();
+        },200),{once:true});
+      }
+      else if(changed && modal.open) modal.addEventListener("close",()=>{
+        if(turn===epoch && !modal.open)render();
+      },{once:true});
       statusText();
     }
   }

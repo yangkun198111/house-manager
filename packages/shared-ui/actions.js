@@ -19,11 +19,16 @@ async function exportData(csv) {
 }
 async function importData(text) {
   check(allowed("import"), "没有导入权限");
-  const changes = decodeFile(scope, text);
+  const source=state.db;
+  const changes = decodeFile(scope, text.trim());
+  check(changes.length,"备份没有可导入的记录");
+  const summary=types.map(k=>[recordLabels[k],changes.filter(([t,r])=>t===k&&!r.is_deleted).length])
+    .filter(([,n])=>n).map(([k,n])=>k+" "+n).join(" · ");
+  const deleted=changes.filter(([,r])=>r.is_deleted).length;
   dialog(
     "确认合并",
-    `将导入 ${changes.length} 条记录，同编号记录会被覆盖；大批量数据将分批同步，未匹配的原记录保持不变。`,
-    () => commitImport(changes),
+    `将导入 ${changes.length} 条记录到「${esc(bookTitle(currentBook()))}」。<p>${summary} · 已删除 ${deleted} 条（仅在回收站显示）</p>同编号记录会被覆盖；大批量数据将分批同步，未匹配的原记录保持不变。`,
+    () => commitImport(changes,source),
     "确认导入",
   );
 }
@@ -443,11 +448,11 @@ function renameProfile(origin) {
 }
 function depositManager() {
   const list=live(state.db,"contracts");
-  const all=depositSummary(state.db);
+  const all=depositSummary(state.db,null,localDay());
   dialog("押金管理",'<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(all.balance)+'</b><div><span>累计实收<br>¥ '+yuan(all.received)+'</span><span>累计退还<br>¥ '+yuan(all.refunded)+'</span></div></section>'+
     "<small>按实收、实退登记。历史合同如已有押金但尚未登记，需核对实际金额后补录，不自动推算。</small>"+
     (list.map(c=>{
-      const d=depositSummary(state.db,c.uuid);
+      const d=depositSummary(state.db,c.uuid,localDay());
       return row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
         (c.status==="active"?"在租":"已退租")+" · 约定 ¥ "+yuan(c.deposit_cents)+" · 未退 ¥ "+yuan(d.balance),
         button("depositDetail","押金详情",c.uuid));
@@ -456,7 +461,7 @@ function depositManager() {
 function depositDetail(id) {
   const c=live(state.db,"contracts").find(r=>r.uuid===id);
   check(c,"合同不存在");
-  const d=depositSummary(state.db,id);
+  const d=depositSummary(state.db,id,localDay());
   const records=live(state.db,"deposit_records").filter(r=>r.contract_id===id).sort((a,b)=>b.paid_at.localeCompare(a.paid_at));
   dialog("押金详情",
     '<section class="reportSummary"><span>未退押金</span><b>¥ '+yuan(d.balance)+'</b><div><span>已收<br>¥ '+yuan(d.received)+'</span><span>已退<br>¥ '+yuan(d.refunded)+'</span></div></section>'+
@@ -469,7 +474,7 @@ function depositDetail(id) {
 function depositEntry(id,kind) {
   const c=live(state.db,"contracts").find(r=>r.uuid===id);
   check(c && allowed(kind==="receive"?"collect":"checkout"),"没有此项操作权限");
-  const d=depositSummary(state.db,id);
+  const d=depositSummary(state.db,id,localDay());
   const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
   check(max>0,"当前无可登记金额");
   dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):"退还押金",
@@ -528,7 +533,7 @@ async function changeTrash(kind,key,mode,count,includeRelated=false) {
   trashOnline();
   // Prevent periodic sync and local edits from racing the irreversible request.
   const turn=epoch;
-  busy=true;statusText();
+  trashPending=busy=true;statusText();
   clearTimeout(timer);
   try {
     await post(scope.workspace_id+(mode==="purge"?"/purge":"/trash"),{
@@ -541,7 +546,7 @@ async function changeTrash(kind,key,mode,count,includeRelated=false) {
     if(turn!==epoch)return;
     modal.close();
   } finally {
-    if(turn===epoch) {busy=false;statusText();}
+    if(turn===epoch) {trashPending=busy=false;statusText();}
   }
   if(turn===epoch) {
     await sync();
@@ -745,6 +750,43 @@ async function act(a, id) {
       return manageBooks();
     case "switch":
       return switchTo(session, id);
+    case "localRecords": {
+      const sections=types.map(k=>{
+        const rows=live(db,k);
+        return '<details class="localRows"><summary>'+recordLabels[k]+' · '+rows.length+' 条</summary>'+
+          rows.map(r=>{
+            const info=k==="tenants"?(active(db).some(c=>c.tenant_id===r.uuid)?"在租":"无在租合同"):
+              k==="contracts"?(r.status==="active"?"在租":"已退租")+" · "+esc(r.start_date):
+              k==="houses"?esc(r.address):k==="repairs"?nameOf("houses",r.house_id):"";
+            return row(trashName(k,r),info);
+          }).join("")+'</details>';
+      }).join("");
+      return dialog("本机明细","<small>"+esc(bookTitle(currentBook()))+" · 已删除记录请到回收站查看</small>"+sections+button("dataTools","返回数据与备份"));
+    }
+    case "compare": {
+      const panel=modal.querySelector("#syncInfo");
+      if(!panel) return;
+      const turn=epoch;
+      const btn=modal.querySelector('[data-a="compare"]');
+      btn.disabled=true;
+      btn.textContent="核对中";
+      try {
+        const remote=await post(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now()});
+        if(turn!==epoch||!modal.open||!panel.isConnected)return;
+        validate(remote.db);
+        const diff=ledgerDiff(state.db,remote.db);
+        const different=diff.some(d=>d.localOnly||d.cloudOnly||d.changed);
+        dialog("本机与云端核对",'<b>'+esc(bookTitle(currentBook()))+'</b><p>本机版本 '+state.cursor+' · 云端版本 '+remote.rev+' · 待上传 '+state.queue.length+' 条</p>'+
+          '<strong>'+(different?"发现差异":"有效记录内容一致")+'</strong>'+
+          diff.map(d=>row(recordLabels[d.k],"本机 "+d.local+" · 云端 "+d.cloud+
+            (d.localOnly||d.cloudOnly||d.changed?"<br>仅本机 "+d.localOnly+" · 仅云端 "+d.cloudOnly+" · 内容不同 "+d.changed:""))).join("")+
+          '<small>仅核对当前物业的有效记录，不含已删除数据和本机私密资料。核对不会覆盖数据。</small>'+button("dataTools","返回数据与备份"));
+      } finally {
+        btn.disabled=false;
+        btn.textContent="核对数据";
+      }
+      return;
+    }
     case "sync":
       if (modal.open) modal.close();
       return refreshPage();
@@ -810,6 +852,7 @@ async function act(a, id) {
           await save({
             ...state,
             queue: [],
+            verifyImport:false,
             denied: false,
             conflict: null,
             cursor: rev,

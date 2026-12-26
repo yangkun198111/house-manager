@@ -36,13 +36,7 @@ try {
   const click = (t) =>
     p.getByRole("button", { name: t, exact: true }).first().click();
   const fill = (k, v) => p.locator("[name=" + k + "]").fill(v);
-  const idle = () =>
-    p
-      .locator("#status")
-      .getByText("已同步")
-      .or(p.getByText("已同步", { exact: true }))
-      .first()
-      .waitFor();
+  const idle = () => p.waitForFunction(()=>!!state && !busy && !warning && !state.queue.length && !state.verifyImport);
   await p.goto("http://127.0.0.1:" + port);
   async function checkLayout(label) {
     for(const [width,height] of [[320,568],[360,740],[390,844],[430,900],[740,360],[360,330]]){
@@ -61,6 +55,16 @@ try {
           if(box(d).top<37||box(d).bottom>innerHeight-21)errors.push("dialog unsafe");
           if(form.scrollWidth>form.clientWidth+1)errors.push("form overflow");
           if(form.clientHeight<50)errors.push("not enough room to scroll");
+          for(const btn of d.querySelectorAll(".secretBox button")) {
+            if(!btn.offsetWidth) continue;
+            const a=box(btn),b=box(btn.previousElementSibling);
+            if(Math.abs(a.top-b.top)>1||a.left<b.right||Math.abs(a.height-b.height)>1) errors.push("secret toggle");
+          }
+          const pair=d.querySelectorAll("footer button");
+          if(pair.length===2) {
+            const a=box(pair[0]),b=box(pair[1]);
+            if(a.top!==b.top||Math.abs(a.width-b.width)>1||a.height!==b.height||a.right>=b.left)errors.push("confirmation alignment");
+          }
           const footer=d.querySelector("footer");
           if(footer && (box(footer).top<box(form).bottom-1||box(footer).bottom>box(d).bottom+1))errors.push("footer overlap");
         } else {
@@ -480,7 +484,7 @@ try {
   await p.locator(".settingList article").filter({hasText:"回收站"})
     .getByRole("button",{name:"查看",exact:true}).click();
   await p.locator("dialog").getByRole("button",{name:"恢复",exact:true}).click();
-  await p.locator("#status").click();
+  await p.evaluate(()=>sync());
   await idle();
   await p.reload();
   await idle();
@@ -681,7 +685,9 @@ try {
   await click("导入");
   await (await chooseFile).setFiles({name:"qa-backup.json",mimeType:"application/json",buffer:Buffer.from(file)});
   await click("确认导入");
-  await p.locator("#status").click();
+  await p.locator("#houses").getByText(/批量房源0$/).waitFor();
+  assert.equal(await p.locator("header #status").count(),0);
+  await p.evaluate(()=>sync());
   await idle();
   await p.reload();
   await idle();
