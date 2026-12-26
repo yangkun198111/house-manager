@@ -25,4 +25,13 @@ if grep -E 'FATAL EXCEPTION|Process: cn.house.manager,|Fatal signal.*cn.house.ma
   echo "FAIL: app crashed"; exit 1
 fi
 test -s emulator-evidence/launch.png
+python3 - <<'CHECK'
+import re,xml.etree.ElementTree as ET
+nodes=ET.parse("emulator-evidence/ui.xml").iter("node")
+views=[n for n in nodes if n.get("class")=="android.webkit.WebView" and n.get("package")=="cn.house.manager"]
+assert views, "WebView not found on login screen"
+x,y,right,bottom=map(int,re.findall(r"\d+",views[0].get("bounds")))
+assert y>0 and bottom>y and right>x, "WebView must start below the status bar"
+print("Android WebView bounds:",x,y,right,bottom)
+CHECK
 echo "PASS: APK installed, activity launched, no detected crash, screenshot captured"

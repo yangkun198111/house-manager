@@ -36,6 +36,13 @@ jobs:
           node --check dist/app.js
           node --test
           gradle -p apps/android assembleDebug
+      - name: Reserve space for the Android 15 userdata partition
+        run: |
+          if [ "$(df -Pk "$HOME" | awk 'END {print $4}')" -lt 12582912 ]; then
+            # Only the disposable hosted machine, after Gradle has built the APK.
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk
+          fi
+          df -h "$HOME"
       - name: Enable KVM acceleration
         run: |
           if [ ! -e /dev/kvm ]; then
