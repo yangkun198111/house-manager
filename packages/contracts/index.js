@@ -26,6 +26,16 @@ export function clean(k, r) {
     else check(typeof v === "string");
     obj[f] = v;
   }
+  // A restored, closed lease stays historical and must not return to trash
+  // on export/import or on a trip through a sync operation. Legacy rows
+  // have no flag; omit false to preserve the previous canonical format.
+  if (k === "contracts" && r.restored_from_trash !== undefined) {
+    check(typeof r.restored_from_trash === "boolean", "合同恢复标记无效");
+    if (r.restored_from_trash) {
+      check(r.status === "closed", "仅已退租合同可恢复为历史合同");
+      obj.restored_from_trash = true;
+    }
+  }
   return obj;
 }
 export function assertScope(s, o) {

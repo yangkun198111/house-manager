@@ -385,6 +385,23 @@ try {
   assert.equal(await p.locator("[name=rentDaysCustom]").inputValue(), "8");
   assert.ok(await p.getByRole("button", { name: "18:00" }).isDisabled());
   await click("关闭");
+  // Recover the closed contract as history, not an active rental.
+  await p.locator(".settingList article").filter({hasText:"回收站"})
+    .getByRole("button",{name:"查看",exact:true}).click();
+  await p.locator("dialog").getByRole("button",{name:"恢复",exact:true}).click();
+  await p.locator("#status").click();
+  await idle();
+  await p.reload();
+  await idle();
+  await click("收租");
+  await p.getByText("已退租历史",{exact:true}).waitFor();
+  assert.equal(await p.locator(".archivedLease").count(),1);
+  assert.equal(await p.locator(".leaseCard").count(),0);
+  await click("设置");
+  await p.locator(".settingList article").filter({hasText:"回收站"})
+    .getByRole("button",{name:"查看",exact:true}).click();
+  assert.equal(await p.locator(".trashList").getByRole("button",{name:"恢复",exact:true}).count(),0);
+  await click("关闭");
   await click("管理物业");
   await p.getByRole("heading", { name: "我的物业" }).waitFor();
   const panel = p.locator("dialog");

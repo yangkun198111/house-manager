@@ -45,7 +45,12 @@ function button(a, label, id = "", cls = "") {
       (a === "repair" && !allowed("repairs")))
   )
     return "";
-  if (a === "restore" && !allowed(id.split(":")[0])) return "";
+  if (a === "restore") {
+    const kind = id.split(":")[0];
+    // Restoring contracts and associated financial records requires the
+    // full data-write permission recognised by mayWrite on the server.
+    if (!allowed("import") && !allowed(kind)) return "";
+  }
   return `<button type="button" data-a="${a}" data-id="${esc(id)}" class="${cls}">${label}</button>`;
 }
 const primary = (a, label, id) => button(a, label, id, "primary");

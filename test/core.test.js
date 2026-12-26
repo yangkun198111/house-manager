@@ -685,3 +685,51 @@ test("账本名与昵称独立同步，只有所有者能改账本名称", async
   assert.equal(after.rev, before.rev);
   assert.equal((await call("refresh", owner)).books[0].name, "南巷公寓");
 });
+
+test("已退租合同恢复后保持历史状态、同步及导出均保留标记", async () => {
+  const { register, sync, accept, call } = fixture();
+  const a = await register("restore-owner@example.org");
+  const b = await register("restore-member@example.org");
+  await sync(a, create);
+  await sync(a, payment(contract, id(), "2024-02-01", 123), 1);
+  const closed = (await sync(a)).db.contracts[0];
+  assert.equal(closed.status, "closed");
+  const changes = [["contracts", { ...closed, restored_from_trash: true }]];
+  await call(a.workspace_id + "/members", {
+    account: "restore-member@example.org", role: "member", status: 1,
+    rights: ["trash", "checkout"],
+  }, a.access_token);
+  await accept(b);
+  await sync({ ...b, workspace_id: a.workspace_id }, changes, 2, 403);
+  await sync(a, changes, 2);
+  const { db } = await sync(a);
+  assert.equal(db.contracts[0].restored_from_trash, true);
+  assert.equal(db.contracts[0].status, "closed");
+  assert.equal(active(db).length, 0);
+  assert.equal(db.rent_records.length, 1);
+  assert.equal(propertyStats(db, "2024-02-01").vacant.length, 1);
+  for (const csv of [false, true]) {
+    const restored = decodeFile(a, encodeFile(a, db, csv, Date.now()));
+    assert.equal(restored.find(([k]) => k === "contracts")[1].restored_from_trash, true);
+  }
+  await sync(a, [["contracts", { ...contract, restored_from_trash: true }]], 3, 400);
+  await call(a.workspace_id + "/purge", {
+    kind: "contracts", uuid: contract.uuid, cursor: 3
+  }, a.access_token, 409);
+});
+
+test("永久删除拒绝在用记录及过时游标，并让旧客户端重新拉取", async () => {
+  const { register, call, sync } = fixture();
+  const a = await register("purge-owner@example.org");
+  const purge = (cursor, status) => call(a.workspace_id + "/purge", {
+    kind: "houses", uuid: house.uuid, cursor
+  }, a.access_token, status);
+  await sync(a, [["houses", house]]);
+  await purge(1, 409);
+  await sync(a, [["houses", { ...house, is_deleted: 1 }]], 1);
+  await purge(1, 409);
+  assert.equal((await purge(2, 200)).rev, 3);
+  const result = await sync(a, null, 2);
+  assert.equal(result.reset, true);
+  assert.equal(result.db.houses.length, 0);
+});
