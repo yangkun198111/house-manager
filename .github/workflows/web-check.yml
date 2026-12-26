@@ -246,7 +246,7 @@ jobs:
             await fill("rent", "3200.12");
             await click("保存修改");
             await click("首页");
-            const due = p.getByRole("button", { name: "到期通知", exact: true });
+            const due = p.locator('button[data-a="due"]');
             await due.waitFor();
             assert.equal(await due.count(), 1);
             assert.equal(await p.locator("main .alert[data-a=focus]").count(), 0);
@@ -439,7 +439,7 @@ jobs:
             await fill("nickname", "南巷房东");
             await inPanel("保存昵称");
             await panel.getByText("南巷房东的房源", { exact: true }).waitFor();
-            assert.equal(await accountButton.innerText(), "南巷房东");
+            assert.equal(await accountButton.innerText(), "南");
             await inPanel("改名");
             await fill("name", "南巷公寓");
             await inPanel("保存物业名");
@@ -485,7 +485,7 @@ jobs:
             await verify("register", "second@example.org");
             await click("注册并登录");
             await idle();
-            assert.equal(await accountButton.innerText(), "second");
+            assert.equal(await accountButton.innerText(), "S");
           
             await click("设置");
             await click("管理");
