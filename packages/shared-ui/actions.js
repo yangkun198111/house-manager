@@ -558,11 +558,11 @@ function archiveDialog(kind,key) {
   const group=affected.length>1;
   if(group&&!allowed("import")) return dialog("关联资料需要管理权限",
     "<p>此记录包含关联单据，请联系具有全部业务维护权限的管理员整体处理。</p>"+trashPreview(affected));
-  return dialog("移入回收站",
+  return dialog(kind==="houses"?"删除房屋":"移入回收站",
     '<p>'+trashName(kind,root)+'</p>'+trashPreview(affected)+
-    (group?"<p>将同时移入以上关联资料。暂时从正常列表及统计中移除，可整体恢复；不会删除其他房屋或租客档案。需联网并完成同步。</p>":"<p>此记录可从回收站恢复，尚未永久删除。</p>"),
+    (group?"<p>以上资料会一起移入回收站，可整体恢复。其他房屋和租客档案不受影响。</p>":"<p>此记录可从回收站恢复，尚未永久删除。</p>"),
     ()=>group?changeTrash(kind,key,"archive",affected.length):commit([[kind,{...root,is_deleted:1}]]),
-    group?"确认整体移入回收站":"确认移入回收站");
+    kind==="houses"?"确定":group?"确认整体移入回收站":"确认移入回收站");
 }
 function restoreTrash(kind,key) {
   const rows=restoreRows(state.db,kind,key);
@@ -584,10 +584,9 @@ function purgeDialog(kind,key) {
   }
   return dialog("永久删除",
     '<p>'+trashName(kind,root)+'</p>'+trashPreview(rows)+
-    '<p>以上资料将从本机及云端永久删除，无法在回收站恢复。租客档案和其他房屋不会被连带删除。建议先导出备份。</p>'+
-    '<label>输入“永久删除”确认<input name="confirm" required autocomplete="off" placeholder="永久删除"></label>',
-    v=>{check(v.confirm.trim()==="永久删除","请输入“永久删除”确认");return changeTrash(kind,key,"purge",rows.length,true);},
-    "确认永久删除");
+    '<p>将永久删除以上资料，所有设备同步后生效。删除后无法从回收站恢复。</p>',
+    ()=>changeTrash(kind,key,"purge",rows.length,true),
+    "确定");
 }
 async function act(a, id) {
   if (a === "sendCode") return requestCode();

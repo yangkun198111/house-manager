@@ -627,11 +627,12 @@ function dialog(title, body, submit, label = "保存") {
   const openedAt = state.cursor;
   modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
+  const confirmation = title==="永久删除" || title==="删除房屋";
   modal.innerHTML =
-    group(title, button("dismiss", label === "确定收租" || title === "永久删除" ? "取消" : "关闭")) +
+    group(title, confirmation ? "" : button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form id="dialogBody">${body}<div class="error"></div></form>` +
-    (submit ? '<footer><button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
-  modal.classList.toggle("destructive", ["永久删除","移入回收站","同步已暂停"].includes(title));
+    (submit ? '<footer>'+(confirmation?button("dismiss","取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
+  modal.classList.toggle("destructive", ["永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
   const errorNode = formNode.querySelector(".error");
   errorNode.setAttribute("role", "alert");
@@ -640,7 +641,7 @@ function dialog(title, body, submit, label = "保存") {
   formNode.onsubmit = async (e) => {
     e.preventDefault();
     if (!submit) return;
-    const btn = modal.querySelector("footer button");
+    const btn = modal.querySelector("footer button[type=submit]");
     if (btn) btn.disabled = true;
     try {
       check(openedAt === state.cursor, "同步版本已更新，请关闭后重新打开");
@@ -648,12 +649,12 @@ function dialog(title, body, submit, label = "保存") {
     } catch (err) {
       showError(err);
       if(errorNode.isConnected) errorNode.scrollIntoView({block:"nearest"});
-      if (btn && modal.open) { btn.disabled = true; btn.dataset.blocked = "true"; }
+      if (!confirmation && btn && modal.open) { btn.disabled = true; btn.dataset.blocked = "true"; }
     } finally {
       if (btn && btn.dataset.blocked !== "true") btn.disabled = false;
     }
   };
-  formNode.addEventListener("input", () => { const btn = modal.querySelector("footer button"); if (btn?.dataset.blocked === "true") { btn.disabled = false; delete btn.dataset.blocked; } });
+  formNode.addEventListener("input", () => { const btn = modal.querySelector("footer button[type=submit]"); if (btn?.dataset.blocked === "true") { btn.disabled = false; delete btn.dataset.blocked; } });
   modal.showModal();
   formNode.scrollTop = 0;
 }
@@ -760,7 +761,7 @@ async function editHouse(id) {
       (failed
         ? "<small>本机账号密码暂时无法解密，保存房源将保留原加密记录。</small>"
         : utilityPanel()) +
-      (r ? button("delete", "移入回收站", "houses:" + id, "danger") : ""),
+      (r ? button("delete", "删除", "houses:" + id, "danger") : ""),
     async (v) => {
       const form = modal.querySelector("form"),
         panel = form.querySelector(".utilities");

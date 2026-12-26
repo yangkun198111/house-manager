@@ -625,11 +625,11 @@ try {
   const trashRow=()=>p.locator(".trashList article").filter({has:p.getByText("待回收房源",{exact:true})});
   await click("首页");
   await trashHouse();
-  await click("移入回收站");
+  await click("删除");
   await p.getByText(/合同 1 条、租金流水 1 条、维修记录 1 条、押金流水 2 条/).waitFor();
-  await click("关闭");
+  await click("取消");
   assert.equal(await p.evaluate(id=>state.db.houses.find(h=>h.uuid===id).is_deleted,trashFixture.house),0);
-  await trashHouse();await click("移入回收站");await click("确认整体移入回收站");
+  await trashHouse();await click("删除");await click("确定");
   await idle();
   await openTrash();
   await checkLayout("trash");
@@ -638,14 +638,18 @@ try {
   await click("确认整体恢复");
   await idle();await p.reload();await idle();
   assert.equal(await p.evaluate(id=>state.db.contracts.find(c=>c.uuid===id).restored_from_trash,trashFixture.contract),true);
-  await click("首页");await trashHouse();await click("移入回收站");await click("确认整体移入回收站");await idle();
+  await click("首页");await trashHouse();await click("删除");await click("确定");await idle();
   await openTrash();
   await trashRow().getByRole("button",{name:"删除",exact:true}).click();
   await p.getByRole("heading",{name:"永久删除",exact:true}).waitFor();
   await checkLayout("purge");
-  await fill("confirm","错误");await click("确认永久删除");
-  await p.getByText("请输入“永久删除”确认",{exact:true}).waitFor();
-  await fill("confirm","永久删除");await click("确认永久删除");
+  assert.equal(await panel.locator("input").count(),0);
+  assert.deepEqual(await panel.locator("button").allTextContents(),["取消","确定"]);
+  await click("取消");
+  assert.ok(await p.evaluate(id=>state.db.houses.some(h=>h.uuid===id&&h.is_deleted),trashFixture.house));
+  await openTrash();
+  await trashRow().getByRole("button",{name:"删除",exact:true}).click();
+  await click("确定");
   await idle();await p.reload();await idle();
   assert.deepEqual(await p.evaluate(({house,keep,contract})=>({
     removed:!state.db.houses.some(r=>r.uuid===house)&&!state.db.contracts.some(r=>r.uuid===contract),
