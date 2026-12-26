@@ -522,6 +522,27 @@ try {
   await panel.getByText("数据同步").waitFor();
   await click("关闭");
   await trustedLogin("second@example.org");
+  // Real file chooser and upload queue, in the isolated second account.
+  const countBefore = await p.evaluate(() => state.db.houses.length);
+  const file = await p.evaluate(() => {
+    const db = empty();
+    db.houses = Array.from({length:81},(_,i)=>({
+      uuid: crypto.randomUUID(), name:"批量房源"+i, address:"", area:"",
+      base_rent_cents:10000, deposit_cents:0, meter_info:"", remark:"", is_deleted:0
+    }));
+    return encodeFile(scope, db, false, Date.now());
+  });
+  await click("打开");
+  const chooseFile = p.waitForEvent("filechooser");
+  await click("导入");
+  await (await chooseFile).setFiles({name:"qa-backup.json",mimeType:"application/json",buffer:Buffer.from(file)});
+  await click("确认导入");
+  await p.locator("#status").click();
+  await idle();
+  await p.reload();
+  await idle();
+  assert.equal(await p.evaluate(() => state.db.houses.length),countBefore+81);
+  assert.equal(await p.evaluate(() => state.queue.length),0);
   console.log("Browser smoke passed");
 } finally {
   server.kill();

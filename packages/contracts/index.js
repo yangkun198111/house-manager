@@ -6,6 +6,7 @@ import {
   validDate,
   canCollectRent,
   payment,
+  apply,
 } from "../domain/index.js";
 export const fields = {
   houses: "name address area base_rent_cents deposit_cents meter_info remark",
@@ -92,6 +93,50 @@ export function decodeFile(s, text) {
   }
   validate(data);
   return types.flatMap((k) => data[k].map((r) => [k, clean(k, r)]));
+}
+
+// Imports are complete snapshots, but the API only accepts 80 changes and
+// a bounded request body. Preflight the final merge and every intermediate
+// batch before persisting anything. Parents precede additions, and parent
+// deletions follow the dependent deletions. Preserve the owner's merge
+// semantics instead of silently replacing unrelated records.
+export function planImport(db, input, now) {
+  const existing = Object.fromEntries(types.map(k => [k, new Map(db[k].map(r => [r.uuid, r]))]));
+  const changes = input.map(([k,r]) => [k, clean(k,r)]).filter(([k,r]) => {
+    const old = existing[k].get(r.uuid);
+    return !old || JSON.stringify(clean(k,old)) !== JSON.stringify(r);
+  });
+  if (!changes.length) return { db, batches: [] };
+  apply(db, changes, now); // full merged snapshot must be valid
+  const phase = ([k,r]) => {
+    const old = existing[k].get(r.uuid);
+    if (k === "houses" || k === "tenants") return r.is_deleted && old ? 5 : 0;
+    if (k === "contracts") {
+      if (r.is_deleted && old) return 4;
+      return r.status === "active" && !r.is_deleted ? 2 : 1;
+    }
+    return 3;
+  };
+  const sorted = changes.slice().sort((a,b) => phase(a)-phase(b));
+  const batches = [];
+  let batch = [], next = db;
+  const flush = () => {
+    if (!batch.length) return;
+    next = apply(next, batch, now);
+    batches.push(batch);
+    batch = [];
+  };
+  for (const row of sorted) {
+    const candidate = [...batch,row];
+    if (batch.length && (candidate.length > 80 ||
+        new TextEncoder().encode(JSON.stringify(candidate)).length > 80000)) {
+      flush();
+    }
+    batch.push(row);
+    check(new TextEncoder().encode(JSON.stringify(batch)).length <= 80000, "单条记录过大，无法导入");
+  }
+  flush();
+  return { db: next, batches };
 }
 
 // Verify the actual rows, never a client-provided action or role.

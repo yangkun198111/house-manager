@@ -12,7 +12,7 @@ import {
   payment,
   active,
 } from "../packages/domain/index.js";
-import { encodeFile, decodeFile } from "../packages/contracts/index.js";
+import { encodeFile, decodeFile, planImport } from "../packages/contracts/index.js";
 const id = () => crypto.randomUUID();
 const house = {
   uuid: id(),
@@ -732,4 +732,47 @@ test("永久删除拒绝在用记录及过时游标，并让旧客户端重新�
   const result = await sync(a, null, 2);
   assert.equal(result.reset, true);
   assert.equal(result.db.houses.length, 0);
+});
+
+test("大容量整账本恢复分批保留全部记录及关联，且每批符合云端限制", async () => {
+  const { register, sync } = fixture();
+  const a = await register("bulk-owner@example.org");
+  const source = Array.from({length: 85}, (_,i) => {
+    const h = {...house, uuid: id(), name:"备份房源"+i};
+    const t = {...create[1][1], uuid:id()};
+    const c = {...contract, uuid:id(),house_id:h.uuid,tenant_id:t.uuid};
+    return [["houses",h],["tenants",t],["contracts",c]];
+  }).flat();
+  const original = apply(empty(), source, 1);
+  for (const csv of [false,true]) {
+    const decoded = decodeFile(a, encodeFile(a, original, csv, 1));
+    const plan = planImport(empty(), decoded, 2);
+    assert.ok(plan.batches.length > 1);
+    assert.ok(plan.batches.every(b => b.length <= 80 && new TextEncoder().encode(JSON.stringify(b)).length <= 80000));
+    assert.equal(plan.db.houses.length,85);
+    assert.equal(plan.db.contracts.length,85);
+  }
+  let cursor = 0;
+  for (const b of planImport(empty(), source, 2).batches) {
+    cursor = (await sync(a,b,cursor)).rev;
+  }
+  const downloaded=(await sync(a)).db;
+  assert.equal(downloaded.houses.length,85);
+  assert.equal(downloaded.tenants.length,85);
+  assert.equal(downloaded.contracts.length,85);
+  assert.equal(planImport(downloaded, source, 3).batches.length,0);
+  assert.throws(() => planImport(downloaded,[["houses",{...downloaded.houses[0],is_deleted:1}]],4), /关联/);
+  assert.equal(downloaded.houses[0].is_deleted,0);
+});
+
+test("分批恢复含已删除父记录的完整备份，并保留正常关联", () => {
+  const h={...house,is_deleted:1};
+  const t={...create[1][1],is_deleted:1};
+  const c={...contract,is_deleted:1,status:"closed"};
+  const rows=[["houses",h],["tenants",t],["contracts",c]];
+  const filler=Array.from({length:82},(_,i)=>["houses",{...house,uuid:id(),name:"房"+i}]);
+  const plan=planImport(empty(),[...rows,...filler],1);
+  assert.equal(plan.db.houses.length,83);
+  assert.equal(plan.db.contracts[0].is_deleted,1);
+  assert.ok(plan.batches.length>1);
 });

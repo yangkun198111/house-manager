@@ -22,8 +22,8 @@ async function importData(text) {
   const changes = decodeFile(scope, text);
   dialog(
     "确认合并",
-    `将导入 ${changes.length} 条记录，同编号记录会被覆盖。`,
-    () => commit(changes),
+    `将导入 ${changes.length} 条记录，同编号记录会被覆盖；大批量数据将分批同步，未匹配的原记录保持不变。`,
+    () => commitImport(changes),
     "确认导入",
   );
 }

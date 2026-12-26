@@ -310,6 +310,33 @@ async function commit(changes, localUtility) {
   modal.close();
   render();
 }
+// Import is a single local transaction even when cloud upload is split
+// into several normal, idempotent, versioned sync operations.
+async function commitImport(changes) {
+  const turn = epoch;
+  check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
+  check(allows(currentBook(), "import"), "没有导入权限");
+  const now = Date.now();
+  const plan = planImport(state.db, changes, now);
+  if (!plan.batches.length) {
+    modal.close();
+    notify("导入数据已与本机一致");
+    return;
+  }
+  const ops = plan.batches.map(batch => ({
+    ...scope, op_id: uid(), created_at: now,
+    attempt_count: 0, last_error: "", changes: batch,
+  }));
+  check(ops.every(op => new Blob([JSON.stringify(op)]).size < 88000), "操作数据过大");
+  await save({ ...state, db: plan.db, queue: [...state.queue, ...ops] });
+  if (turn !== epoch) return;
+  reminders();
+  clearTimeout(timer);
+  timer = setTimeout(sync, 3000);
+  modal.close();
+  render();
+  notify("已合并到本机，将分批同步 " + ops.length + " 个批次");
+}
 async function sync() {
   if (!session || busy || (blocked && !state?.denied)) return;
   const turn = epoch;
