@@ -33,13 +33,13 @@ jobs:
           & $adb version
           & $adb start-server
           $deviceLines = & $adb devices
-          $ready = @($deviceLines | Select-String -Pattern '^\\S+\\s+device$')
+          $ready = @($deviceLines | Select-String -Pattern '^\S+\s+device$')
           if ($ready.Count -eq 0) {
             Write-Host ($deviceLines -join "`n")
             throw 'No authorized Android device found. Unlock the OPPO phone, enable USB debugging, and accept the RSA prompt.'
           }
           if ($ready.Count -gt 1) { Write-Host 'Multiple devices detected; the first authorized device will be used.' }
-          $serial = (($ready[0].Line -split '\\s+')[0])
+          $serial = (($ready[0].Line -split '\s+')[0])
           "ADB_EXE=$adb" | Out-File -FilePath $env:GITHUB_ENV -Append
           "ANDROID_DEVICE_SERIAL=$serial" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "Using Android device: $serial"
