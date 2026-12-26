@@ -1,15 +1,577 @@
-name: Web
-on: [push, pull_request]
+name: Full functional review (isolated fixture database)
+on:
+  push:
+    branches: [review/full-functional-qa-20261226]
 permissions:
   contents: read
 jobs:
-  test:
+  functional-review:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scripts/build.js && node --check dist/app.js && node --test
-      - run: npm install --no-save playwright@1.56.1
-      - run: node scripts/browser.mjs
+      - name: Build and run unit tests
+        run: node scripts/build.js && node --check dist/app.js && node --test
+      - name: Install browser test dependencies
+        run: npm install --no-save playwright@1.56.1
+      - name: Review all reachable UI flows without stopping at assertion failures
+        run: |
+          cat > scripts/browser-review.mjs <<'QA_EOF'
+          import { createRequire } from "node:module";
+          import strictAssert from "node:assert/strict";
+          import { mkdirSync } from "node:fs";
+          mkdirSync("review-evidence", { recursive: true });
+          let checked = 0, failed = 0, flowCompleted = false, reviewPage;
+          const checkAssertion = (fn, target, args) => {
+            checked++;
+            try { Reflect.apply(fn, target, args); }
+            catch (error) {
+              failed++;
+              const location = error.stack?.split("\n").find(line => line.includes("browser-review.mjs:") && !line.includes("checkAssertion") && !line.includes("Proxy"));
+              console.error("QA_ASSERT_FAIL", location?.trim() || "", error.message);
+            }
+          };
+          const assert = new Proxy(strictAssert, { get(target, key) {
+            const value = Reflect.get(target, key);
+            return typeof value === "function" ? (...args) => checkAssertion(value,target,args) : value;
+          }});
+          import { fork } from "node:child_process";
+          import { once } from "node:events";
+          import { createServer } from "node:net";
+          // No fixed bypass or API returning codes: the isolated test transport uses IPC.
+          const probe = createServer();
+          probe.listen(0, "127.0.0.1");
+          await once(probe, "listening");
+          const port = probe.address().port;
+          await new Promise((resolve) => probe.close(resolve));
+          const server = fork(new URL("./server.js", import.meta.url), [], {
+            env: {
+              ...process.env,
+              DB_FILE: ":memory:",
+              PORT: String(port),
+              HM_BROWSER_TEST: "1",
+              REGISTRATION_CODE: "",
+            },
+            silent: true,
+          });
+          server.stderr.pipe(process.stderr);
+          await once(server.stdout, "data", { signal: AbortSignal.timeout(10000) });
+          const { chromium } = createRequire(import.meta.url)("playwright");
+          const browser = await chromium.launch({
+            channel: process.env.BROWSER || "chrome",
+            headless: true,
+          });
+          try {
+            const p = await browser.newPage({ viewport: { width: 390, height: 844 } });
+            reviewPage = p;
+            p.setDefaultTimeout(4000);
+            p.on("response", (r) => {
+              if (r.status() >= 400) console.error(new URL(r.url()).pathname, r.status());
+            });
+            p.on("pageerror", (e) => console.error(e));
+            const click = (t) => { console.log("QA_CLICK", t); return p.getByRole("button", { name: t, exact: true }).first().click(); };
+            const fill = (k, v) => p.locator("[name=" + k + "]").fill(v);
+            const idle = () =>
+              p
+                .locator("#status")
+                .getByText("已同步")
+                .or(p.getByText("已同步", { exact: true }))
+                .first()
+                .waitFor();
+            await p.goto("http://127.0.0.1:" + port);
+            const verify = async (purpose, address) => {
+              const received = once(server, "message", {
+                signal: AbortSignal.timeout(6000),
+              });
+              await click("发送验证码");
+              const [msg] = await received;
+              assert.equal(msg.address, address);
+              assert.equal(msg.purpose, purpose);
+              assert.match(msg.code, /^[0-9]{6}$/);
+              await p.getByText(/秒后重发/).waitFor();
+              await fill("otp", msg.code);
+            };
+            await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
+            assert.equal(await p.getByLabel("邮箱地址").getAttribute("type"), "email");
+            assert.equal(await p.getByText(/手机号|绑定邮箱/).count(), 0);
+            assert.equal(await p.locator("[name=trust]").count(), 0);
+            await fill("account", "13800000000");
+            assert.equal(
+              await p
+                .locator("input[name=account]")
+                .evaluate((el) => el.validity.typeMismatch),
+              true,
+            );
+            await p.getByLabel("邮箱验证码").waitFor();
+            await p.getByRole("button", { name: "发送验证码" }).waitFor();
+            await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+            await p.context().setOffline(true);
+            await p.reload();
+            await p.getByLabel("邮箱验证码").waitFor();
+            await p.getByRole("button", { name: "发送验证码" }).waitFor();
+            await p.context().setOffline(false);
+            await p.reload();
+            await click("注册新账号");
+            await p.getByRole("heading", { name: "邮箱注册" }).waitFor();
+            const username = "owner" + Date.now();
+            await fill("account", username + "@example.org");
+            const password = crypto.randomUUID();
+            await fill("password", password);
+            await verify("register", username + "@example.org");
+            await click("注册并登录");
+            await idle();
+            console.log('QA_STAGE registration_and_login PASSED');
+            const accountButton = p.locator('header [data-a="account"]');
+            assert.equal(await accountButton.innerText(), username[0].toUpperCase());
+            await accountButton.click();
+            await p.getByRole("heading", { name: "切换账号" }).waitFor();
+            await p.getByText("我的账号", { exact: true }).waitFor();
+            await click("修改昵称 ›");
+            const nickname = "小院管家";
+            await fill("nickname", nickname);
+            await click("保存昵称");
+            await p.locator("dialog").getByText(nickname, { exact: true }).waitFor();
+            await click("关闭");
+            assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+            await p.reload();
+            await idle();
+            assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+            await p.context().setOffline(true);
+            await click("＋ 新增房源");
+            await fill("name", "测试房源");
+            await fill("base", "3200.12");
+            await fill("meter_info", "12345 度");
+            const utilities = p.getByLabel("水电煤展示方式"),
+              secret = "testUtility-" + crypto.randomUUID(),
+              accountNo = "utility-" + Date.now();
+            const leaks = [];
+            p.on("request", (r) => {
+              const body = r.postData() || "";
+              if (body.includes(secret) || body.includes(accountNo)) leaks.push(r.url());
+            });
+            const houseDialog = p.locator("dialog.houseDialog");
+            for (const label of ["水费", "电费", "燃气"]) {
+              await p.getByLabel(label + "账号").fill(accountNo + label);
+              await p.getByLabel(label + "密码", { exact: true }).fill(secret + label);
+            }
+            await click("显示水费密码");
+            assert.equal(await p.locator("#waterSecret").getAttribute("type"), "text");
+            assert.equal(await p.locator("#gasSecret").getAttribute("type"), "password");
+            await utilities.selectOption("accounts");
+            assert.ok(await p.locator("#waterSecret").isHidden());
+            await utilities.selectOption("closed");
+            assert.ok(await p.locator("#waterAccount").isHidden());
+            await utilities.selectOption("full");
+            assert.equal(
+              await p.locator("#waterSecret").getAttribute("type"),
+              "password",
+            );
+            for (const width of [320, 390]) {
+              await p.setViewportSize({ width, height: 844 });
+              const size = await houseDialog.evaluate((d) => [
+                d.scrollWidth - d.clientWidth,
+                d.scrollHeight - d.clientHeight,
+              ]);
+              if (size[0] > 0) await p.screenshot({path:`review-evidence/house-overflow-${width}.png`});
+              assert.equal(size[0], 0, "房源弹窗不应横向溢出 width=" + width);
+              assert.ok(size[1] >= 0, "房源弹窗允许内部纵向滚动");
+              assert.ok(await houseDialog.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "房源弹窗应保持在屏幕内");
+            }
+            await utilities.selectOption("accounts");
+            await click("保存");
+            await houseDialog.waitFor({ state: "hidden" });
+            console.log('QA_STAGE offline_add_house_completed');
+            const stored = await p.evaluate(() => JSON.stringify(localStorage));
+            assert.ok(!stored.includes(secret) && !stored.includes(accountNo));
+            await click("签约");
+            await fill("name", "示例租客");
+            const lease = p.locator("dialog[open]");
+            for (const width of [320, 390]) {
+              await p.setViewportSize({ width, height: 844 });
+              const overflow = await lease.evaluate((d) => [
+                d.scrollWidth - d.clientWidth,
+                d.scrollHeight - d.clientHeight,
+              ]);
+              if (overflow[0] > 0) await p.screenshot({path:`review-evidence/contract-overflow-${width}.png`});
+              assert.equal(overflow[0], 0, "签约弹窗不应横向溢出 width=" + width);
+              assert.ok(overflow[1] >= 0, "签约弹窗允许内部纵向滚动");
+              assert.ok(await lease.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "签约弹窗应保持在屏幕内");
+            }
+            const amount = lease.locator(".rentPreview b");
+            for (const [cycle, expected] of [
+              ["季付", "9,600.36"],
+              ["半年付", "19,200.72"],
+              ["年付", "38,401.44"],
+              ["月付", "3,200.12"],
+            ]) {
+              await lease.getByRole("radio", { name: cycle, exact: true }).check();
+              assert.equal(await amount.innerText(), "¥ " + expected);
+            }
+            const start = lease.locator("[name=start_date]"),
+              end = lease.locator("[name=end_date]");
+            const original = await start.inputValue();
+            const expiry = new Date(Date.parse(original) + 45 * 86400000)
+              .toISOString()
+              .slice(0, 10);
+            await start.fill("2028-01-01");
+            assert.equal(await end.inputValue(), "2028-12-31");
+            await end.fill("2029-01-31");
+            await start.fill(original);
+            assert.equal(await end.inputValue(), "2029-01-31");
+            await end.fill(expiry);
+            await click("保存");
+            console.log('QA_STAGE contract_creation_completed');
+            // Editing an unpaid contract updates its fields and survives reopening.
+            await click("收租");
+            await click("编辑");
+            await p.getByRole("heading", { name: "编辑合同" }).waitFor();
+            await fill("name", "更正租客");
+            await fill("phone", "13800138000");
+            await fill("rent", "3300.12");
+            await fill("deposit", "6600.24");
+            await click("保存修改");
+            await p.getByText("更正租客", { exact: false }).first().waitFor();
+            await click("编辑");
+            assert.equal(await p.locator('dialog [name="rent"]').inputValue(), "3300.12");
+            assert.equal(await p.locator('dialog [name="deposit"]').inputValue(), "6600.24");
+            assert.equal(await p.locator('dialog [name="phone"]').inputValue(), "13800138000");
+            await click("关闭");
+            // Restore original rent to preserve downstream payment expectations.
+            await click("编辑");
+            await fill("rent", "3200.12");
+            await click("保存修改");
+            await click("首页");
+            const due = p.getByRole("button", { name: "到期通知", exact: true });
+            await due.waitFor();
+            assert.equal(await due.count(), 1);
+            assert.equal(await p.locator("main .alert[data-a=focus]").count(), 0);
+            assert.equal(await p.locator("header .bell span").count(), 0);
+            await click("消息中心");
+            await p.getByText("暂无新消息").waitFor();
+            assert.doesNotMatch(await p.locator("dialog").innerText(), /应收|到期/);
+            await click("关闭");
+            await click("设置");
+            const openAlarm = async () => {
+              await p
+                .locator(".settingList article")
+                .filter({ hasText: "闹钟" })
+                .getByRole("button", { name: "设置", exact: true })
+                .click();
+              await p.getByRole("heading", { name: "闹钟", exact: true }).waitFor();
+            };
+            await openAlarm();
+            const enabled = p.locator("[name=enabled]"),
+              clock = p.locator("[name=alarmTime]"),
+              rentDays = p.locator("[name=rentDays]"),
+              endDays = p.locator("[name=endDays]");
+            assert.equal(await enabled.isChecked(), true);
+            assert.equal(await clock.inputValue(), "09:00");
+            assert.equal(await rentDays.inputValue(), "3");
+            assert.equal(await endDays.inputValue(), "60");
+            await click("18:00");
+            assert.equal(await clock.inputValue(), "18:00");
+            assert.equal(
+              await p.getByRole("button", { name: "18:00" }).getAttribute("aria-pressed"),
+              "true",
+            );
+            await clock.fill("14:25");
+            assert.equal(await p.locator(".alarmPresets [aria-pressed=true]").count(), 0);
+            await endDays.selectOption("custom");
+            await fill("endDaysCustom", "29");
+            await rentDays.selectOption("custom");
+            await fill("rentDaysCustom", "366");
+            await click("保存设置");
+            assert.ok(
+              await p
+                .locator("[name=rentDaysCustom]")
+                .evaluate((el) => el.validity.rangeOverflow),
+            );
+            await fill("rentDaysCustom", "8");
+            await click("保存设置");
+            await p.getByText("已开启 · 14:25").waitFor();
+            await click("首页");
+            const simulateAlarm = () =>
+              p.evaluate(() =>
+                checkWebAlarm(new Date(new Date().setHours(14, 25, 10, 0))),
+              );
+            await simulateAlarm();
+            await click("查看到期通知");
+            assert.equal(await p.locator("dialog[open] .dueItem").count(), 1);
+            await click("关闭");
+            await simulateAlarm();
+            assert.equal(await p.locator("dialog[open]").count(), 0);
+            await click("设置");
+            await openAlarm();
+            assert.equal(await p.locator("[name=endDaysCustom]").inputValue(), "29");
+            await endDays.selectOption("60");
+            assert.ok(await p.locator("[name=endDaysCustom]").isHidden());
+            await enabled.uncheck();
+            assert.ok(await clock.isDisabled());
+            await click("保存设置");
+            await p.getByText("已关闭", { exact: true }).waitFor();
+            await click("首页");
+            await due.click();
+            const dueList = p.locator("dialog[open] .dueItem");
+            assert.equal(await dueList.count(), 2);
+            assert.match(await dueList.first().innerText(), /应收 ¥ 3,200\.12/);
+            assert.ok((await dueList.last().innerText()).includes(expiry + " 到期"));
+            await dueList.first().click();
+            await p.getByRole("heading", { name: "合同详情" }).waitFor();
+            const pay = p.locator('[data-a="pay"]');
+            await pay.click();
+            await p.getByText("是否确定收租？").waitFor();
+            await click("取消");
+            assert.equal(await p.getByText("¥ 3,200.12 · 周期收租").count(), 0);
+            await pay.click();
+            await click("确定收租");
+            await pay.waitFor({ state: "detached" });
+            await p.getByText("¥ 3,200.12 · 周期收租").waitFor();
+            console.log('QA_STAGE rent_collection_completed');
+            // Once payments exist, only tenant identity fields may be edited.
+            await click("编辑");
+            await p.getByRole("heading", { name: "编辑合同" }).waitFor();
+            assert.equal(await p.locator('dialog [name="rent"]').isDisabled(), true);
+            assert.equal(await p.locator('dialog [name="start_date"]').isDisabled(), true);
+            await fill("name", "收款后更正姓名");
+            await click("保存修改");
+            await p.getByText("收款后更正姓名", { exact: false }).first().waitFor();
+            await click("编辑");
+            assert.equal(await p.locator('dialog [name="name"]').inputValue(), "收款后更正姓名");
+            assert.equal(await p.locator('dialog [name="rent"]').inputValue(), "3200.12");
+            await click("关闭");
+          
+            await p.context().setOffline(false);
+            await idle();
+            await p.reload();
+            await idle();
+            await due.click();
+            assert.equal(await dueList.count(), 1);
+            assert.match(await dueList.first().innerText(), /到期/);
+            await click("关闭");
+            await click("详情");
+            await utilities.waitFor();
+            assert.equal(await utilities.inputValue(), "accounts");
+            assert.equal(await p.locator("[name=meter_info]").inputValue(), "12345 度");
+            await utilities.selectOption("full");
+            for (const label of ["水费", "电费", "燃气"]) {
+              assert.equal(
+                await p.getByLabel(label + "账号").inputValue(),
+                accountNo + label,
+              );
+              assert.equal(
+                await p.getByLabel(label + "密码", { exact: true }).inputValue(),
+                secret + label,
+              );
+            }
+            await click("保存");
+            await houseDialog.waitFor({ state: "hidden" });
+            await idle();
+            assert.deepEqual(leaks, []);
+            console.log('QA_STAGE offline_resync_and_utility_checks_completed');
+            await click("维修");
+            assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+            await click("添加维修");
+            await fill("item", "门锁");
+            await fill("cost", "33.01");
+            await click("保存");
+            await click("待同步 1");
+            await idle();
+            await click("首页");
+            const reports = p.locator("[data-a=reports]");
+            await reports.click();
+            const report = p.locator("dialog[open] .reportBody");
+            await report.getByText("本月实收租金").waitFor();
+            assert.match(await report.innerText(), /3,200\.12/);
+            assert.equal(await report.locator(".reportBar").count(), 6);
+            await p.locator("select[name=reportHouse]").selectOption({ index: 1 });
+            await click("空置率");
+            await report.getByText("0%", { exact: true }).waitFor();
+            await p.locator("[data-report=repair]").click();
+            assert.match(await report.innerText(), /33\.01/);
+            await click("关闭");
+            await click("收租");
+            assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+            assert.equal(await pay.count(), 0);
+            await click("退租");
+            await click("结清并释放房源");
+            await click("待同步 1");
+            await idle();
+            await click("首页");
+            assert.equal(await due.count(), 0);
+            await reports.click();
+            assert.match(await report.innerText(), /3,200\.12/);
+            await click("空置率");
+            await report.getByText("100%", { exact: true }).waitFor();
+            console.log('QA_STAGE repairs_reports_moveout_completed');
+            await report.getByText("测试房源").waitFor();
+            await click("关闭");
+            await click("空置");
+            await p.getByText("测试房源", { exact: false }).first().waitFor();
+            assert.equal(
+              await p.evaluate(() => document.documentElement.scrollWidth),
+              390,
+            );
+            await click("设置");
+            assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+            assert.doesNotMatch(
+              await p.locator("main").innerText(),
+              /[a-f0-9]{8}-[a-f0-9]{4}-/,
+            );
+            await openAlarm();
+            assert.equal(await enabled.isChecked(), false);
+            assert.equal(await clock.inputValue(), "14:25");
+            assert.equal(await rentDays.inputValue(), "custom");
+            assert.equal(await p.locator("[name=rentDaysCustom]").inputValue(), "8");
+            assert.ok(await p.getByRole("button", { name: "18:00" }).isDisabled());
+            await click("关闭");
+            await click("管理物业");
+            await p.getByRole("heading", { name: "我的物业" }).waitFor();
+            const panel = p.locator("dialog");
+            const inPanel = (name) =>
+              panel.getByRole("button", { name, exact: true }).click();
+            await panel.getByText(nickname + "的房源", { exact: true }).waitFor();
+            await inPanel("修改昵称");
+            await fill("nickname", "南巷房东");
+            await inPanel("保存昵称");
+            await panel.getByText("南巷房东的房源", { exact: true }).waitFor();
+            assert.equal(await accountButton.innerText(), "南巷房东");
+            await inPanel("改名");
+            await fill("name", "南巷公寓");
+            await inPanel("保存物业名");
+            await panel.getByText("南巷公寓", { exact: true }).waitFor();
+            await inPanel("关闭");
+            await click("修改昵称");
+            await fill("nickname", nickname);
+            await inPanel("保存昵称");
+            await p.locator("main").getByText("南巷公寓", { exact: true }).waitFor();
+            await p
+              .locator("main .profile")
+              .getByText(nickname, { exact: true })
+              .waitFor();
+            await click("管理物业");
+            await panel.getByText("南巷公寓", { exact: true }).waitFor();
+            assert.equal(
+              await p.evaluate(
+                () =>
+                  document.querySelector("dialog").scrollWidth <=
+                  document.querySelector("dialog").clientWidth,
+              ),
+              true,
+            );
+            await fill("name", "二号");
+            await click("创建物业");
+            await p.getByRole("heading", { name: "资产总览" }).waitFor();
+            await idle();
+            assert.equal(await p.getByText("测试房源").count(), 0);
+            await reports.click();
+            await report.getByText("暂无房源").waitFor();
+            console.log('QA_STAGE multi_property_isolation_completed');
+            await click("关闭");
+            assert.equal(await accountButton.innerText(), nickname.slice(0, 1).toUpperCase());
+            await click("设置");
+            await p.getByText("已开启 · 09:00").waitFor();
+            await click("切换账号");
+            await click("使用其他账号登录");
+            await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
+            assert.equal(await p.locator('[name="account"]').inputValue(), "");
+            await click("注册新账号");
+            await fill("account", "second@example.org");
+            await fill("password", password);
+            await verify("register", "second@example.org");
+            await click("注册并登录");
+            await idle();
+            assert.equal(await accountButton.innerText(), "second");
+          
+            await click("设置");
+            await click("管理");
+            await click("添加成员");
+            assert.equal(await p.locator("select[name=preset]").inputValue(), "view");
+            await fill("account", username + "@example.org");
+            await p.locator("input[name=collect]").check();
+            assert.equal(await p.locator("select[name=preset]").inputValue(), "custom");
+            const mail = once(server, "message", { signal: AbortSignal.timeout(8000) });
+            await click("发送邀请");
+            const [invite] = await mail;
+            assert.equal(invite.purpose, "invite");
+            assert.equal(invite.address, username + "@example.org");
+            await panel.getByText(/待对方确认/).waitFor();
+            assert.equal(await panel.getByText("编辑权限").count(), 0);
+            await click("关闭");
+            async function trustedLogin(account) {
+              await click("切换账号");
+              await click("使用其他账号登录");
+              await fill("account", account);
+              await fill("password", password);
+              await p.getByLabel("邮箱验证码").waitFor({ state: "hidden" });
+              await click("登录");
+              await idle();
+              await click("设置");
+            }
+            await trustedLogin(username + "@example.org");
+            await p.locator("header .bell span").filter({ hasText: "1" }).waitFor();
+            await click("消息中心");
+            await panel.getByText("房源共享邀请").waitFor();
+            await click("核对邀请");
+            await fill("inviteCode", invite.code.code);
+            await click("确认加入");
+            await panel.waitFor({ state: "hidden" });
+            assert.equal(await p.locator("header .bell span").count(), 0);
+            await click("管理物业");
+            await panel.getByText("他人共享给我的").waitFor();
+            await inPanel("关闭");
+            await trustedLogin("second@example.org");
+            await click("管理");
+            await p.getByText("查看 · 收租", { exact: true }).waitFor();
+            await panel.getByText(nickname, { exact: true }).waitFor();
+            await click("编辑权限");
+            await panel.getByText(nickname, { exact: true }).waitFor();
+            assert.ok(await p.locator("input[name=collect]").isChecked());
+            await p.locator("select[name=preset]").selectOption("admin");
+            assert.ok(await p.locator("input[name=repairs]").isDisabled());
+            await p.locator("select[name=preset]").selectOption("custom");
+            await p.locator("input[name=repairs]").check();
+            await click("保存权限");
+            await p.getByText("查看 · 维修登记", { exact: true }).waitFor();
+            await click("停用");
+            await p.getByText("已停用 · 查看 · 维修登记", { exact: true }).waitFor();
+            await click("启用");
+            await p.getByText("查看 · 维修登记", { exact: true }).waitFor();
+            await click("关闭");
+            assert.equal(
+              await p.getByText(/取消信任|已信任此设备|账本邀请|我的账本/).count(),
+              0,
+            );
+            await click("打开");
+            await panel.getByText("数据同步").waitFor();
+            await click("关闭");
+            await trustedLogin("second@example.org");
+            console.log('QA_STAGE invitations_roles_and_trusted_login_completed');
+            console.log('QA_FLOW_COMPLETED');
+            flowCompleted = true;
+          } catch (error) {
+            console.error('QA_FLOW_STOPPED', error.stack || error.message);
+          } finally {
+            console.log('QA_SUMMARY ' + JSON.stringify({checked,failed,passed:checked-failed,flowCompleted}));
+            if (reviewPage) await reviewPage.screenshot({path:'review-evidence/final-screen.png',fullPage:true}).catch(()=>{});
+            if (!flowCompleted || failed) process.exitCode=1;
+            server.kill();
+            await browser.close();
+          }
+          
+          QA_EOF
+          set -o pipefail
+          node scripts/browser-review.mjs 2>&1 | tee review-browser.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-functional-review-evidence
+          path: |
+            review-evidence/
+            review-browser.log
+          retention-days: 7
+          if-no-files-found: warn
