@@ -846,17 +846,20 @@ async function act(a, id) {
       btn.disabled=true;
       btn.textContent="核对中";
       try {
-        const remote=await post(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now()});
+        const remote=await post(scope.workspace_id+"/sync",{...scope,cursor:0,csvVersion:1,clock:Date.now()});
         if(turn!==epoch||!modal.open||!panel.isConnected)return;
         validate(remote.db);
         const diff=ledgerDiff(state.db,remote.db);
-        const different=diff.some(d=>d.localOnly||d.cloudOnly||d.changed);
+        const tables=compareTables(state,remote);
+        const different=diff.some(d=>d.localOnly||d.cloudOnly||d.changed)||tables.some(t=>t.different);
         const localCounts=coreCounts(state.db),remoteCounts=coreCounts(remote.db);
         const totals=[["current","当前租客"],["closed","退租租客"],["repairs","历史维修"],["unlinked","未关联合同的租客"]]
           .map(([k,label])=>row(label,"本机 "+localCounts[k]+" · 云端 "+remoteCounts[k])).join("");
         dialog("本机与云端核对",'<b>'+esc(bookTitle(currentBook()))+'</b><p>本机版本 '+state.cursor+' · 云端版本 '+remote.rev+' · 待上传 '+state.queue.length+' 条</p>'+
           '<strong>'+(different?"发现差异":"有效记录内容一致")+'</strong>'+
-          totals+"<h3>按记录核对</h3>"+diff.map(d=>row(recordLabels[d.k],"本机 "+d.local+" · 云端 "+d.cloud+
+          totals+"<h3>CSV 三张表（含未关联记录）</h3>"+
+          tables.map(t=>row(t.label,"本机 "+t.local+" · 云端 "+t.cloud+" · 编号或内容差异 "+t.different)).join("")+
+          "<h3>按记录核对</h3>"+diff.map(d=>row(recordLabels[d.k],"本机 "+d.local+" · 云端 "+d.cloud+
             (d.localOnly||d.cloudOnly||d.changed?"<br>仅本机 "+d.localOnly+" · 仅云端 "+d.cloudOnly+" · 内容不同 "+d.changed:""))).join("")+
           '<small>仅核对当前物业的有效记录，不含已删除数据和本机私密资料。核对不会覆盖数据。</small>'+button("dataTools","返回数据与备份"));
       } finally {

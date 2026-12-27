@@ -146,3 +146,24 @@ function tablePlan(snapshot,kind,volume,lines,recognized){
   }
   return {ids,pending,changes:[...edits.values()],diffs,equal,created,added:pending.length-csvPending.length};
 }
+
+// Compare exported cells and volume/ID pairs independently of DB row order.
+function compareTables(local,remote){
+  function rows(db,ids,pending=[]){
+    return tableView(db,tableIndex(db,ids,pending).ids,pending).map(parts=>{
+      const map=new Map();
+      for(const [volume,lines] of parts)for(const line of lines)
+        map.set(tableKey(volume,line[0]),JSON.stringify(line));
+      return map;
+    });
+  }
+  check(remote.csv,"云端编号服务未就绪，请稍后重试");
+  const a=rows(local.db,local.csvIds,local.csvPending);
+  const b=rows(remote.db,remote.csv.ids,remote.csv.pending);
+  return a.map((part,k)=>{
+    let different=0;
+    for(const key of new Set([...part.keys(),...b[k].keys()]))
+      if(part.get(key)!==b[k].get(key))different++;
+    return {label:tableSpecs[k][0],local:part.size,cloud:b[k].size,different};
+  });
+}

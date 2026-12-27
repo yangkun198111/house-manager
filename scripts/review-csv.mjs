@@ -332,6 +332,10 @@ assert.equal(state.csvPending.length,84);
 assert.equal(state.db.repairs.length,0);
 for(let k=1;k<=2;k++)
  assert.equal(encodeTable(k,tableView(state.db,state.csvIds,state.csvPending)[k].get(1)),pendingFiles[k-1]);
+const fullCopy=await call(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now(),csvVersion:1});
+assert(compareTables(state,fullCopy).every(t=>!t.different));
+fullCopy.csv.pending.pop();
+assert.equal(compareTables(state,fullCopy).reduce((n,t)=>n+t.different,0),1);
 const v=state.cursor;
 await sync();assert(!warning,warning);assert.equal(state.cursor,v);
 assert.deepEqual(state.csvIds,initialIds);
