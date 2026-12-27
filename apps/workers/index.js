@@ -742,7 +742,8 @@ async function route(request, env) {
   const changes = op.changes.map(([k, r]) => [k, clean(k, r, k==="houses" ? db.houses.find(h=>h.uuid===r.uuid) : undefined)]);
   for(const [k,r] of changes){
     if(!allows(membership,"bonds")){
-      if(k==="deposit_records")requireThat(false,403,"没有押金权限");
+      // Existing collect/checkout grants still authorize individual entries via mayWrite.
+      // Never let an older client write the masked contract amount back.
       if(k==="contracts"||k==="houses")r.deposit_cents=db[k].find(x=>x.uuid===r.uuid)?.deposit_cents??0;
     }
     if(k!=="deposit_records")continue;
