@@ -2010,3 +2010,33 @@ body #modal #dialogBody input:not([type=checkbox],[type=radio]),body .login #aut
 body #modal #dialogBody .utilities .utilityLine input,body .homePage .propertySearch #search {
   height:auto;min-height:44px;
 }
+
+/* Two pill backgrounds follow a single moving gap. Tap targets stay fixed. */
+body .appPage nav.islandNav {
+  --edge:max(calc(8px + var(--side)),calc(50% - 230px));
+  --diameter:clamp(52px,15vw,56px);
+  padding:14px var(--edge) calc(9px + var(--bottom));
+  border:0;background:linear-gradient(transparent,white 14px);
+}
+.islandTrack {
+  position:absolute;inset:14px var(--edge) auto;height:var(--diameter);
+  pointer-events:none;
+}
+.islandTrack::before,.islandTrack::after {
+  content:"";position:absolute;top:0;height:100%;border-radius:999px;
+  background:var(--soft);box-shadow:0 3px 8px #49260014;
+}
+.islandTrack::before {left:0;width:max(0px,calc(var(--island-center) - 10%))}
+.islandTrack::after {right:0;width:max(0px,calc(90% - var(--island-center)))}
+.islandOrb {
+  position:absolute;top:0;left:var(--island-center);display:grid;place-items:center;
+  width:var(--diameter);height:100%;border-radius:50%;z-index:1;
+  background:var(--action);color:var(--action-text);
+  box-shadow:inset 0 1px 2px #ffffff80,0 5px 10px #6d420028;
+}
+body .appPage nav.islandNav button {
+  position:relative;height:var(--diameter);background:transparent;
+  color:var(--coffee);padding:0;place-items:center;transition:none;
+}
+.islandLabel {display:grid;justify-items:center;gap:1px;font:600 12px/15px system-ui,sans-serif;pointer-events:none}
+body .appPage .islandNav .islandLabel svg {width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}

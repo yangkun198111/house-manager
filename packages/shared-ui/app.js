@@ -112,15 +112,59 @@ function city() {
         `<path d="M4 ${5+11*j}l${w-8} -6v6L4 ${11+11*j}Z M${w+4} ${11*j}v6"/>`).join("")}
     </g>`).join("")+'</svg>';
 }
+// Keep the visual position between renders, including a second tap in flight.
+let islandMotion;
+function positionIslands(nav, target) {
+  const orb = nav?.querySelector?.(".islandOrb");
+  if (!orb?.style) return;
+  const buttons = Array.from(nav.querySelectorAll("button"));
+  const prev = islandMotion;
+  const from = prev?.position ?? target;
+  const distance = Math.abs(target - from);
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const duration = reduced || distance < .001 ? 0 : 340 + distance * 32;
+  const start = performance.now();
+  const motion = islandMotion = {position:from, face:prev?.face ?? target, lift:prev?.lift || 0};
+  const initialLift = motion.lift;
+  let shown;
+  function draw(now) {
+    if (islandMotion !== motion || !nav.isConnected) return;
+    const t = duration ? Math.min(1, Math.max(0,(now-start)/duration)) : 1;
+    const ease = t*t*(3-2*t);
+    const x = motion.position = from + (target-from)*ease;
+    const lift = motion.lift = initialLift*(1-t) + (1-initialLift/2)*Math.sin(Math.PI*t);
+    const center = (x+.5)*100/buttons.length;
+    nav.style.setProperty("--island-center",center+"%");
+    orb.style.transform = "translate(-50%,"+(-3-12*lift)+"px) scale("+(1+.045*lift)+")";
+    if (t >= .5) motion.face = target;
+    if (shown !== motion.face) {
+      shown = motion.face;
+      orb.innerHTML = buttons[shown].innerHTML;
+    }
+    const flip = prev?.face === target ? 1 : Math.abs(Math.cos(Math.PI*t));
+    orb.firstElementChild.style.opacity = Math.min(1, 3*flip);
+    orb.querySelector("svg").style.transform = "scaleX("+flip+")";
+    buttons.forEach((b,i)=>{
+      b.firstElementChild.style.opacity = Math.max(0, Math.min(1,(Math.abs(i-x)-.55)*3));
+    });
+    if (t < 1) requestAnimationFrame(draw);
+  }
+  draw(start);
+}
+
 function render() {
-  if (!session) return authView();
+  if (!session) { islandMotion = undefined; return authView(); }
   main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","depositPage","settingsPage"][page]}">${page?headerBar():""}
 
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
  ${[home, rents, repairs, deposits, settings][page]()}
- <nav aria-label="主导航">${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav></div>`;
+ <nav aria-label="主导航" class="islandNav">
+   <div class="islandTrack" aria-hidden="true"><span class="islandOrb"></span></div>
+   ${labels.map((l,i)=>button("tab", '<span class="islandLabel">'+icon(i)+l+'</span>', i, page===i?"selected":"")).join("")}
+ </nav></div>`;
   main.querySelector("nav .selected")?.setAttribute("aria-current","page");
+  positionIslands(main.querySelector(".islandNav"),page);
   statusText();
 }
 function dueGroups(contracts, today) {
