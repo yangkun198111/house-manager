@@ -92,6 +92,7 @@ const cache=new Map();
 const localStorage={getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v)};
 const window={addEventListener(){},scrollTo(){}},document={querySelector(){},addEventListener(){}};
 const source=`
+const main={inert:true};
 let modal={open:false,close(){}},page=0,filter="",query="",focusContract="",repairHouse="";
 function notify(){} function statusText(){} function render(){} function showError(){}
 session=login;scope=owner;post=call;state={db:empty(),queue:[],cursor:0};

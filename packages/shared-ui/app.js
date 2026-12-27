@@ -819,6 +819,7 @@ async function editHouse(id) {
         }
       }
       if (turn !== epoch || !modal.open || !form.isConnected) return;
+      if(panel)check(saved===state.utilities?.[house]&&!state.utilityConflicts?.[house],"水电煤资料已更新，请重新打开房源");
       await commit(
         [
           [

@@ -271,7 +271,15 @@ async function updateMembership(membership) {
   await storage.set("session", session);
 }
 // Only sealed utility credentials are persisted alongside local state. The shared db never contains them.
-async function utilityKey(account, create) {
+const pendingDeviceKeys=new Map();
+async function utilityKey(account,create){
+  if(!native)return loadDeviceKey(account,create);
+  if(pendingDeviceKeys.has(account))return pendingDeviceKeys.get(account);
+  const task=loadDeviceKey(account,create);
+  pendingDeviceKeys.set(account,task);
+  try{return await task}finally{pendingDeviceKeys.delete(account)}
+}
+async function loadDeviceKey(account, create) {
   const keyName = "vault_" + account;
   if (native) {
     let raw = await storage.get(keyName);
@@ -352,17 +360,21 @@ async function syncUtilities(turn) {
   const remote=new Map(res.rows.map(row=>[row.house,row]));
   const versions={...source.utilityVersions},dirty={...source.utilityDirty},utilities={...source.utilities};
   const conflicts={};
-  let changed=false;
+  let changed=false,unreadable=0;
   for(const h of live(source.db,"houses")){
     if(turn!==epoch)return;
     const id=h.uuid,r=remote.get(id),local=utilities[id],base=versions[id]||0;
     const pending=dirty[id] || (local && !base);
     if(!pending && (!r || r.revision===base))continue;
     changed=true;
+    let mine=null;
+    if(pending&&local){
+      try{mine=await utilityCipher(owner,id,local,false);}
+      catch{unreadable++;continue;}
+    }
     if(r && r.revision!==base){
       const value=await utilityCipher(owner,id,r.sealed,false,key);
       if(pending){
-        const mine=local?await utilityCipher(owner,id,local,false):null;
         if(JSON.stringify(mine)!==JSON.stringify(value)){
           conflicts[id]={revision:r.revision,value:value?await utilityCipher(owner,id,value,true):null};
           continue;
@@ -373,8 +385,7 @@ async function syncUtilities(turn) {
       versions[id]=r.revision;
     }else{
       check(!base||r,"水电煤版本缺失");
-      const data=local?await utilityCipher(owner,id,local,false):null;
-      const sealed=await utilityCipher(owner,id,data,true,key);
+      const sealed=await utilityCipher(owner,id,mine,true,key);
       if(turn!==epoch||state.utilities!==source.utilities)return;
       const result=await post(url,{...owner,write:{house:id,base,sealed}});
       versions[id]=result.revision;
@@ -387,6 +398,7 @@ async function syncUtilities(turn) {
       clearTimeout(timer);timer=setTimeout(sync,300);return;
     }
     await save({...state,utilities,utilityVersions:versions,utilityDirty:dirty,utilityConflicts:conflicts});
+    if(unreadable)warning=unreadable+" 套水电煤资料无法解密，已保留原记录";
     if(Object.keys(conflicts).length)warning="水电煤资料有冲突，请打开对应房源核对";
   },turn);
 }
@@ -424,7 +436,9 @@ function transact(fn, turn = epoch) {
 }
 function commit(changes, localUtility) {
   const source = modal.open && modal.recordSource || state.db;
+  const original=state.utilities?.[changes[0]?.[1]?.uuid];
   return transact(() => {
+    if(localUtility!==undefined)check(original===state.utilities?.[changes[0][1].uuid],"水电煤资料已更新，请重新打开房源");
     ensureUnchanged(source,changes);
     return commitLocal(changes,localUtility);
   });
