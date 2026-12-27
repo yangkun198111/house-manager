@@ -711,7 +711,7 @@ function houseBack() {
     if (submit?.disabled && !submit.dataset.blocked) return true;
     if (submit && modal.querySelector("form")?.dataset.edited &&
         !window.confirm("有未保存的修改，确定放弃并返回？")) return true;
-    const cancel = modal.classList.contains("houseDialog") ? null : modal.querySelector("footer [data-a]");
+    const cancel = modal.classList?.contains("houseDialog") ? null : modal.querySelector("footer [data-a]");
     if (cancel) cancel.click();
     else modal.close();
     return true;
