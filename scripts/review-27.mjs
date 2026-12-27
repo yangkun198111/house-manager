@@ -69,6 +69,9 @@ const test=String.raw`
 session=a;scope=A;state={db:done.db,queue:[],cursor:4,csvIds:done.csv.ids,csvPending:[{kind:2,volume:1,cells:[String(Array.from({length:10},(_,i)=>99999-i).find(n=>!Object.values(done.csv.ids).includes("1:"+n))),"102","历史","9.00"]}]};
 let panel;dialog=(title,body,submit)=>{panel={title,body,submit}};
 assert.equal(labels[3],"押金");assert(deposits().includes("退租待结清"));
+assert(deposits().includes("<span>金额</span>")&&!deposits().includes("余额＝"));
+assert(!rents().includes("押金"));
+assert(!input("remark","备注（选填）","","text",false).includes("选填"));
 depositDetail(c.uuid);assert(panel.body.includes("扣除押金")&&!panel.body.includes("depositRefund"));
 depositEntry(closed.uuid,"deduct");assert(panel.body.includes('max="100.00"'));
 assert.throws(()=>panel.submit({amount:"100.01",paid_at:localDay()}));

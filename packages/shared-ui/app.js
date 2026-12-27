@@ -88,15 +88,14 @@ function authView(register = false) {
   main.innerHTML = `<section class="login"><div class="brand">${icon(5)} 房管家</div>
  
  <form id="auth" data-register="${register}" data-migrate="${migrate}" data-reset="${reset}"><h2>${reset ? "重置密码" : migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
- ${migrate ? "<small>验证后保留原有房源和记录，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
+ ${migrate ? input("legacy", "原账号") : ""}
  <label>邮箱地址<input name="account" type="email" autocomplete="username" required maxlength="150" placeholder="请输入邮箱地址" value="${esc(draft.includes("@") ? draft : "")}"></label>
  ${input("password", reset ? "新密码（至少 8 位）" : "密码（至少 8 位）", "", "password")}
  ${reset ? input("confirmPassword", "确认新密码", "", "password") : ""}
- ${register ? input("code", "注册邀请码（非共享确认码，选填）", "", "text", false) : ""}
+ ${register ? input("code", "注册邀请码", "", "text", false) : ""}
  <div id="otpFields"><label for="otp">邮箱验证码</label>
  <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
  ${button("sendCode", "发送验证码")}</div></div>
- ${migrate || reset ? "" : '<small id="trustHint">验证成功后，此设备再次登录免验证码</small>'}
  <button class="primary">${reset ? "确认重置密码" : migrate ? "确认迁移" : register ? "注册并登录" : "登录"}</button>
  <div class="authLinks">${button(register || migrate || reset ? "login" : "register", register || migrate || reset ? "返回登录" : "注册新账号")}
  ${!register && !migrate && !reset ? button("resetPassword", "忘记密码？") : ""}</div></form></section>`;
@@ -289,7 +288,6 @@ function reportDialog() {
       const missing=leases.reduce((n,c)=>n+Math.max(0,c.deposit_cents-depositSummary(state.db,c.uuid,localDay()).received),0);
       body.innerHTML='<section class="reportSummary"><span>在租合同约定押金</span><b>¥ '+yuan(agreed)+'</b><small>尚未登记实收 ¥ '+yuan(missing)+'</small></section>'+
         '<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all-deduct.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span><span>累计扣除<br>¥ '+yuan(deduct.all)+'</span></div></section>'+
-        '<small>余额＝实收－退还－扣除，含退租未结款。</small>'+
         '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+' · 扣除 ¥ '+yuan(deduct.month)+'</h3>'+
         '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+' · 扣除 ¥ '+yuan(deduct.year)+'</h3>'+button('depositManager','打开押金管理');
       return;
@@ -299,7 +297,7 @@ function reportDialog() {
       max = Math.max(...series.values, 1);
     body.innerHTML =
       `<section class="reportSummary"><span>本月${rent ? "实收租金" : "维修支出"}</span><b>¥ ${yuan(series.month)}</b><div><span>今年累计<br>¥ ${yuan(series.year)}</span><span>全部累计<br>¥ ${yuan(series.all)}</span></div></section>
- <small>${rent ? "含退租尾款，不含押金。" : "累计房东承担 ¥ " + yuan(series.landlord) + " · 租客承担 ¥ " + yuan(series.all - series.landlord)}</small>
+ <small>${rent ? "" : "累计房东承担 ¥ " + yuan(series.landlord) + " · 租客承担 ¥ " + yuan(series.all - series.landlord)}</small>
  <h3>近 6 个月（元）</h3>` +
       stats.months
         .map(
@@ -360,7 +358,7 @@ function rents() {
       '<div class="leaseCard">' +
       row(
         nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id),
-        `<span class="leaseDates">${esc(c.start_date)} 至 ${esc(c.end_date)}</span><span class="leaseFacts"><span>月租 <b>¥ ${yuan(c.rent_cents)}</b></span><span>押金 <b>¥ ${yuan(c.deposit_cents)}</b></span></span><span class="leaseMeta">${c.pay_cycle} 个月一付 · ${c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + esc(c.next_due_date)}</span>`,
+        `<span class="leaseDates">${esc(c.start_date)} 至 ${esc(c.end_date)}</span><span class="leaseFacts"><span>月租 <b>¥ ${yuan(c.rent_cents)}</b></span></span><span class="leaseMeta">${c.pay_cycle} 个月一付 · ${c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + esc(c.next_due_date)}</span>`,
         button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
           (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
       ) + "</div>"
@@ -370,9 +368,9 @@ function rents() {
         live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract))
           .map((c) => '<details class="archivedLease"><summary><b>' +
             nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
-            '</b><small>已退租 · 查看合同</small></summary><div>' +
+            '</b></summary><div>' +
             esc(c.start_date) + " 至 " + esc(c.end_date) +
-            "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
+            "<br>月租 ¥ " + yuan(c.rent_cents) +
             '</div></details>').join("")
       : "") +
 
@@ -512,18 +510,11 @@ function editAlarm() {
       dayChoice("rentDays", "应收租金", alarm.rentDays) +
       dayChoice("endDays", "合同到期", alarm.endDays) +
       "</div>" +
-      '<div class="alarmSettingsNote" role="note">' +
-      "<small>仅本机当前物业生效。</small>" +
-      "<small>关闭后仍有首页提醒。</small>" +
-      (native
-        ? "<small>响铃需开启通知和音量。</small>"
-        : "<small>• 网页版仅在页面可见时提醒，后台闹钟请使用手机客户端。</small>") +
-      "</div>" +
       (native
         ? '<section class="alarmStatusCard" aria-label="系统通知状态">' +
           '<div class="alarmStatusHeader"><strong>系统通知状态</strong>' +
           button("permissions", "检查权限", "", "alarmRefresh") + "</div>" +
-          '<small id="permissionResult" role="status" aria-live="polite">点击检查权限，查看状态；未授权时系统可能请求授权。</small>' +
+          '<small id="permissionResult" role="status" aria-live="polite"></small>' +
           "</section>"
         : ""),
     async (v) => {
@@ -589,11 +580,10 @@ function dataTools() {
     (allowed("import")?row("备份恢复",state.backup?new Date(state.backup).toLocaleDateString("zh-CN"):"",button("recovery","选择备份")):""));
 }
 function input(name, label, value = "", type = "text", required = true) {
-  const optional = !required || label.includes("（选填）");
   const cleanLabel = label.replace("（选填）", "");
   const placeholders = { name: cleanLabel.includes("房源")?"请输入房源名称":"请输入姓名", phone: "请输入手机号码", id_card: "请输入证件号码", address: "请输入详细地址", item: "请输入维修项目", remark: "请输入备注", area: "请输入面积", amount: "请输入金额", cost: "请输入金额" };
   const placeholder = ["date", "number"].includes(type) ? "" : (placeholders[name] || "");
-  return `<label class="fieldLabel field-${name}"><span class="fieldTitle">${esc(cleanLabel)}${optional ? '<small class="optionalTag">选填</small>' : ""}</span><input name="${name}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
+  return `<label class="fieldLabel field-${name}"><span class="fieldTitle">${esc(cleanLabel)}</span><input name="${name}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
 }
 function select(name, label, options, value) {
   return `<label>${label}<select name="${name}">${options.map(([k, l]) => `<option value="${esc(k)}" ${k == value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
@@ -656,7 +646,7 @@ function utilityPanel() {
  <button type="button" aria-label="显示${label}密码">显示</button></div></div>`,
    )
    .join("")}
- <small>账号密码仅存本机，不导出。</small></section>`;
+ </section>`;
 }
 function bindUtilities(panel, values) {
   const mode = panel.querySelector("select");
@@ -727,8 +717,7 @@ async function editHouse(id) {
     '<div class="fullRow">' +
     input("address", "详细地址", r?.address, "text", false) +
     "</div>" +
-    '<div class="moneyField">' + input("base", "月租 (元)", (r?.base_rent_cents || 0) / 100, "number") + "</div>" +
-    '<div class="moneyField">' + input("deposit", "押金 (元)", (r?.deposit_cents || 0) / 100, "number") + "</div>" +
+    '<div class="moneyField fullRow">' + input("base", "月租 (元)", (r?.base_rent_cents || 0) / 100, "number") + "</div>" +
     input("meter_info", "表号 / 读数", r?.meter_info, "text", false) +
     input("remark", "备注", r?.remark, "text", false) +
     "</div>";
@@ -777,7 +766,7 @@ async function editHouse(id) {
               ...v,
               uuid: house,
               base_rent_cents: cents(v.base),
-              deposit_cents: cents(v.deposit),
+              deposit_cents: r?.deposit_cents ?? 0, // Preserve legacy data on edits only.
             },
           ],
         ],
@@ -857,16 +846,12 @@ function editContract(id) {
     '<strong class="fullRow leaseTitle">租期与租金</strong>' +
     input("start_date", "起租日", c.start_date, "date") +
     input("end_date", "到期日", c.end_date, "date") +
-    '<div class="moneyField">' + input("rent", "月租金（元）", c.rent_cents / 100, "number") + "</div>" +
-    '<div class="moneyField">' + input("deposit", "押金（元）", c.deposit_cents / 100, "number") + "</div>" +
+    '<div class="moneyField fullRow">' + input("rent", "月租金（元）", c.rent_cents / 100, "number") + "</div>" +
     '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
     [[1, "月付"], [3, "季付"], [6, "半年付"], [12, "年付"]]
       .map(([n, label]) => `<label><input type="radio" name="cycle" value="${n}" ${c.pay_cycle === n ? "checked" : ""}><span>${label}</span></label>`)
       .join("") +
-    '</div></fieldset></div>' +
-    (hasPayments
-      ? '<div class="alarmSettingsNote"><small>已收租，仅可改姓名、电话和证件号。</small></div>'
-      : '<div class="alarmSettingsNote"><small>未收租，可修改合同或更换空置房源。</small></div>');
+    '</div></fieldset></div>';
   dialog("编辑合同", fields, (v) => {
     check(allowed("lease"), "没有合同编辑权限");
     check(v.name.trim(), "请填写租客姓名");
@@ -874,21 +859,21 @@ function editContract(id) {
     if (hasPayments) return commit([tenantUpdate]);
     check(validDate(v.start_date) && validDate(v.end_date) && v.end_date >= v.start_date, "请检查合同日期");
     check(!active(state.db).some((item) => item.uuid !== id && item.house_id === v.house_id), "该房源已有有效合同");
-    const rent_cents = cents(v.rent), deposit_cents = cents(v.deposit);
+    const rent_cents = cents(v.rent);
     const pay_cycle = Number(v.cycle);
     check([1, 3, 6, 12].includes(pay_cycle), "付款周期无效");
     return commit([
       tenantUpdate,
       ["contracts", {
         ...c, house_id: v.house_id, start_date: v.start_date, end_date: v.end_date,
-        rent_cents, deposit_cents, pay_cycle, next_due_date: v.start_date,
+        rent_cents, pay_cycle, next_due_date: v.start_date,
       }],
     ]);
   }, "保存修改");
   modal.classList.add("entryDialog");
   if (hasPayments) {
     const form = modal.querySelector("form");
-    for (const key of ["house_id", "start_date", "end_date", "rent", "deposit"]) form.elements[key].disabled = true;
+    for (const key of ["house_id", "start_date", "end_date", "rent"]) form.elements[key].disabled = true;
     for (const radio of form.querySelectorAll('input[name="cycle"]')) radio.disabled = true;
   }
 }
@@ -919,8 +904,7 @@ function sign(id) {
         day(nextDue(localDay(), localDay(), 12), -1),
         "date",
       ) +
-      '<div class="moneyField">' + input("rent", "月租金（元）", h.base_rent_cents / 100, "number") + "</div>" +
-      '<div class="moneyField">' + input("deposit", "押金（元）", h.deposit_cents / 100, "number") + "</div>" +
+      '<div class="moneyField fullRow">' + input("rent", "月租金（元）", h.base_rent_cents / 100, "number") + "</div>" +
       '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
       [
         [1, "月付"],
@@ -946,7 +930,7 @@ function sign(id) {
             uuid: uid(),
             pay_cycle: +v.cycle,
             rent_cents: cents(v.rent),
-            deposit_cents: cents(v.deposit),
+            deposit_cents: 0,
             next_due_date: v.start_date,
             status: "active",
           },
@@ -955,7 +939,7 @@ function sign(id) {
     },
   );
   const form = modal.querySelector("form"),
-    { house_id, start_date, end_date, rent, deposit, cycle } = form.elements;
+    { house_id, start_date, end_date, rent, cycle } = form.elements;
   let autoEnd = true;
   const updateRent = () => {
     const preview = form.querySelector(".rentPreview b");
@@ -969,11 +953,10 @@ function sign(id) {
   house_id.onchange = () => {
     const house = state.db.houses.find((x) => x.uuid === house_id.value);
     rent.value = house.base_rent_cents / 100;
-    deposit.value = house.deposit_cents / 100;
     updateRent();
   };
-  rent.min = deposit.min = "0";
-  rent.inputMode = deposit.inputMode = "decimal";
+  rent.min = "0";
+  rent.inputMode = "decimal";
   rent.oninput = updateRent;
   cycle.forEach((el) => (el.onchange = updateRent));
   end_date.oninput = () => {

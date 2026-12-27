@@ -18,8 +18,8 @@ function tableDialog(){
   const cards=tables.map((parts,k)=>[...parts].sort(([a],[b])=>a-b).map(([volume,rows])=>
     row(tableSpecs[k][0]+(parts.size>1?" · 第 "+volume+" 卷":"")+" · "+rows.length+" 条",
       tableSpecs[k].slice(1).join("、"),button("saveTable","保存 CSV",k+":"+volume))).join("")).join("");
-  dialog("CSV 三张表","<small>分别保存到同一文件夹。请保留原文件名和五位 ID，同名记录按编号区分。</small>"+
-    cards+"<small>不含押金、收退流水等其他资料。换机或恢复完整账本请使用 JSON。未关联的退租和维修记录单独同步，已计入上方条数。</small>"+
+  dialog("CSV 三张表",
+    cards+
     (state.csvPending?.length?button("pendingTable","查看未关联记录（"+state.csvPending.length+"）"):"")+button("dataTools","返回数据与备份"));
 }
 async function saveTable(id){
@@ -41,7 +41,7 @@ function pendingTable(page=0){
   const list=state.csvPending||[],offset=page*40;
   const contents=list.slice(offset,offset+40).map(({kind,volume,cells})=>
     row(tableSpecs[kind][0]+" · "+volume+" / "+esc(cells[0]),cells.slice(1).map(esc).join(" · "))).join("");
-  dialog("未关联记录","<small>缺少完整合同或维修日期，单独同步，不计入账本统计。</small>"+contents+
+  dialog("未关联记录",contents+
     (page?button("pendingTable","上一页",page-1):"")+(offset+40<list.length?button("pendingTable","下一页",page+1):"")+
     button("dataTools","返回数据与备份"));
 }
@@ -117,27 +117,17 @@ async function importData(text,name="") {
     "确认导入",
   );
 }
-const rightHelp = {
-  houses: "新增或修改房屋档案",
-  lease: "登记租客并签订新合同",
-  collect: "确认租金入账、更新交租日及登记实收押金",
-  checkout: "结清尾款、归档合同、释放房源及登记退还或扣除押金",
-  repairs: "新增或修改维修记录",
-  trash: "删除或恢复有维护权限的房源和维修记录",
-  export: "将本物业数据导出为 JSON 或 CSV",
-};
 function memberEditor(m) {
   const existing = !!m;
   const preset =
     m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
   const identity = existing
     ? "<b>" + esc(memberName(m)) + "</b><small>" + esc(m.account) + "</small>"
-    : input("account", "受邀人邮箱", "", "email") +
-      "<small>邀请邮件 7 天内有效。对方用此邮箱登录并确认后才会加入。</small>";
+    : input("account", "受邀人邮箱", "", "email");
   const options = permissionKeys
     .map(
       (k) =>
-        `<label class="grant"><input type="checkbox" name="${k}" ${allows(m, k) ? "checked" : ""}><span>${permissionLabels[k]}<small>${rightHelp[k]}</small></span></label>`,
+        `<label class="grant"><input type="checkbox" name="${k}" ${allows(m, k) ? "checked" : ""}><span>${permissionLabels[k]}</span></label>`,
     )
     .join("");
   dialog(
@@ -153,10 +143,9 @@ function memberEditor(m) {
         ],
         preset,
       ) +
-      "<small>所有启用的成员都能查看本物业全部房源、合同、流水和维修记录。</small>" +
       '<div class="grants">' +
       options +
-      '</div><small id="grantNote"></small>' +
+      '</div>' +
       button("members", "返回成员列表"),
     async (v) => {
       const admin = v.preset === "admin";
@@ -190,12 +179,6 @@ function memberEditor(m) {
       else if (reset) box.checked = false;
       box.disabled = admin;
     }
-    const bulk = writeKeys.every((k) => form.elements[k].checked);
-    form.querySelector("#grantNote").textContent = admin
-      ? "可管理其他成员及管理员，不能修改所有者或自己。"
-      : bulk
-        ? "已勾选全部业务写入权限，可导入数据、覆盖历史记录和恢复备份。"
-        : "勾选需要的操作。全部业务写入权限开启后，才可导入或恢复备份。";
   }
   presetInput.onchange = () => refresh(true);
   for (const k of permissionKeys)
@@ -283,9 +266,6 @@ async function updateTrust() {
     account.validity.valid && (await storage.get(await deviceKey(email)));
   if (!form.isConnected || account.value !== email) return;
   otp.disabled = form.querySelector("#otpFields").hidden = !!trusted;
-  form.querySelector("#trustHint").textContent = trusted
-    ? "此设备已验证，输入密码即可登录"
-    : "验证成功后，此设备再次登录免验证码";
 }
 function pendingInvites() {
   return (session.invitations || []).filter((i) => i.expires_at > Date.now());
@@ -464,7 +444,6 @@ function manageBooks() {
   dialog(
     "我的物业",
     profileCard("books") +
-      "<small>各物业数据独立。</small>" +
       section("我创建的", true) +
       section("他人共享给我的", false) +
       '<label>新物业名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
@@ -483,8 +462,7 @@ function renameBook(id) {
       esc(book.name === "我的账本" ? "" : book.name) +
       '" placeholder="' +
       esc(bookTitle({ ...book, name: "我的账本" })) +
-      '"></label>' +
-      "<small>成员可见，留空恢复默认名称。</small>",
+      '"></label>',
     async ({ name }) => {
       if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
         manageBooks();
@@ -514,8 +492,7 @@ function renameProfile(origin) {
     "修改昵称",
     '<label>账号昵称<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
       esc(session.nickname ?? session.username ?? "") +
-      '" placeholder="输入昵称"></label>' +
-      "<small>最多 24 个字符。昵称会显示在成员列表和默认物业名中，留空恢复默认用户名。登录邮箱保持不变。</small>",
+      '" placeholder="输入昵称"></label>',
     async ({ nickname }) => {
       const current = session;
       const profile = await post("profile", { nickname: nickname.trim() });
@@ -538,7 +515,7 @@ function depositManager(){
 }
 const depositLabels={receive:"实收押金",refund:"退还押金",deduct:"扣除押金"};
 function depositHeader(d){
-  return '<section class="bondTotal"><span>押金余额</span><b>¥ '+yuan(d.balance)+'</b><div>'+
+  return '<section class="bondTotal"><span>金额</span><b>¥ '+yuan(d.balance)+'</b><div>'+
     [["实收",d.received],["退还",d.refunded],["扣除",d.deducted]].map(([label,n])=>
       '<span>'+label+'<strong>¥ '+yuan(n)+'</strong></span>').join("")+'</div></section>';
 }
@@ -550,11 +527,10 @@ function deposits(){
       esc(c.start_date)+" 起 · 约定 ¥ "+yuan(c.deposit_cents)+"<br>实收 ¥ "+yuan(d.received)+" · 余额 ¥ "+yuan(d.balance),
       button("depositDetail","管理",c.uuid))).join("");
   return depositHeader(depositSummary(db,null,today))+
-    '<small>余额＝实收－退还－扣除。</small>'+
     section("在租",list.filter(x=>x.c.status==="active"))+
     section("退租待结清",list.filter(x=>x.c.status==="closed"&&x.d.balance))+
     section("历史租约",list.filter(x=>x.c.status==="closed"&&!x.d.balance))+
-    (list.length?"":blank("暂无租约，签约后可在这里管理押金"));
+    (list.length?"":blank("暂无租约"));
 }
 function depositDetail(id) {
   const c=live(state.db,"contracts").find(r=>r.uuid===id);
@@ -562,8 +538,8 @@ function depositDetail(id) {
   const d=depositSummary(state.db,id,localDay());
   const records=live(state.db,"deposit_records").filter(r=>r.contract_id===id).sort((a,b)=>b.paid_at.localeCompare(a.paid_at));
   dialog("押金详情",'<b>'+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+'</b>'+
-    depositHeader(d)+'<small>'+esc(c.start_date)+' 起 · 合同约定 ¥ '+yuan(c.deposit_cents)+'</small>'+
-    (!c.deposit_cents&&allowed("import")?button("setBond","补录约定押金",id):"")+
+    depositHeader(d)+'<small>'+esc(c.start_date)+' 起 · 约定 ¥ '+yuan(c.deposit_cents)+'</small>'+
+    (allowed("import")?button("setBond",c.deposit_cents?"修改押金":"设置押金",id):"")+
     (allowed("collect")&&d.received<c.deposit_cents?primary("depositReceive",c.status==="closed"?"补录已收押金":"收取押金",id):"")+
     (allowed("checkout")&&d.balance>0?'<div class="bondActions">'+primary("depositRefund","退还押金",id)+button("depositDeduct","扣除押金",id)+'</div>':"")+
     '<h3>押金流水</h3>'+(records.map(r=>row(depositLabels[r.kind]+" ¥ "+yuan(r.amount_cents),esc(r.paid_at+" · "+(r.remark||"无备注")))).join("")||blank("暂无押金流水"))+
@@ -576,7 +552,7 @@ function depositEntry(id,kind) {
   const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
   check(max>0,"当前无可登记金额");
   dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):depositLabels[kind],
-    "<b>"+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+"</b><small>本次最多 ¥ "+yuan(max)+"。</small>"+
+    "<b>"+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+"</b>"+
     input("amount","金额（元）",kind==="deduct"?"":(max/100).toFixed(2),"number").replace('min="0"','inputmode="decimal" min="0.01" max="'+(max/100).toFixed(2)+'"')+
     input("paid_at","发生日期",localDay(),"date")+
     input("remark","备注（选填）","","text",false),
@@ -767,10 +743,12 @@ async function act(a, id) {
       return depositEntry(id,"receive");
     case "setBond": {
       const c=live(db,"contracts").find(r=>r.uuid===id);
-      check(c&&!c.deposit_cents&&allowed("import"),"请核对合同或权限");
-      return dialog("补录约定押金",nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+
-        input("amount","合同押金（元）","","number")+"<small>仅补录合同约定，实际收款请另行登记。</small>",v=>{
-          const deposit_cents=cents(v.amount);check(deposit_cents>0,"请输入正数");
+      check(c&&allowed("import"),"请核对合同或权限");
+      return dialog(c.deposit_cents?"修改押金":"设置押金",nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+
+        input("amount","金额（元）",c.deposit_cents?c.deposit_cents/100:"","number"),v=>{
+          const deposit_cents=cents(v.amount);
+          check(deposit_cents>=depositSummary(state.db,id).received,"金额不能低于累计实收");
+          if(deposit_cents===c.deposit_cents)return modal.close();
           return commit([["contracts",{...c,deposit_cents}]]);
         });
     }
@@ -860,7 +838,7 @@ async function act(a, id) {
       return switchTo(session, id);
     case "recovery":
       check(allowed("import"),"没有恢复权限");
-      return dialog("备份恢复","<small>新增记录可留空 ID，已有记录请保留原编号。</small>"+button("import","选择备份文件")+
+      return dialog("备份恢复",button("import","选择备份文件")+
         (state.backup?button("restoreBackup","读取本机备份"):"")+button("dataTools","返回数据与备份"));
     case "sync":
       if(blocked&&!state.denied)return act("resolve");

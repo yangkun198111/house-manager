@@ -1996,3 +1996,17 @@ body .homePage header.balanceHead {display:flex;align-items:center;gap:2px;margi
 body .homePage header.balanceHead h1 {margin:0 auto 0 0;flex:none;font-size:clamp(18px,5.25vw,21px);line-height:1.3;font-weight:700;color:inherit}
 body .homePage header.balanceHead .reportLink {font-size:13px;min-width:0;width:auto;white-space:nowrap;padding:0 4px}
 body .homePage .balance strong small {display:inline;font-size:13px;letter-spacing:0;font-weight:500;color:#785d3c}
+body #modal .houseGrid > .moneyField.fullRow {grid-column:1 / -1;width:100%}
+body .rentsPage .leaseCard .leaseFacts {grid-template-columns:1fr}
+body :is(.appPage,#modal) small:empty {display:none}
+body :is(.appPage,#modal) :is(article.row,.unitName,.leaseCard,.profile,.member,.reportSummary,.dueSummary) small,
+body #modal #dialogBody > small,body .appPage .leaseDates,body .appPage .leaseMeta {
+  color:var(--ink);font-size:14px;
+}
+/* Let WebView size the editable line using the device font metrics. */
+body #modal #dialogBody input:not([type=checkbox],[type=radio]),body .login #auth input:not([type=checkbox],[type=radio]) {
+  height:auto;min-height:42px;
+}
+body #modal #dialogBody .utilities .utilityLine input,body .homePage .propertySearch #search {
+  height:auto;min-height:44px;
+}

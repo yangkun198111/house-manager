@@ -148,6 +148,7 @@ filter="空置";
 assert.equal((houseList().match(/class="unitLink"/g)||[]).length,2);
 filter="";
 await editHouse(initial.houses[0].uuid);
+assert(!panel.body.includes('name="deposit"')&&!panel.body.includes("选填"));
 assert(panel.body.includes('data-a="focus"')&&panel.body.includes("查看合同"));
 await editHouse(initial.houses[1].uuid);
 assert(panel.body.includes('data-a="contract"')&&panel.body.includes("签约"));
