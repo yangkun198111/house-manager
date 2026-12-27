@@ -75,7 +75,7 @@ function showError(e) {
 }
 function statusText() {
   const el=modal.querySelector("#syncInfo");
-  if(el && state) el.textContent=(warning || (busy?"后台同步中":state.verifyImport?"等待核对":"待上传 "+state.queue.length+" 条"))+
+  if(el && state) el.textContent=(warning || (busy?"后台同步中":state.verifyImport||(state.csvPending?.length&&!state.csvVerified)?"等待核对":"待上传 "+state.queue.length+" 条"))+
     " · 上次成功 "+(state.last?new Date(state.last).toLocaleString():"暂无");
 }
 function authView(register = false) {
@@ -587,7 +587,7 @@ function csvOverview(db) {
 function dataTools() {
   dialog(
     "数据与备份",
-    (state.csvPending?.length?row("CSV 未关联记录","仅存本机 · "+state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
+    (state.csvPending?.length?row("CSV 未关联记录",(state.csvVerified?"云端已核对 · ":"等待云端核对 · ")+state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
     row("本机明细","含未关联合同的租客",button("localRecords","查看明细"))+
     row("本机与云端",esc(bookTitle(currentBook()))+" · 本机房源 "+live(state.db,"houses").length+" 套",button("compare","核对数据"))+
     row(

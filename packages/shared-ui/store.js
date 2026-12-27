@@ -448,9 +448,50 @@ function ledgerDiff(local,cloud) {
     return {k,local:a.size,cloud:b.size,localOnly,cloudOnly:b.size-a.size+localOnly,changed};
   });
 }
+// A lost response is safe: reread the registry before resending any history.
+async function pullTables(url,cursor,turn,local) {
+  // Do not transfer the full index on idle refreshes.
+  const known=state.csvVerified ? state.csvRev : -1;
+  const read=()=>post(url,{...scope,cursor,clock:Date.now(),csvVersion:1,csvRev:known});
+  let remote=await read();
+  if(turn!==epoch||!local?.length||remote.csvCurrent)return remote;
+  check(remote.csv,"云端尚未支持 CSV 历史，已保留本机副本");
+  const key=r=>tableKey(r.volume,r.cells[0]);
+  const missing=()=>{
+    const taken=new Set(Object.values(remote.csv.ids));
+    const saved=new Map(remote.csv.pending.map(r=>[key(r),r]));
+    return local.filter(r=>{
+      const slot=key(r),old=saved.get(slot);
+      check(!taken.has(slot)&&(!old||(old.kind===r.kind&&JSON.stringify(old.cells)===JSON.stringify(r.cells))),
+        "CSV 编号冲突 "+slot+"，已保留本机副本，请核对");
+      return !old;
+    });
+  };
+  const rows=missing();
+  if(!rows.length)return remote;
+  check(allows(remote.membership,"import"),"没有上传 CSV 历史权限，已保留本机副本");
+  let rev=remote.rev;
+  while(rows.length && turn===epoch){
+    let count=Math.min(80,rows.length);
+    while(new Blob([JSON.stringify(rows.slice(0,count))]).size>80000)count=Math.floor(count/2);
+    check(count>0,"历史记录过大");
+    const op={...scope,op_id:uid(),changes:[],history:rows.splice(0,count)};
+    try{
+      ({rev}=await post(url,{...scope,cursor:rev,clock:Date.now(),op}));
+    }catch(e){
+      if(e.status===409)throw Error("云端记录已更新，稍后自动核对历史");
+      throw e;
+    }
+  }
+  if(turn!==epoch)return remote;
+  remote=await read();
+  check(remote.csv&&!missing().length,"CSV 历史云端回读不一致");
+  return remote;
+}
 async function sync() {
   if (!session || !state || busy || (blocked && !state?.denied)) return;
   const turn = epoch;
+  const initialHistory=state.csvPending;
   const initialDb=state.db, initialSession=JSON.stringify(session), initialBlock=blocked;
   busy = true;
   statusText();
@@ -498,7 +539,7 @@ async function sync() {
       },turn);
       if (turn !== epoch) return;
     }
-    const verify = !!state.verifyImport;
+    const verify = !!state.verifyImport, localHistory=state.csvPending;
     const previousInvites = session.invitations,
       before = session.username,
       previousBooks = session.books;
@@ -511,8 +552,8 @@ async function sync() {
       email,
       membership,
       books,
-      invitations,
-    } = await (verify ? post(url,{...scope,cursor:0,clock:Date.now()}) : send());
+      invitations,csv,csvCurrent,
+    } = await pullTables(url,verify?0:state.cursor,turn,localHistory);
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
@@ -549,7 +590,7 @@ async function sync() {
     }
     await transact(async () => {
       // An edit made while the pull was in flight wins over this stale response.
-      if (state.queue.length) {
+      if (state.queue.length || state.csvPending!==localHistory) {
         clearTimeout(timer);
         timer=setTimeout(sync,250);
         return;
@@ -575,7 +616,10 @@ async function sync() {
         if (turn !== epoch) return;
         backup = now;
       }
-      if (!verify && !reset && !state.denied && !state.conflict && state.cursor===rev &&
+      if(!csv&&!csvCurrent&&state.csvVerified)throw Error("云端编号服务未就绪");
+      const csvChanged=csv&&(rev!==state.csvRev||JSON.stringify(csv.ids)!==JSON.stringify(state.csvIds)||
+        JSON.stringify(csv.pending)!==JSON.stringify(state.csvPending)||!state.csvVerified);
+      if (!csvChanged && !verify && !reset && !state.denied && !state.conflict && state.cursor===rev &&
           state.backup===backup && types.every(k=>!db[k].length)) {
         state.last=now;
         blocked=false;
@@ -587,6 +631,7 @@ async function sync() {
         denied: false,
         conflict: null,
         db: merged,
+        ...(csvChanged?{csvIds:csv.ids,csvPending:csv.pending,csvVerified:true,csvRev:rev}:{}),
         verifyImport:false,
         cursor: rev,
         last: now,
@@ -641,7 +686,7 @@ async function sync() {
     if (turn === epoch) {
       busy = false;
       const changed = initialBlock!==blocked || initialSession!==JSON.stringify(session) ||
-        (state && !sameRecords(initialDb,state.db));
+        (state && (initialHistory!==state.csvPending||!sameRecords(initialDb,state.db)));
       if (changed && !modal.open && !document.querySelector("#search:focus")) render();
       else if(changed && document.querySelector("#search:focus")) {
         const list=document.querySelector("#houses");
@@ -671,6 +716,9 @@ function refreshRentAtMidnight() {
 }
 refreshRentAtMidnight();
 window.addEventListener("online", sync);
+window.setInterval?.(()=>{
+  if(!document.hidden && state && !busy && !blocked && !trashPending)sync();
+},60000);
 window.addEventListener("storage", (e) => {
   if (
     !native &&

@@ -1,3 +1,4 @@
+import { tableIndex } from "../../packages/contracts/slots.js";
 import { invite, inbox, respond } from "./invites.js";
 import { validEmail } from "./delivery.js";
 import { sendCode, verifyCode, digest } from "./otp.js";
@@ -634,6 +635,7 @@ async function route(request, env) {
     w,
   ).first();
   const reset = cursor === 0 || cursor < meta.floor || cursor > meta.rev;
+  const csvRead = b.csvVersion===1 && !op;
   const result = await env.DB.batch([
     sql(
       "SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1",
@@ -648,6 +650,8 @@ async function route(request, env) {
         op || reset ? 0 : cursor,
       ),
     ),
+    ...(op || csvRead ? [sql("SELECT entity,slot,payload FROM csv_slots WHERE workspace_id=? AND (SELECT rev FROM workspaces WHERE id=?)<>?",w,w,
+      !op && Number.isSafeInteger(b.csvRev) ? b.csvRev : -1)] : []),
     ...(!op ? [sql(selectBooks, u)] : []),
   ]);
   permit(result[0].results.length);
@@ -660,8 +664,14 @@ async function route(request, env) {
       result[i + 2].results.map((r) => JSON.parse(r.data)),
     ]),
   );
+  const ids={}, pending=[];
+  for(const row of (op || csvRead ? result[2+types.length].results : [])){
+    if(row.payload)pending.push(JSON.parse(row.payload));
+    else ids[row.entity]=row.slot;
+  }
   if (!op) {
     return {
+      ...(csvRead ? (b.csvRev===rev ? {csvCurrent:true} : {csv:{ids,pending}}) : {}),
       rev,
       reset,
       db,
@@ -675,7 +685,7 @@ async function route(request, env) {
   check(
     /^[a-f0-9-]{36}$/.test(op.op_id) &&
       Array.isArray(op.changes) &&
-      op.changes.length > 0 &&
+      (op.changes.length > 0 || (Array.isArray(op.history) && op.history.length>0)) &&
       op.changes.length <= 80,
   );
   const seen = await sql(
@@ -693,7 +703,29 @@ async function route(request, env) {
       code: "WRITE_DENIED",
       membership,
     });
-  const next = apply(db, changes, now);
+  const next = changes.length ? apply(db, changes, now) : db;
+  const entries=[];
+  if(op.history!==undefined){
+    requireThat(allows(membership,"import"),400,"没有导入权限");
+    check(Array.isArray(op.history)&&op.history.length<=80&&!changes.length);
+    for(const {kind,volume,cells} of op.history){
+      check([1,2].includes(kind)&&Number.isSafeInteger(volume)&&volume>=1&&volume<=9999999);
+      check(Array.isArray(cells)&&cells.length===4&&cells.every(x=>typeof x==="string"&&x.length<=500&&!x.includes("\0")));
+      check(/^[1-9]\d{4}$/.test(cells[0])&&cells[1].trim()&&cells[2].trim());
+      if(kind===2)check(/^\d{1,12}\.\d{2}$/.test(cells[3])&&Number(cells[3])<=120000000000);
+      const slot=volume+":"+cells[0];
+      entries.push([slot,"history/"+slot,JSON.stringify({kind,volume,cells})]);
+      pending.push({kind,volume,cells});
+    }
+  }
+  // Reserve slots atomically with the ledger operation, including older clients.
+  const assigned=tableIndex(next,ids,pending).ids;
+  for(const [key,slot] of Object.entries(assigned)){
+    if(ids[key])continue;
+    const encoded=/^contracts\/.*-8ca5-a25b-(\d{7})([1-9]\d{4})$/.exec(key);
+    requireThat(!encoded||slot===Number(encoded[1])+":"+encoded[2],409,"五位 ID 已被占用，请核对 CSV");
+    entries.push([slot,key,null]);
+  }
   const batch = [
     guard(
       "EXISTS(" +
@@ -710,6 +742,9 @@ async function route(request, env) {
     sql("UPDATE workspaces SET rev=rev+1 WHERE id=?", w),
     sql("INSERT INTO operations VALUES(?,?,?,?)", w, u, op.op_id, rev + 1),
   ];
+  if(entries.length)batch.push(sql(
+    "INSERT INTO csv_slots(workspace_id,slot,entity,payload) SELECT ?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?)",
+    w,JSON.stringify(entries)));
   for (const k of types) {
     for (const r of next[k]
       .filter((row) => changes.some(([t, v]) => t === k && row.uuid === v.uuid))

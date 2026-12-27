@@ -19,7 +19,7 @@ function tableDialog(){
     row(tableSpecs[k][0]+(parts.size>1?" · 第 "+volume+" 卷":"")+" · "+rows.length+" 条",
       tableSpecs[k].slice(1).join("、"),button("saveTable","保存 CSV",k+":"+volume))).join("")).join("");
   dialog("CSV 三张表","<small>分别保存到同一文件夹。请保留原文件名和五位 ID，同名记录按编号区分。</small>"+
-    cards+"<small>不含押金、收退流水等其他资料。换机或恢复完整账本请使用 JSON。未关联的 CSV 记录仅保存在本机，已计入上方条数。</small>"+
+    cards+"<small>不含押金、收退流水等其他资料。换机或恢复完整账本请使用 JSON。未关联的退租和维修记录单独同步，已计入上方条数。</small>"+
     (state.csvPending?.length?button("pendingTable","查看未关联记录（"+state.csvPending.length+"）"):"")+button("dataTools","返回数据与备份"));
 }
 async function saveTable(id){
@@ -41,7 +41,7 @@ function pendingTable(page=0){
   const list=state.csvPending||[],offset=page*40;
   const contents=list.slice(offset,offset+40).map(({kind,volume,cells})=>
     row(tableSpecs[kind][0]+" · "+volume+" / "+esc(cells[0]),cells.slice(1).map(esc).join(" · "))).join("");
-  dialog("未关联记录","<small>仅存本机。缺少完整合同或维修日期，未写入账本、统计和云端。</small>"+contents+
+  dialog("未关联记录","<small>缺少完整合同或维修日期，单独同步，不计入账本统计。</small>"+contents+
     (page?button("pendingTable","上一页",page-1):"")+(offset+40<list.length?button("pendingTable","下一页",page+1):"")+
     button("dataTools","返回数据与备份"));
 }
@@ -57,7 +57,7 @@ async function importTable(text,name){
     check(+match[4]===lines.length,"记录数与导出时不符，文件可能被截断");
   }
   const volume=match?Number(match[3]):1;
-  check(Number.isSafeInteger(volume),"分卷编号错误");
+  check(Number.isSafeInteger(volume)&&volume<=9999999,"分卷编号错误");
   const source=state;
   const plan=tablePlan(source,kind,volume,lines,!!match);
   if(plan.changes.length)planImport(source.db,plan.changes,Date.now());
@@ -69,14 +69,14 @@ async function importTable(text,name){
     "<p>新增 "+plan.created+" 条 · 相同 "+plan.equal+" 条 · 更新 "+plan.diffs.length+" 条 · 未关联 "+plan.added+" 条</p>"+
     (legacy?"<p>旧表未提供起租日，沿用原合同日期。</p>":"")+
     (plan.created?"<p>将按编号新建房源、租客和在租合同并同步。新合同按月付，首次应收日为起租日，押金初值为 0，不生成任何收款流水。</p>":"")+
-    (plan.added?"<p>未关联记录仅存本机，可查看和重新导出。缺失的合同信息、维修日期及承担方不会自动补写，不计入统计，不上传云端。</p>":"")+
+    (plan.added?"<p>未关联记录将单独同步，可查看和重新导出。不会补写缺失的合同信息或维修日期，不计入统计。</p>":"")+
     (details?"<p>以下更新将同步到云端</p><ul>"+details+"</ul>":""),
     ()=>transact(async()=>{
       check(allows(currentBook(),"import"),"没有导入权限");
       check(state.csvPending===source.csvPending&&state.csvIds===source.csvIds&&sameRecords(state.db,source.db),"数据已变化，请重新核对");
-      const patch={csvIds:plan.ids,csvPending:plan.pending};
+      const patch={csvIds:plan.ids,csvPending:plan.pending,csvVerified:false};
       if(plan.changes.length)await importLocal(plan.changes,patch);
-      else await save({...state,...patch});
+      else {await save({...state,...patch});if(turn===epoch){clearTimeout(timer);timer=setTimeout(sync,250)}}
       if(turn===epoch&&plan.added)pendingTable();
     },turn),"确认导入");
 }

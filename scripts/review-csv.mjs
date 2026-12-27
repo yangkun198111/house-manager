@@ -308,6 +308,34 @@ const updated=response.db.contracts.find(r=>r.rent_cents===192056);
 assert.equal(updated.start_date,"2026-03-17");
 assert.equal(updated.next_due_date,"2026-03-17");
 assert.equal(response.db.contracts.length,2);
+assert(!response.csv);
+const pendingFiles=[
+  encodeTable(1,[["22221","东区101","同名租客","001234"]]),
+  encodeTable(2,Array.from({length:83},(_,i)=>[String(32000+i),"东区101","维修,"+i,"2.50"]))
+];
+for(const file of pendingFiles){
+  await importData(file);await panel.submit();clearTimeout(timer);
+}
+const offline=structuredClone(state);
+let lost=true;
+post=async(path,body)=>{
+ const res=await call(path,body);
+ if(lost&&body.op?.history){lost=false;throw TypeError("offline")}
+ return res;
+};
+await sync();clearTimeout(timer);
+assert(!lost);assert(warning);assert(!state.csvVerified);
+state=offline;post=call;await sync();assert(!warning,warning);
+assert.equal(state.csvPending.length,84);assert(state.csvVerified);
+state={db:empty(),queue:[],cursor:0};await sync();assert(!warning,warning);
+assert.equal(state.csvPending.length,84);
+assert.equal(state.db.repairs.length,0);
+for(let k=1;k<=2;k++)
+ assert.equal(encodeTable(k,tableView(state.db,state.csvIds,state.csvPending)[k].get(1)),pendingFiles[k-1]);
+const v=state.cursor;
+await sync();assert(!warning,warning);assert.equal(state.cursor,v);
+assert.deepEqual(state.csvIds,initialIds);
+console.log("PASS cloud history, lost acknowledgement, 84 rows, fresh client, unchanged IDs, no fake transactions");
 `;
 files.clear();
 await Function("login","target","call","window","document","HouseBridge","files","assert",
