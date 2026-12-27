@@ -8,6 +8,7 @@ const ui = "packages/shared-ui/";
 const src = [
   "domain/index",
   "contracts/index",
+  "shared-ui/tables",
   "shared-ui/store",
   "shared-ui/app",
   "shared-ui/actions",

@@ -587,6 +587,7 @@ function csvOverview(db) {
 function dataTools() {
   dialog(
     "数据与备份",
+    (state.csvPending?.length?row("CSV 未关联记录","仅存本机 · "+state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
     row("本机明细","含未关联合同的租客",button("localRecords","查看明细"))+
     row("本机与云端",esc(bookTitle(currentBook()))+" · 本机房源 "+live(state.db,"houses").length+" 套",button("compare","核对数据"))+
     row(
@@ -597,7 +598,7 @@ function dataTools() {
       (allowed("export")
         ? row(
             "数据导出",
-            csvOverview(state.db)+"<br>CSV 回导请保留关联列。合同押金不代表实收。流水等完整数据请用 JSON。",
+            csvOverview(state.db)+"<br>CSV 分为在租、退租、维修三表。完整账本请用 JSON。",
             button("json", "JSON") + button("csv", "CSV"),
           )
         : "") +

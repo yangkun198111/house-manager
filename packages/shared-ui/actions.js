@@ -1,24 +1,90 @@
-async function exportData(csv) {
-  check(allowed("export"), "没有导出权限");
-  const now = Date.now(),
-    body = encodeFile(scope, state.db, csv, now);
-  const name =
-    "house-manager-" +
-    scope.workspace_id +
-    "-" +
-    now +
-    (csv ? ".csv" : ".json");
-  if (native) return check(await bridge("export", name, body)==="ok","无法启动文件导出");
-  const a = document.createElement("a");
-  a.download = name;
-  a.href = URL.createObjectURL(
-    new Blob([body], { type: csv ? "text/csv" : "application/json" }),
-  );
+async function writeExport(name,body){
+  if(native)return check(await bridge("export",name,body)==="ok","无法启动文件导出");
+  const a=document.createElement("a");
+  a.download=name;
+  a.href=URL.createObjectURL(new Blob([body],{type:name.endsWith(".csv")?"text/csv;charset=utf-8":"application/json"}));
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
-async function importData(text) {
+async function exportData(csv){
+  check(allowed("export"),"没有导出权限");
+  if(csv)return tableDialog();
+  const now=Date.now();
+  return writeExport("house-manager-"+scope.workspace_id+"-"+now+".json",encodeFile(scope,state.db,false,now));
+}
+function tableDialog(){
+  const {ids}=tableIndex(state.db,state.csvIds,state.csvPending);
+  const tables=tableView(state.db,ids,state.csvPending);
+  const cards=tables.map((parts,k)=>[...parts].sort(([a],[b])=>a-b).map(([volume,rows])=>
+    row(tableSpecs[k][0]+(parts.size>1?" · 第 "+volume+" 卷":"")+" · "+rows.length+" 条",
+      tableSpecs[k].slice(1).join("、"),button("saveTable","保存 CSV",k+":"+volume))).join("")).join("");
+  dialog("CSV 三张表","<small>分别保存到同一文件夹。请保留原文件名和五位 ID，同名记录按编号区分。</small>"+
+    cards+"<small>不含押金、收退流水等其他资料。换机或恢复完整账本请使用 JSON。未关联的 CSV 记录仅保存在本机，已计入上方条数。</small>"+
+    (state.csvPending?.length?button("pendingTable","查看未关联记录（"+state.csvPending.length+"）"):"")+button("dataTools","返回数据与备份"));
+}
+async function saveTable(id){
+  const turn=epoch;
+  const [kind,volume]=id.split(":").map(Number);
+  const stamp=await tableScope(scope);
+  const file=await transact(async()=>{
+    check(allowed("export"),"没有导出权限");
+    const {ids}=tableIndex(state.db,state.csvIds,state.csvPending);
+    const rows=tableView(state.db,ids,state.csvPending)[kind].get(volume);
+    check(rows,"数据已变化，请重新打开导出");
+    const body=encodeTable(kind,rows);
+    if(Object.keys(ids).length!==Object.keys(state.csvIds||{}).length)await save({...state,csvIds:ids});
+    return {body,name:tableSpecs[kind][0]+"-"+stamp+"-v"+volume+"-"+rows.length+"-"+Date.now()+".csv"};
+  },turn);
+  if(file && turn===epoch)return writeExport(file.name,file.body);
+}
+function pendingTable(page=0){
+  const list=state.csvPending||[],offset=page*40;
+  const contents=list.slice(offset,offset+40).map(({kind,volume,cells})=>
+    row(tableSpecs[kind][0]+" · "+volume+" / "+esc(cells[0]),cells.slice(1).map(esc).join(" · "))).join("");
+  dialog("未关联记录","<small>仅存本机。缺少完整合同或维修日期，未写入账本、统计和云端。</small>"+contents+
+    (page?button("pendingTable","上一页",page-1):"")+(offset+40<list.length?button("pendingTable","下一页",page+1):"")+
+    button("dataTools","返回数据与备份"));
+}
+async function importTable(text,name){
+  const turn=epoch;
+  const {kind,lines,legacy}=decodeTable(text);
+  check(lines.length,"本表没有数据，无需导入");
+  const match=/^(在租|退租|维修)-([a-f0-9]{16})-v([1-9]\d*)-(\d+)-(\d+)(?: ?\(\d+\))?\.csv$/i.exec(name);
+  const stamp=await tableScope(scope);
+  if(turn!==epoch)return;
+  if(match){
+    check(match[1]===tableSpecs[kind][0]&&match[2]===stamp,"文件类别、账号或物业不匹配");
+    check(+match[4]===lines.length,"记录数与导出时不符，文件可能被截断");
+  }
+  const volume=match?Number(match[3]):1;
+  check(Number.isSafeInteger(volume),"分卷编号错误");
+  const source=state;
+  const plan=tablePlan(source,kind,volume,lines,!!match);
+  if(plan.changes.length)planImport(source.db,plan.changes,Date.now());
+  const details=plan.diffs.map(x=>"<li>"+esc(x)+"</li>").join("");
+  if(!plan.added&&!plan.changes.length){
+    return dialog("核对完成","<p>"+tableSpecs[kind][0]+" "+plan.equal+" 条与本机一致，未重复写入。</p>"+button("dataTools","返回数据与备份"));
+  }
+  dialog("确认导入"+tableSpecs[kind][0],"物业 · "+esc(bookTitle(currentBook()))+
+    "<p>新增 "+plan.created+" 条 · 相同 "+plan.equal+" 条 · 更新 "+plan.diffs.length+" 条 · 未关联 "+plan.added+" 条</p>"+
+    (legacy?"<p>旧表未提供起租日，沿用原合同日期。</p>":"")+
+    (plan.created?"<p>将按编号新建房源、租客和在租合同并同步。新合同按月付，首次应收日为起租日，押金初值为 0，不生成任何收款流水。</p>":"")+
+    (plan.added?"<p>未关联记录仅存本机，可查看和重新导出。缺失的合同信息、维修日期及承担方不会自动补写，不计入统计，不上传云端。</p>":"")+
+    (details?"<p>以下更新将同步到云端</p><ul>"+details+"</ul>":""),
+    ()=>transact(async()=>{
+      check(allows(currentBook(),"import"),"没有导入权限");
+      check(state.csvPending===source.csvPending&&state.csvIds===source.csvIds&&sameRecords(state.db,source.db),"数据已变化，请重新核对");
+      const patch={csvIds:plan.ids,csvPending:plan.pending};
+      if(plan.changes.length)await importLocal(plan.changes,patch);
+      else await save({...state,...patch});
+      if(turn===epoch&&plan.added)pendingTable();
+    },turn),"确认导入");
+}
+async function importData(text,name="") {
   check(allowed("import"), "没有导入权限");
+  if(/^"?ID"?,/.test(text.trimStart()))return importTable(text,name);
+  if(/\.csv$/i.test(name)&&!/^("?当前租客信息"?,|workspace_id,account_id,time,entity,json)/.test(text.trimStart()))
+    throw Error("CSV 表头无效，请使用在租、退租或维修表，勿增加或调换栏目");
   const source=state.db;
   const changes = decodeFile(scope, text.trim(),source);
   const core=/^"?当前租客信息"?,/.test(text.trim());
@@ -33,7 +99,7 @@ async function importData(text) {
   const deleted=changes.filter(([,r])=>r.is_deleted).length;
   dialog(
     "确认合并",
-    `导入到「${esc(bookTitle(currentBook()))}」<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
+    `${core?"旧版备份包含三表之外的原始字段。确认后将按旧版完整合并。<br>":""}导入到「${esc(bookTitle(currentBook()))}」<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
     () => commitImport(changes,source),
     "确认导入",
   );
@@ -879,6 +945,8 @@ async function act(a, id) {
         },
         "放弃本机修改并重新下载",
       );
+    case "saveTable": return saveTable(id);
+    case "pendingTable": return pendingTable(Number(id||0));
     case "json":
     case "csv":
       return exportData(a === "csv");
@@ -896,7 +964,7 @@ async function act(a, id) {
         try {
           if (f.files[0]) {
             const body = await f.files[0].text();
-            if (turn === epoch) await importData(body);
+            if (turn === epoch) await importData(body,f.files[0].name);
           }
         } catch (e) {
           showError(e);

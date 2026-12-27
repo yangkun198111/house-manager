@@ -20,8 +20,53 @@ async function bridge(action, key = "", value = "") {
   return native.postMessage({ action, key, value });
 }
 const partition = (s) => s.account_id + "_" + s.workspace_id;
+// Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
+// only after every new part has been written. Keep older single-row ledgers readable.
+const nativeParts=new Map();
+const partKey=(part,i)=>"hmPart"+part.id+"_"+i;
+async function discardParts(part){
+  if(!part)return;
+  for(let i=0;i<part.count;i++)await bridge("remove",partKey(part,i)).catch(()=>{});
+}
+async function androidRead(key){
+  const raw=await bridge("get",key);
+  check(raw!=="error","本机数据读取失败，已停止覆盖");
+  const value=JSON.parse(raw||"null");
+  if(value?.hmParts!==1){nativeParts.delete(key);return value}
+  check(/^[a-f0-9-]{36}$/.test(value.id)&&Number.isSafeInteger(value.count)&&value.count>0,"存储分片索引错误");
+  const chunks=[];
+  for(let i=0;i<value.count;i++){
+    const piece=await bridge("get",partKey(value,i));
+    check(piece?.startsWith(":"),"本机分片不完整，已停止导入");
+    chunks.push(piece.slice(1));
+  }
+  const text=chunks.join("");
+  check(text.length===value.length,"本机分片长度不符");
+  nativeParts.set(key,value);
+  return JSON.parse(text);
+}
+async function androidWrite(key,text){
+  const old=nativeParts.get(key);
+  const part={hmParts:1,id:uid(),count:0,length:text.length};
+  const put=async(k,v)=>check(await bridge("set",k,v)==="ok","本机保存失败，请检查可用空间");
+  try{
+    if(text.length>180000){
+      for(let start=0;start<text.length;){
+        let end=Math.min(text.length,start+180000);
+        if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--;
+        await put(partKey(part,part.count),":"+text.slice(start,end));
+        part.count++;
+        start=end;
+      }
+    }
+    await put(key,part.count?JSON.stringify(part):text);
+  }catch(e){await discardParts(part);throw e}
+  if(part.count)nativeParts.set(key,part);else nativeParts.delete(key);
+  await discardParts(old);
+}
 const storage = {
   async get(k) {
+    if(window.HouseBridge)return androidRead(k);
     return JSON.parse(
       (native ? await bridge("get", k) : localStorage.getItem("hm:" + k)) ||
         "null",
@@ -29,6 +74,7 @@ const storage = {
   },
   async set(k, v) {
     const value = JSON.stringify(v);
+    if(window.HouseBridge)return androidWrite(k,value);
     if (native) {
       check((await bridge("set", k, value)) === "ok", "本机保存失败");
       return;
@@ -38,6 +84,7 @@ const storage = {
   async remove(k) {
     if (native) check((await bridge("remove", k)) === "ok", "本机清理失败");
     else localStorage.removeItem("hm:" + k);
+    if(window.HouseBridge){await discardParts(nativeParts.get(k));nativeParts.delete(k);}
   },
 };
 async function post(path, body = {}, authRequired = true, retry = true) {
@@ -357,7 +404,7 @@ function showImported(changes) {
   window.scrollTo(0,0);
   if(!changes.some(([k,r])=>k==="houses"&&!r.is_deleted)) act("localRecords");
 }
-async function importLocal(changes) {
+async function importLocal(changes,patch={}) {
   const turn = epoch;
   check(!trashPending && !blocked, "请先处理同步冲突或等待回收站操作完成");
   check(allows(currentBook(), "import"), "没有导入权限");
@@ -376,7 +423,7 @@ async function importLocal(changes) {
     return op;
   });
   check(ops.every(op => new Blob([JSON.stringify(wireOperation(op))]).size < 88000), "操作数据过大");
-  await save({ ...state, db: plan.db, verifyImport:true, queue: [...state.queue, ...ops] });
+  await save({ ...state, ...patch, db: plan.db, verifyImport:true, queue: [...state.queue, ...ops] });
   if (turn !== epoch) return;
   reminders();
   clearTimeout(timer);
