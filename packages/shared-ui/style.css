@@ -1970,3 +1970,11 @@ body :is(button,summary):focus-visible,body #modal :is(input,select):focus {outl
   .homePage .unitPrice,.homePage .unitName b {font-size:15px}
   .stock span {gap:4px}
 }
+body .appPage nav {grid-template-columns:repeat(5,minmax(0,1fr))}
+.bondTotal {background:var(--soft);color:var(--coffee);border-radius:18px;padding:16px;margin:12px 0;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.bondTotal > b {display:block;font-size:29px;line-height:1.45;margin:3px 0 12px}
+.bondTotal > div,.bondActions {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.bondTotal strong {display:block;font-size:15px;margin-top:4px}
+.bondActions {grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0}
+body dialog .bondActions button {width:100%;margin:0;min-height:44px;padding-inline:4px}
+.depositPage article.row {margin-bottom:8px}

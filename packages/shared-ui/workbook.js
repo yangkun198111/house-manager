@@ -1,0 +1,110 @@
+// Store scope and volume boundaries in document properties, never in extra cells.
+function makeWorkbook(snapshot,stamp){
+  const {db,csvPending}=snapshot;
+  const {ids}=tableIndex(db,snapshot.csvIds,csvPending);
+  const tables=tableView(db,ids,csvPending),book=XLSX.utils.book_new(),layout=[];
+  tables.forEach((parts,k)=>{
+    const [name,...header]=tableSpecs[k],rows=[header],volumes=[];
+    for(const [vol,lines] of [...parts].sort(([a],[b])=>a-b)){
+      volumes.push([vol,lines.length]);
+      for(const line of lines){
+        const row=line.slice();
+        if(k!==1)row[k===0?4:3]=Number(row[k===0?4:3]);
+        rows.push(row);
+      }
+    }
+    check(rows.length<=1048576,"超出 Excel 单表行数，请改用完整 JSON 备份");
+    layout.push(volumes);
+    const sheet=XLSX.utils.aoa_to_sheet(rows);
+    sheet["!cols"]=header.map((_,j)=>({wch:[11,26,k===2?36:18,k===2?16:23,16,18,18][j]}));
+    sheet["!autofilter"]={ref:sheet["!ref"]};
+    for(let i=2;i<=rows.length;i++){
+      if(k!==1)sheet[(k===0?"E":"D")+i].z="#,##0.00";
+      if(k!==2)sheet["D"+i].z="@";
+    }
+    XLSX.utils.book_append_sheet(book,sheet,name);
+  });
+  book.Props={Title:"房管家",Subject:"HM27-"+stamp,Comments:JSON.stringify(layout)};
+  return {book,ids};
+}
+async function exportWorkbook(){
+  const turn=epoch,stamp=await tableScope(scope);
+  const file=await transact(async()=>{
+    check(allowed("export"),"没有导出权限");
+    const {book,ids}=makeWorkbook(state,stamp);
+    const bytes=XLSX.write(book,{bookType:"xlsx",type:native?"base64":"array",compression:true});
+    await save({...state,csvIds:ids});
+    return bytes;
+  },turn);
+  if(turn===epoch&&file)return writeExport("房管家-"+stamp+"-"+Date.now()+".xlsx",file);
+}
+function workbookPlan(bytes,stamp,snapshot){
+  const data=new Uint8Array(bytes);
+  check(data[0]===80&&data[1]===75,"请选择有效 XLSX 工作簿");
+  const book=XLSX.read(data,{type:"array",cellFormula:true,cellText:false});
+  check(book.SheetNames.length===3&&tableSpecs.every(([name])=>book.SheetNames.includes(name)),"须包含在租、退租、维修三张工作表");
+  check(book.Props?.Subject==="HM27-"+stamp,"工作簿账号或物业不匹配，或来源标记已丢失");
+  const layout=JSON.parse(book.Props.Comments);
+  check(Array.isArray(layout)&&layout.length===3,"工作簿索引不完整");
+  let current=snapshot;
+  const changes=[],diffs=[],counts=[],seen=new Set();
+  for(const [k,[name,...header]] of tableSpecs.entries()){
+    const sheet=book.Sheets[name],range=XLSX.utils.decode_range(sheet["!ref"]||"A1");
+    check(!range.s.r&&!range.s.c&&range.e.c===header.length-1&&range.e.r<1048576,name+"表列数或范围错误");
+    for(const [key,cell] of Object.entries(sheet)){
+      if(key.startsWith("!"))continue;
+      check(!cell.f&&!cell.F&&cell.t!=="e",name+" "+key+" 含公式或错误值，请粘贴为值");
+    }
+    const rows=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true,defval:"",blankrows:false});
+    check(JSON.stringify(rows.shift())===JSON.stringify(header),name+"表头有误");
+    counts.push(rows.length);
+    const volumes=layout[k];
+    check(Array.isArray(volumes)&&volumes.length,"分卷信息丢失");
+    let offset=0;
+    for(const [volume,n] of volumes){
+      check(Number.isInteger(volume)&&volume>0&&volume<=9999999&&Number.isInteger(n)&&n>=0,"分卷信息错误");
+      const group=rows.slice(offset,volumes.length===1?rows.length:offset+n);
+      offset+=group.length;
+      if(!group.length)continue;
+      const lines=group.map(row=>row.map((v,col)=>{
+        if(k===0&&col>=5&&typeof v==="number"){
+          const date=XLSX.SSF.parse_date_code(v,{date1904:!!book.Workbook?.WBProps?.date1904});
+          check(date&&Number.isInteger(v),"请填写完整日期");
+          return [date.y,date.m,date.d].join("-");
+        }
+        if(k!==2&&col===3&&typeof v==="number")check(Number.isSafeInteger(v)&&String(v).length<=15,"电话精度丢失，请用文本格式");
+        return String(v);
+      }));
+      for(const row of lines){
+        const slot=tableKey(volume,row[0]);
+        check(!seen.has(slot),"跨表重复 ID "+row[0]);seen.add(slot);
+      }
+      const parsed=decodeTable(encodeTable(k,lines));
+      const plan=tablePlan(current,k,volume,parsed.lines,true);
+      const db=plan.changes.length?planImport(current.db,plan.changes,Date.now()).db:current.db;
+      current={db,csvIds:plan.ids,csvPending:plan.pending};
+      for(const entry of plan.changes)changes.push(entry);
+      for(const diff of plan.diffs)diffs.push(diff);
+    }
+    check(offset===rows.length,"分卷行数不一致");
+  }
+  if(changes.length)planImport(snapshot.db,changes,Date.now());
+  return {changes,counts,diffs,patch:{csvIds:current.csvIds,csvPending:current.csvPending,csvVerified:false}};
+}
+async function importWorkbook(bytes){
+  const turn=epoch,stamp=await tableScope(scope);
+  if(turn!==epoch)return;
+  check(allowed("import"),"没有导入权限");
+  const source=state,{changes,counts,diffs,patch}=workbookPlan(bytes,stamp,source);
+  const added=(patch.csvPending?.length||0)-(source.csvPending?.length||0);
+  const summary=counts.map((n,k)=>tableSpecs[k][0]+" "+n+" 条").join(" · ");
+  if(!added&&!changes.length)return dialog("核对完成",summary+"<p>没有新增或变化的记录。</p>");
+  dialog("确认导入 Excel",esc(bookTitle(currentBook()))+"<p>"+summary+"</p><p>账本变更 "+changes.length+" 条 · 新增未关联记录 "+added+
+    " 条。未列出的记录保持不变。新签约按月付，押金需单独登记。</p>"+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
+    ()=>transact(async()=>{
+      check(allowed("import")&&sameRecords(source.db,state.db)&&source.csvPending===state.csvPending&&source.csvIds===state.csvIds,"数据已变化，请重新核对");
+      if(changes.length)return importLocal(changes,patch);
+      await save({...state,...patch});
+      if(turn===epoch){clearTimeout(timer);timer=setTimeout(sync,250);pendingTable()}
+    },turn),"确认导入");
+}

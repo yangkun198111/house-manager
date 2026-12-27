@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.*;
 import android.security.keystore.*;
 import android.util.Base64;
+import android.util.Base64InputStream;
 import android.webkit.*;
 import android.view.WindowInsets;
 import android.widget.Toast;
@@ -19,7 +20,8 @@ import javax.crypto.spec.GCMParameterSpec;
 public class Main extends Activity {
  private SQLiteDatabase db;
  private ValueCallback<Uri[]> picker;
- private String exportBody;
+ private volatile String exportBody;
+ private boolean exportWorkbook;
  private static final String HOST="appassets.androidplatform.net";
  @Override public void onCreate(Bundle saved){
   super.onCreate(saved);
@@ -87,10 +89,16 @@ public class Main extends Activity {
   if(request==1&&picker!=null){picker.onReceiveValue(uri==null?null:new Uri[]{uri});picker=null;}
   if(request==2&&uri!=null&&exportBody!=null){
    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-    out.write(exportBody.getBytes(StandardCharsets.UTF_8));
+    if(exportWorkbook){
+     try(InputStream input=new Base64InputStream(new ByteArrayInputStream(exportBody.getBytes(StandardCharsets.US_ASCII)),Base64.DEFAULT)){
+      byte[] chunk=new byte[32768];
+      int n;
+      while((n=input.read(chunk))!=-1)out.write(chunk,0,n);
+     }
+    }else out.write(exportBody.getBytes(StandardCharsets.UTF_8));
    }catch(Exception e){Toast.makeText(this,"导出失败",Toast.LENGTH_LONG).show();}
   }
-  exportBody=null;
+  if(request==2)exportBody=null;
  }
  private SecretKey secret() throws Exception {
   KeyStore ks=KeyStore.getInstance("AndroidKeyStore");
@@ -127,9 +135,11 @@ public class Main extends Activity {
      return "通知："+(getSystemService(NotificationManager.class).areNotificationsEnabled()?"开启":"未开启")+" · 精确闹钟："+(exact?"可用":"待授权");
     }
     if(action.equals("export")){
+     if(exportBody!=null)return "error";
+     exportWorkbook=key.endsWith(".xlsx");
      exportBody=value;
      runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-       .setType(key.endsWith(".csv")?"text/csv":"application/json").putExtra(Intent.EXTRA_TITLE,key),2));
+       .setType(exportWorkbook?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":key.endsWith(".csv")?"text/csv":"application/json").putExtra(Intent.EXTRA_TITLE,key),2));
      return "ok";
     }
     String[] parts=key.replaceFirst("^backup_","").split("_");

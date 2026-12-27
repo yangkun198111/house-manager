@@ -7,12 +7,13 @@ let page = 0,
   focusContract = "",
   noticeTimer,
   repairHouse = "";
-const labels = ["首页", "收租", "维修", "设置"];
+const labels = ["首页", "收租", "维修", "押金", "设置"];
 const roles = { owner: "所有者", admin: "管理员", member: "成员" };
 const paths = [
   "M3 10 12 3l9 7v11h-6v-7H9v7H3Z",
   "M3 7h17v13H3zM3 7V5l14-2v4M21 12h-6v4h6Z",
   "M14 5a6 6 0 0 0-7 7L2 17l5 5 5-6a6 6 0 0 0 7-8l-4 4-4-4Z",
+  "M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6ZM9 7l3 4 3-4m-6 4h6m-6 3h6m-3-3v6",
   "M5 6h14M5 12h14M5 18h14M9 4v4m6 2v4m-6 2v4",
   "M4 21V7l9-4v18M13 10h7v11M8 10h1m-1 4h1m-1 4h1M2 21h20",
 ];
@@ -35,6 +36,7 @@ function button(a, label, id = "", cls = "") {
     restore: "trash",
     import: "import",
     restoreBackup: "import",
+    xlsx: "export",
     csv: "export",
     json: "export",
   }[a];
@@ -83,7 +85,7 @@ function authView(register = false) {
   const reset = !register && location.hash === "#reset-password";
   const draft = sessionStorage.getItem("draft") || "";
   if (!draft.includes("@")) sessionStorage.removeItem("draft");
-  main.innerHTML = `<section class="login"><div class="brand">${icon(4)} 房管家</div>
+  main.innerHTML = `<section class="login"><div class="brand">${icon(5)} 房管家</div>
  
  <form id="auth" data-register="${register}" data-migrate="${migrate}" data-reset="${reset}"><h2>${reset ? "重置密码" : migrate ? "旧账号迁移到邮箱" : register ? "邮箱注册" : "邮箱登录"}</h2>
  ${migrate ? "<small>验证后保留原有房源和记录，改用邮箱登录。请使用未注册的邮箱，已绑定过邮箱的账号请使用原绑定地址。</small>" + input("legacy", "原账号") : ""}
@@ -115,12 +117,12 @@ function render() {
   if (!session) return authView();
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
-  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","settingsPage"][page]}"><header><h1>${["资产总览","合同与收租","维修支出","设置"][page]}</h1><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
+  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","depositPage","settingsPage"][page]}"><header><h1>${["资产总览","合同与收租","维修支出","押金管理","设置"][page]}</h1><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
 
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
- ${[home, rents, repairs, settings][page]()}
+ ${[home, rents, repairs, deposits, settings][page]()}
  <nav aria-label="主导航">${labels.map((l, i) => button("tab", icon(i) + l, i, page === i ? "selected" : "")).join("")}</nav></div>`;
   main.querySelector("nav .selected")?.setAttribute("aria-current","page");
   statusText();
@@ -282,15 +284,15 @@ function reportDialog() {
       return;
     }
     if(mode==="deposit") {
-      const {receive,refund}=stats.deposit;
+      const {receive,refund,deduct}=stats.deposit;
       const leases=active(state.db).filter(c=>!picker.value||c.house_id===picker.value);
       const agreed=leases.reduce((n,c)=>n+c.deposit_cents,0);
       const missing=leases.reduce((n,c)=>n+Math.max(0,c.deposit_cents-depositSummary(state.db,c.uuid,localDay()).received),0);
       body.innerHTML='<section class="reportSummary"><span>在租合同约定押金</span><b>¥ '+yuan(agreed)+'</b><small>尚未登记实收 ¥ '+yuan(missing)+'</small></section>'+
-        '<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span></div></section>'+
-        '<small>未退押金按截至今天的实收减退还计算，含退租未结清款项。约定金额不计入实收。</small>'+
-        '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+'</h3>'+
-        '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+'</h3>'+button('depositManager','打开押金管理');
+        '<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all-deduct.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span><span>累计扣除<br>¥ '+yuan(deduct.all)+'</span></div></section>'+
+        '<small>未退押金按截至今天的实收减退还及扣除计算，含退租未结清款项。约定金额不计入实收。</small>'+
+        '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+' · 扣除 ¥ '+yuan(deduct.month)+'</h3>'+
+        '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+' · 扣除 ¥ '+yuan(deduct.year)+'</h3>'+button('depositManager','打开押金管理');
       return;
     }
     const rent = mode === "rent",
@@ -582,12 +584,12 @@ function editAlarm() {
 function csvOverview(db) {
   const n=coreCounts(db);
   return "当前租客 "+n.current+" 条 · 退租租客 "+n.closed+" 条 · 历史维修 "+n.repairs+" 条"+
-    (n.unlinked?"<br>"+n.unlinked+" 份租客档案无关联合同，未列入 CSV。请在本机明细核对，使用 JSON 完整备份。":"");
+    (n.unlinked?"<br>"+n.unlinked+" 份租客档案无关联合同，未列入 Excel。请在本机明细核对，使用 JSON 完整备份。":"");
 }
 function dataTools() {
   dialog(
     "数据与备份",
-    (state.csvPending?.length?row("CSV 未关联记录",(state.csvVerified?"云端已核对 · ":"等待云端核对 · ")+state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
+    (state.csvPending?.length?row("表格未关联记录",(state.csvVerified?"云端已核对 · ":"等待云端核对 · ")+state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
     row("本机明细","含未关联合同的租客",button("localRecords","查看明细"))+
     row("本机与云端",esc(bookTitle(currentBook()))+" · 本机房源 "+live(state.db,"houses").length+" 套",button("compare","核对数据"))+
     row(
@@ -598,8 +600,8 @@ function dataTools() {
       (allowed("export")
         ? row(
             "数据导出",
-            csvOverview(state.db)+"<br>CSV 分为在租、退租、维修三表。完整账本请用 JSON。",
-            button("json", "JSON") + button("csv", "CSV"),
+            csvOverview(state.db)+"<br>一个 Excel 文件含在租、退租、维修三表。含押金流水的完整备份请用 JSON。",
+            button("json", "JSON") + button("xlsx", "Excel"),
           )
         : "") +
       (allowed("import")

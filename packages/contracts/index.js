@@ -262,6 +262,7 @@ export function planImport(db, input, now) {
   const existing = Object.fromEntries(types.map(k => [k, new Map(db[k].map(r => [r.uuid, r]))]));
   const changes = input.map(([k,r]) => [k, clean(k,r)]).filter(([k,r]) => {
     const old = existing[k].get(r.uuid);
+    if(k==="deposit_records"&&old)check(old.contract_id===r.contract_id&&old.kind===r.kind,"押金流水所属合同或类型冲突");
     return !old || JSON.stringify(clean(k,old)) !== JSON.stringify(r);
   });
   if (!changes.length) return { db, batches: [] };
@@ -273,6 +274,8 @@ export function planImport(db, input, now) {
       if (r.is_deleted && old) return 4;
       return r.status === "active" && !r.is_deleted ? 2 : 1;
     }
+    // A full backup can list outflows before receipts across batch boundaries.
+    if(k==="deposit_records" && !r.is_deleted && r.kind!=="receive")return 3.5;
     return 3;
   };
   const sorted = changes.slice().sort((a,b) => phase(a)-phase(b));
@@ -344,7 +347,7 @@ export function mayWrite(book, db, changes) {
       const c=db.contracts.find(c=>c.uuid===row.contract_id && !c.is_deleted);
       return !!c && !row.is_deleted && !db.deposit_records.some(r=>r.uuid===row.uuid) &&
         (row.kind==="receive" ? can("collect") :
-          row.kind==="refund" && can("checkout"));
+          ["refund","deduct"].includes(row.kind) && can("checkout"));
     }
     if (!["houses", "repairs"].includes(k) || !can(k)) return false;
     const prev = db[k].find((r) => r.uuid === row.uuid);

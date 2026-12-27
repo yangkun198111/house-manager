@@ -98,7 +98,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
         ? { Authorization: "Bearer " + session.access_token }
         : {}),
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2}:body),
   });
   const data = await res.json();
   if (current !== epoch) throw new DOMException("已切换", "AbortError");
@@ -108,6 +108,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
       { refresh_token: session.refresh_token },
       false,
     );
+    if(current!==epoch)throw new DOMException("已切换","AbortError");
     check(fresh.account_id === scope.account_id);
     Object.assign(session, fresh);
     if (!fresh.books.some((b) => b.id === scope.workspace_id))
@@ -553,7 +554,7 @@ async function sync() {
       membership,
       books,
       invitations,csv,csvCurrent,
-    } = await pullTables(url,verify?0:state.cursor,turn,localHistory);
+    } = await pullTables(url,verify||!state.depositV2?0:state.cursor,turn,localHistory);
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
@@ -611,7 +612,7 @@ async function sync() {
       if (!backup || now - backup >= 604800000) {
         await storage.set(
           "backup_" + partition(scope),
-          encodeFile(scope, merged, false, now),
+          fullBackup(scope,merged,now,csv?{csvIds:csv.ids,csvPending:csv.pending}:state),
         );
         if (turn !== epoch) return;
         backup = now;
@@ -630,7 +631,7 @@ async function sync() {
         ...state,
         denied: false,
         conflict: null,
-        db: merged,
+        db: merged,depositV2:true,
         ...(csvChanged?{csvIds:csv.ids,csvPending:csv.pending,csvVerified:true,csvRev:rev}:{}),
         verifyImport:false,
         cursor: rev,
@@ -708,7 +709,7 @@ function refreshRentAtMidnight() {
   midnight.setHours(24, 0, 0, 0);
   setTimeout(
     () => {
-      if (session && (page === 0 || page === 1)) render();
+      if (session && (page === 0 || page === 1 || page === 3)) render();
       refreshRentAtMidnight();
     },
     midnight.getTime() - Date.now() + 100,

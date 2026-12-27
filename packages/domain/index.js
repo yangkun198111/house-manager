@@ -36,13 +36,14 @@ export const live = (db, k) => (db[k] || []).filter((r) => !r.is_deleted);
 export const active = (db) =>
   live(db, "contracts").filter((c) => c.status === "active");
 export function depositSummary(db, contractId, today = "9999-12-31") {
-  let received=0, refunded=0;
+  let received=0, refunded=0, deducted=0;
   for(const row of live(db,"deposit_records")) {
     if ((contractId && row.contract_id!==contractId) || row.paid_at>today) continue;
     if(row.kind==="receive")received+=row.amount_cents;
     else if(row.kind==="refund")refunded+=row.amount_cents;
+    else if(row.kind==="deduct")deducted+=row.amount_cents;
   }
-  return {received,refunded,balance:received-refunded};
+  return {received,refunded,deducted,balance:received-refunded-deducted};
 }
 // Enumerate only descendants; tenants shared with other properties are never
 // included when removing a house or its lease.
@@ -71,7 +72,7 @@ export function archiveBlock(db, rows) {
   const leases = rows.filter(([k,r]) => k === "contracts" && !r.is_deleted).map(([,r])=>r);
   if (leases.some(c=>c.status === "active")) return "尚有在租合同，请先结清退租，再移入回收站。";
   if (leases.some(c=>depositSummary(db,c.uuid).balance !== 0))
-    return "尚有未结清押金，请先核对押金管理中的实际收退记录。";
+    return "尚有未结清押金，请先核对押金管理中的实收、退还和扣除记录。";
   return "";
 }
 export function restoreRows(db, kind, uuid) {
@@ -137,6 +138,7 @@ export function propertyStats(db, today, houseId = "") {
       "amount_cents",
     ),
     deposit: {
+      deduct: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="deduct"),"paid_at","amount_cents"),
       receive: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="receive"),"paid_at","amount_cents"),
       refund: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="refund"),"paid_at","amount_cents"),
     },
@@ -189,7 +191,7 @@ export function validate(db) {
           "合同日期或租金错误",
         );
       if (k === "deposit_records")
-        check(["receive","refund"].includes(r.kind) && validDate(r.paid_at) &&
+        check(["receive","refund","deduct"].includes(r.kind) && validDate(r.paid_at) &&
           Number.isSafeInteger(r.amount_cents) && r.amount_cents>0,"押金流水金额或类型无效");
       if (k === "rent_records")
         check(
@@ -221,13 +223,13 @@ export function validate(db) {
   }
   for (const c of live(db,"contracts")) {
     const movements=live(db,"deposit_records").filter(r=>r.contract_id===c.uuid)
-      .sort((a,b)=>a.paid_at.localeCompare(b.paid_at)||Number(a.kind==="refund")-Number(b.kind==="refund"));
+      .sort((a,b)=>a.paid_at.localeCompare(b.paid_at)||Number(b.kind==="receive")-Number(a.kind==="receive"));
     let received=0, balance=0;
     for(const m of movements) {
       if(m.kind==="receive"){received+=m.amount_cents;balance+=m.amount_cents;}
       else balance-=m.amount_cents;
       check(received<=c.deposit_cents,"实收押金不能超过合同约定押金");
-      check(balance>=0,"退还押金不能超过截至该日已收押金");
+      check(balance>=0,"累计退还和扣除不能超过截至该日实收押金");
     }
   }
 

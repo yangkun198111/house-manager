@@ -2,7 +2,7 @@ async function writeExport(name,body){
   if(native)return check(await bridge("export",name,body)==="ok","无法启动文件导出");
   const a=document.createElement("a");
   a.download=name;
-  a.href=URL.createObjectURL(new Blob([body],{type:name.endsWith(".csv")?"text/csv;charset=utf-8":"application/json"}));
+  a.href=URL.createObjectURL(new Blob([body],{type:name.endsWith(".xlsx")?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":name.endsWith(".csv")?"text/csv;charset=utf-8":"application/json"}));
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
@@ -10,7 +10,7 @@ async function exportData(csv){
   check(allowed("export"),"没有导出权限");
   if(csv)return tableDialog();
   const now=Date.now();
-  return writeExport("house-manager-"+scope.workspace_id+"-"+now+".json",encodeFile(scope,state.db,false,now));
+  return writeExport("house-manager-"+scope.workspace_id+"-"+now+".json",fullBackup(scope,state.db,now,state));
 }
 function tableDialog(){
   const {ids}=tableIndex(state.db,state.csvIds,state.csvPending);
@@ -85,22 +85,33 @@ async function importData(text,name="") {
   if(/^"?ID"?,/.test(text.trimStart()))return importTable(text,name);
   if(/\.csv$/i.test(name)&&!/^("?当前租客信息"?,|workspace_id,account_id,time,entity,json)/.test(text.trimStart()))
     throw Error("CSV 表头无效，请使用在租、退租或维修表，勿增加或调换栏目");
-  const source=state.db;
+  const turn=epoch,original=state,source=state.db;
   const changes = decodeFile(scope, text.trim(),source);
   const core=/^"?当前租客信息"?,/.test(text.trim());
-  const planned=planImport(source,changes,Date.now()).batches.flat();
+  const plan=planImport(source,changes,Date.now()),planned=plan.batches.flat();
+  const file=text.trim().startsWith("{")?JSON.parse(text):null;
+  const patch=file&&(file.csvPending||file.csvIds)?backupExtras(file,state,plan.db):null;
+  const added=patch?patch.csvPending.length-(state.csvPending||[]).length:0;
   const existing=Object.fromEntries(types.map(k=>[k,new Set(source[k].map(r=>r.uuid))]));
   const updates=planned.filter(([k,r])=>existing[k].has(r.uuid)).length;
   const count=(kind,status)=>changes.filter(([k,r])=>k===kind&&!r.is_deleted&&(!status||r.status===status)).length;
   const details=core ? "当前租客 "+count("contracts","active")+" 条 · 退租租客 "+count("contracts","closed")+" 条 · 维修 "+count("repairs")+" 条" : "";
-  check(changes.length,"备份没有可导入的记录");
+  check(changes.length||added||file?.csvPending?.length,"备份没有可导入的记录");
   const summary=types.map(k=>[recordLabels[k],changes.filter(([t,r])=>t===k&&!r.is_deleted).length])
     .filter(([,n])=>n).map(([k,n])=>k+" "+n).join(" · ");
   const deleted=changes.filter(([,r])=>r.is_deleted).length;
   dialog(
     "确认合并",
-    `${core?"旧版备份包含三表之外的原始字段。确认后将按旧版完整合并。<br>":""}导入到「${esc(bookTitle(currentBook()))}」<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
-    () => commitImport(changes,source),
+    `${core?"旧版备份包含三表之外的原始字段。确认后将按旧版完整合并。<br>":""}导入到「${esc(bookTitle(currentBook()))}」${added?" · 新增未关联记录 "+added+" 条":""}<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
+    () => transact(async()=>{
+      check(allowed("import")&&sameRecords(state.db,source)&&original.csvIds===state.csvIds&&original.csvPending===state.csvPending,"本机资料已变化，请重新核对");
+      if(!planned.length&&added){
+        await save({...state,...patch});
+        if(turn===epoch){clearTimeout(timer);timer=setTimeout(sync,250);pendingTable()}
+        return;
+      }
+      return importLocal(changes,patch||{});
+    },turn),
     "确认导入",
   );
 }
@@ -108,7 +119,7 @@ const rightHelp = {
   houses: "新增或修改房屋档案",
   lease: "登记租客并签订新合同",
   collect: "确认租金入账、更新交租日及登记实收押金",
-  checkout: "结清尾款、归档合同、释放房源及登记退还押金",
+  checkout: "结清尾款、归档合同、释放房源及登记退还或扣除押金",
   repairs: "新增或修改维修记录",
   trash: "删除或恢复有维护权限的房源和维修记录",
   export: "将本物业数据导出为 JSON 或 CSV",
@@ -519,29 +530,41 @@ function renameProfile(origin) {
     "保存昵称",
   );
 }
-function depositManager() {
-  const list=live(state.db,"contracts");
-  const all=depositSummary(state.db,null,localDay());
-  dialog("押金管理",'<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(all.balance)+'</b><div><span>累计实收<br>¥ '+yuan(all.received)+'</span><span>累计退还<br>¥ '+yuan(all.refunded)+'</span></div></section>'+
-    "<small>按实收、实退登记。历史合同如已有押金但尚未登记，需核对实际金额后补录，不自动推算。</small>"+
-    (list.map(c=>{
-      const d=depositSummary(state.db,c.uuid,localDay());
-      return row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
-        (c.status==="active"?"在租":"已退租")+" · 约定 ¥ "+yuan(c.deposit_cents)+" · 未退 ¥ "+yuan(d.balance),
-        button("depositDetail","押金详情",c.uuid));
-    }).join("")||blank("暂无合同")));
+function depositManager(){
+  if(modal.open)modal.close();
+  page=3;render();window.scrollTo(0,0);
+}
+const depositLabels={receive:"实收押金",refund:"退还押金",deduct:"扣除押金"};
+function depositHeader(d){
+  return '<section class="bondTotal"><span>押金余额</span><b>¥ '+yuan(d.balance)+'</b><div>'+
+    [["实收",d.received],["退还",d.refunded],["扣除",d.deducted]].map(([label,n])=>
+      '<span>'+label+'<strong>¥ '+yuan(n)+'</strong></span>').join("")+'</div></section>';
+}
+function deposits(){
+  const db=state.db,today=localDay();
+  const list=live(db,"contracts").map(c=>({c,d:depositSummary(db,c.uuid,today)}));
+  const section=(title,rows)=>!rows.length?"":group(title+" · "+rows.length)+rows.map(({c,d})=>
+    row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
+      esc(c.start_date)+" 起 · 约定 ¥ "+yuan(c.deposit_cents)+"<br>实收 ¥ "+yuan(d.received)+" · 余额 ¥ "+yuan(d.balance),
+      button("depositDetail","管理",c.uuid))).join("");
+  return depositHeader(depositSummary(db,null,today))+
+    '<small>每户按租约单独结算。余额为实际收款减去已退和已扣金额。</small>'+
+    section("在租",list.filter(x=>x.c.status==="active"))+
+    section("退租待结清",list.filter(x=>x.c.status==="closed"&&x.d.balance))+
+    section("历史租约",list.filter(x=>x.c.status==="closed"&&!x.d.balance))+
+    (list.length?"":blank("暂无租约，签约后可在这里管理押金"));
 }
 function depositDetail(id) {
   const c=live(state.db,"contracts").find(r=>r.uuid===id);
   check(c,"合同不存在");
   const d=depositSummary(state.db,id,localDay());
   const records=live(state.db,"deposit_records").filter(r=>r.contract_id===id).sort((a,b)=>b.paid_at.localeCompare(a.paid_at));
-  dialog("押金详情",
-    '<section class="reportSummary"><span>未退押金</span><b>¥ '+yuan(d.balance)+'</b><div><span>已收<br>¥ '+yuan(d.received)+'</span><span>已退<br>¥ '+yuan(d.refunded)+'</span></div></section>'+
-    '<small>合同约定押金 ¥ '+yuan(c.deposit_cents)+"</small>"+
-    (allowed("collect")&&d.received<c.deposit_cents?button("depositReceive",c.status==="closed"?"补录已收押金":"收取押金",id,"primary"):"")+
-    (allowed("checkout")&&d.balance>0?button("depositRefund","退还押金",id,"primary"):"")+
-    '<h3>押金流水</h3>'+(records.map(r=>row((r.kind==="receive"?"实收押金":"退还押金")+" ¥ "+yuan(r.amount_cents),esc(r.paid_at+" · "+(r.remark||"无备注")))).join("")||blank("暂无押金流水"))+
+  dialog("押金详情",'<b>'+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+'</b>'+
+    depositHeader(d)+'<small>'+esc(c.start_date)+' 起 · 合同约定 ¥ '+yuan(c.deposit_cents)+'</small>'+
+    (!c.deposit_cents&&allowed("import")?button("setBond","补录约定押金",id):"")+
+    (allowed("collect")&&d.received<c.deposit_cents?primary("depositReceive",c.status==="closed"?"补录已收押金":"收取押金",id):"")+
+    (allowed("checkout")&&d.balance>0?'<div class="bondActions">'+primary("depositRefund","退还押金",id)+button("depositDeduct","扣除押金",id)+'</div>':"")+
+    '<h3>押金流水</h3>'+(records.map(r=>row(depositLabels[r.kind]+" ¥ "+yuan(r.amount_cents),esc(r.paid_at+" · "+(r.remark||"无备注")))).join("")||blank("暂无押金流水"))+
     button("depositManager","返回押金管理"));
 }
 function depositEntry(id,kind) {
@@ -550,9 +573,9 @@ function depositEntry(id,kind) {
   const d=depositSummary(state.db,id,localDay());
   const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
   check(max>0,"当前无可登记金额");
-  dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):"退还押金",
-    "<small>本次最多 ¥ "+yuan(max)+"，只登记实际发生的金额。</small>"+
-    input("amount","金额（元）",(max/100).toFixed(2),"number")+
+  dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):depositLabels[kind],
+    "<b>"+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+"</b><small>本次最多 ¥ "+yuan(max)+"，只登记实际发生的金额。</small>"+
+    input("amount","金额（元）",kind==="deduct"?"":(max/100).toFixed(2),"number").replace('min="0"','inputmode="decimal" min="0.01" max="'+(max/100).toFixed(2)+'"')+
     input("paid_at","发生日期",localDay(),"date")+
     input("remark","备注（选填）","","text",false),
     v=>{
@@ -560,7 +583,7 @@ function depositEntry(id,kind) {
       check(amount>0&&amount<=max,"押金金额超出可登记范围");
       check(validDate(v.paid_at)&&v.paid_at<=localDay(),"发生日期不能晚于今天");
       return commit([["deposit_records",{uuid:uid(),contract_id:id,kind,amount_cents:amount,paid_at:v.paid_at,remark:v.remark}]]);
-    },"确认登记");
+    },"确认"+depositLabels[kind]);
 }
 function conflictSummary() {
   const data=state.conflict;
@@ -586,7 +609,7 @@ function trashName(k,r) {
   if(k==="contracts")return nameOf("houses",r.house_id)+" · "+nameOf("tenants",r.tenant_id);
   if(k==="rent_records"||k==="deposit_records") {
     const c=state.db.contracts.find(c=>c.uuid===r.contract_id);
-    const label=k==="rent_records"?"租金":r.kind==="receive"?"实收押金":"退还押金";
+    const label=k==="rent_records"?"租金":depositLabels[r.kind];
     return esc(label+" ¥ "+yuan(r.amount_cents)+" · "+r.paid_at)+(c?" · "+nameOf("houses",c.house_id):"");
   }
   return esc(r.name||r.item||recordLabels[k]);
@@ -740,6 +763,16 @@ async function act(a, id) {
       return depositDetail(id);
     case "depositReceive":
       return depositEntry(id,"receive");
+    case "setBond": {
+      const c=live(db,"contracts").find(r=>r.uuid===id);
+      check(c&&!c.deposit_cents&&allowed("import"),"请核对合同或权限");
+      return dialog("补录约定押金",nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+
+        input("amount","合同押金（元）","","number")+"<small>仅补录合同约定，实际收款请另行登记。</small>",v=>{
+          const deposit_cents=cents(v.amount);check(deposit_cents>0,"请输入正数");
+          return commit([["contracts",{...c,deposit_cents}]]);
+        });
+    }
+    case "depositDeduct":return depositEntry(id,"deduct");
     case "depositRefund":
       return depositEntry(id,"refund");
     case "due":
@@ -857,7 +890,7 @@ async function act(a, id) {
           .map(([k,label])=>row(label,"本机 "+localCounts[k]+" · 云端 "+remoteCounts[k])).join("");
         dialog("本机与云端核对",'<b>'+esc(bookTitle(currentBook()))+'</b><p>本机版本 '+state.cursor+' · 云端版本 '+remote.rev+' · 待上传 '+state.queue.length+' 条</p>'+
           '<strong>'+(different?"发现差异":"有效记录内容一致")+'</strong>'+
-          totals+"<h3>CSV 三张表（含未关联记录）</h3>"+
+          totals+"<h3>Excel 三张表（含未关联记录）</h3>"+
           tables.map(t=>row(t.label,"本机 "+t.local+" · 云端 "+t.cloud+" · 编号或内容差异 "+t.different)).join("")+
           "<h3>按记录核对</h3>"+diff.map(d=>row(recordLabels[d.k],"本机 "+d.local+" · 云端 "+d.cloud+
             (d.localOnly||d.cloudOnly||d.changed?"<br>仅本机 "+d.localOnly+" · 仅云端 "+d.cloudOnly+" · 内容不同 "+d.changed:""))).join("")+
@@ -950,22 +983,30 @@ async function act(a, id) {
       );
     case "saveTable": return saveTable(id);
     case "pendingTable": return pendingTable(Number(id||0));
+    case "xlsx":return exportWorkbook();
     case "json":
     case "csv":
       return exportData(a === "csv");
     case "restoreBackup": {
+      const turn=epoch;
       const text = await storage.get("backup_" + partition(scope));
+      if(turn!==epoch)return;
       check(text, "暂无备份");
       return importData(text);
     }
     case "import": {
       const f = document.createElement("input");
       f.type = "file";
-      f.accept = ".csv,.json";
+      f.accept = ".xlsx,.csv,.json";
       const turn = epoch;
       f.onchange = async () => {
         try {
           if (f.files[0]) {
+            if(/\.xlsx$/i.test(f.files[0].name)){
+              const bytes=await f.files[0].arrayBuffer();
+              if(turn===epoch)await importWorkbook(bytes);
+              return;
+            }
             const body = await f.files[0].text();
             if (turn === epoch) await importData(body,f.files[0].name);
           }

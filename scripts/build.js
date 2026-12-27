@@ -5,11 +5,15 @@ if (origin && !/^https:\/\/[a-z0-9.-]+$/i.test(origin))
   throw Error("API_ORIGIN must be HTTPS");
 mkdirSync("dist", { recursive: true });
 const ui = "packages/shared-ui/";
-const src = [
+const library=readFileSync("packages/vendor/xlsx.mini.min.js","utf8");
+if(createHash("sha256").update(library).digest("hex")!=="0cb353f830d7288385492c83d277b058ddeac664ca51cf1393aa1fd3e2b70939")throw Error("SheetJS checksum");
+const license=readFileSync("packages/vendor/SheetJS-LICENSE.txt","utf8");
+const src = "/*"+license+"*/\nconst XLSX=(function(exports,module,require,define){"+library+"\nreturn XLSX;})();\n"+[
   "domain/index",
   "contracts/index",
   "contracts/slots",
   "shared-ui/tables",
+  "shared-ui/workbook",
   "shared-ui/store",
   "shared-ui/app",
   "shared-ui/actions",

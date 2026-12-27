@@ -167,3 +167,26 @@ function compareTables(local,remote){
     return {label:tableSpecs[k][0],local:part.size,cloud:b[k].size,different};
   });
 }
+
+function fullBackup(owner,db,time,extras){
+  const {ids}=tableIndex(db,extras.csvIds,extras.csvPending);
+  return JSON.stringify({schema:1,...owner,time,db,csvIds:ids,csvPending:extras.csvPending||[]});
+}
+function backupExtras(file,source,merged){
+  const ids={...source.csvIds},pending=[...(source.csvPending||[])];
+  const saved=new Map(pending.map(p=>[tableKey(p.volume,p.cells[0]),p]));
+  for(const [key,slot] of Object.entries(file.csvIds||{})){
+    check(/^(contracts|repairs)\/[a-f0-9-]{36}$/.test(key)&&typeof slot==="string"&&/^[1-9]\d{0,6}:[1-9]\d{4}$/.test(slot),"备份编号无效");
+    check(!ids[key]||ids[key]===slot,"备份编号与本机不一致");
+    ids[key]=slot;
+  }
+  for(const {kind,volume,cells} of file.csvPending||[]){
+    check([1,2].includes(kind)&&Number.isInteger(volume)&&volume>0&&volume<=9999999&&Array.isArray(cells)&&cells.every(x=>typeof x==="string"),"历史记录格式错误");
+    const row=decodeTable(encodeTable(kind,[cells])).lines[0];
+    check(row&&JSON.stringify(row)===JSON.stringify(cells),"历史记录内容错误");
+    const slot=tableKey(volume,row[0]),old=saved.get(slot);
+    if(old)check(old.kind===kind&&JSON.stringify(old.cells)===JSON.stringify(row),"备份历史记录冲突 "+slot);
+    else{const record={kind,volume,cells:row};saved.set(slot,record);pending.push(record)}
+  }
+  return {csvIds:tableIndex(merged,ids,pending).ids,csvPending:pending,csvVerified:false};
+}

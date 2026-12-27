@@ -670,6 +670,13 @@ async function route(request, env) {
     else ids[row.entity]=row.slot;
   }
   if (!op) {
+    // Older clients only understand incoming and outgoing balances.
+    if(b.depositVersion!==2)for(const r of db.deposit_records){
+      if(r.kind==="deduct"){
+        r.kind="refund";
+        r.remark=("【押金扣除】"+r.remark).slice(0,500);
+      }
+    }
     return {
       ...(csvRead ? (b.csvRev===rev ? {csvCurrent:true} : {csv:{ids,pending}}) : {}),
       rev,
@@ -697,6 +704,11 @@ async function route(request, env) {
   if (seen) return { rev: seen.rev };
   if (cursor !== rev) conflict();
   const changes = op.changes.map(([k, r]) => [k, clean(k, r)]);
+  for(const [k,r] of changes){
+    if(k!=="deposit_records")continue;
+    const old=db.deposit_records.find(x=>x.uuid===r.uuid);
+    requireThat(!old || (old.contract_id===r.contract_id && old.kind===r.kind),409,"押金流水所属合同或类型冲突，请核对备份");
+  }
   if (!mayWrite(membership, db, changes))
     throw Object.assign(Error("操作权限已变更，未上传的修改已保留"), {
       status: 403,
