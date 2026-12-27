@@ -893,8 +893,7 @@ async function act(a, id) {
       return switchTo(session, id);
     case "recovery":
       check(allowed("import"),"没有恢复权限");
-      return dialog("备份恢复",button("import","选择备份文件")+
-        (state.backup?button("restoreBackup","读取本机备份"):"")+button("dataTools","返回数据与备份"));
+      return dialog("备份恢复",button("import","导入备份文件"));
     case "sync":
       if(blocked&&!state.denied)return act("resolve");
       requestFullSync();
@@ -982,13 +981,6 @@ async function act(a, id) {
     case "json":
     case "csv":
       return exportData(a === "csv");
-    case "restoreBackup": {
-      const turn=epoch;
-      const text = await storage.get("backup_" + partition(scope));
-      if(turn!==epoch)return;
-      check(text, "暂无备份");
-      return importData(text);
-    }
     case "import": {
       const f = document.createElement("input");
       f.type = "file";

@@ -715,7 +715,8 @@ try {
   await click("打开");
   const chooseFile = p.waitForEvent("filechooser");
   await click("选择备份");
-  await click("选择备份文件");
+  assert.deepEqual(await p.locator("dialog[open] form button").allTextContents(),["导入备份文件"]);
+  await click("导入备份文件");
   await (await chooseFile).setFiles({name:"qa-backup.json",mimeType:"application/json",buffer:Buffer.from(file)});
   await click("确认导入");
   await p.locator("#houses").getByText(/批量房源0$/).waitFor();

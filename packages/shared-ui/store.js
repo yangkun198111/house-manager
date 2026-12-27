@@ -641,20 +641,11 @@ async function sync() {
       }
       validate(merged);
       const now = Date.now();
-      let backup = state.backup;
-      if (!backup || now - backup >= 604800000) {
-        await storage.set(
-          "backup_" + partition(scope),
-          fullBackup(scope,merged,now,csv?{csvIds:csv.ids,csvPending:csv.pending}:state),
-        );
-        if (turn !== epoch) return;
-        backup = now;
-      }
       if(!csv&&!csvCurrent&&state.csvVerified)throw Error("云端编号服务未就绪");
       const csvChanged=csv&&(rev!==state.csvRev||JSON.stringify(csv.ids)!==JSON.stringify(state.csvIds)||
         JSON.stringify(csv.pending)!==JSON.stringify(state.csvPending)||!state.csvVerified);
       if (!csvChanged && !verify && !reset && !state.denied && !state.conflict && state.cursor===rev &&
-          state.backup===backup && types.every(k=>!db[k].length)) {
+          types.every(k=>!db[k].length)) {
         state.last=now;
         blocked=false;
         warning="";
@@ -669,7 +660,6 @@ async function sync() {
         verifyImport:false,
         cursor: rev,
         last: now,
-        backup,
       });
       if (turn !== epoch) return;
       blocked = false;

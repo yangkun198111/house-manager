@@ -35,7 +35,6 @@ function button(a, label, id = "", cls = "") {
     delete: "trash",
     restore: "trash",
     import: "import",
-    restoreBackup: "import",
     xlsx: "export",
     csv: "export",
     json: "export",
@@ -629,7 +628,7 @@ function dataTools() {
     (allowed("export")?'<article class="row"><b>数据导出</b><div class="exportButtons">'+
       button("xlsx","Excel")+button("json","JSON")+'</div></article>':"")+
     (state.csvPending?.length?row("未关联记录",state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
-    (allowed("import")?row("备份恢复",state.backup?new Date(state.backup).toLocaleDateString("zh-CN"):"",button("recovery","选择备份")):""));
+    (allowed("import")?row("备份恢复","",button("recovery","选择备份")):""));
 }
 function input(name, label, value = "", type = "text", required = true) {
   const cleanLabel = label.replace("（选填）", "");
