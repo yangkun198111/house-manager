@@ -49,7 +49,7 @@ function workbookPlan(bytes,stamp,snapshot){
   const layout=JSON.parse(book.Props.Comments);
   check(Array.isArray(layout)&&layout.length===3,"工作簿索引不完整");
   let current=snapshot;
-  const changes=[],diffs=[],counts=[],seen=new Set();
+  const changes=[],diffs=[],counts=[],groups=[];
   for(const [k,[name,...header]] of tableSpecs.entries()){
     const sheet=book.Sheets[name],range=XLSX.utils.decode_range(sheet["!ref"]||"A1");
     const hasDeposit=k===0&&range.e.c===header.length;
@@ -70,11 +70,7 @@ function workbookPlan(bytes,stamp,snapshot){
       const group=rows.slice(offset,volumes.length===1?rows.length:offset+n);
       offset+=group.length;
       if(!group.length)continue;
-      const deposits=hasDeposit?new Map():null;
-      if(hasDeposit)for(const row of group){
-        const value=row.pop();
-        if(value!=="")deposits.set(String(row[0]),csvMoney(String(value)));
-      }
+      const amounts=hasDeposit?group.map(row=>row.pop()):null;
       const lines=group.map(row=>row.map((v,col)=>{
         if(k===0&&col>=5&&typeof v==="number"){
           const date=XLSX.SSF.parse_date_code(v,{date1904:!!book.Workbook?.WBProps?.date1904});
@@ -84,29 +80,33 @@ function workbookPlan(bytes,stamp,snapshot){
         if(k!==2&&col===3&&typeof v==="number")check(Number.isSafeInteger(v)&&String(v).length<=15,"电话精度丢失，请用文本格式");
         return String(v);
       }));
-      for(const row of lines){
-        const slot=tableKey(volume,row[0]);
-        check(!seen.has(slot),"跨表重复 ID "+row[0]);seen.add(slot);
-      }
-      const parsed=decodeTable(encodeTable(k,lines));
-      const plan=tablePlan(current,k,volume,parsed.lines,true,deposits);
-      const db=plan.changes.length?planImport(current.db,plan.changes,Date.now()).db:current.db;
-      current={db,csvIds:plan.ids,csvPending:plan.pending};
-      for(const entry of plan.changes)changes.push(entry);
-      for(const diff of plan.diffs)diffs.push(diff);
+      const parsed=decodeTable(encodeTable(k,lines),true);
+      groups.push({kind:k,volume,lines:parsed.lines,amounts});
     }
     check(offset===rows.length,"分卷行数不一致");
   }
+  const assigned=fillImportIds(snapshot,groups);
+  for(const {kind:k,volume,lines,amounts} of groups){
+    const deposits=amounts?new Map():null;
+    if(amounts)amounts.forEach((v,i)=>{
+      if(v!=="")deposits.set(lines[i][0],csvMoney(String(v)));
+    });
+    const plan=tablePlan(current,k,volume,lines,true,deposits);
+    const db=plan.changes.length?planImport(current.db,plan.changes,Date.now()).db:current.db;
+    current={db,csvIds:plan.ids,csvPending:plan.pending};
+    for(const entry of plan.changes)changes.push(entry);
+    for(const diff of plan.diffs)diffs.push(diff);
+  }
   if(changes.length)planImport(snapshot.db,changes,Date.now());
-  return {changes,counts,diffs,patch:{csvIds:current.csvIds,csvPending:current.csvPending,csvVerified:false}};
+  return {changes,counts,diffs,assigned,patch:{csvIds:current.csvIds,csvPending:current.csvPending,csvVerified:false}};
 }
 async function importWorkbook(bytes){
   const turn=epoch,stamp=await tableScope(scope);
   if(turn!==epoch)return;
   check(allowed("import"),"没有导入权限");
-  const source=state,{changes,counts,diffs,patch}=workbookPlan(bytes,stamp,source);
+  const source=state,{changes,counts,diffs,assigned,patch}=workbookPlan(bytes,stamp,source);
   const added=(patch.csvPending?.length||0)-(source.csvPending?.length||0);
-  const summary=counts.map((n,k)=>tableSpecs[k][0]+" "+n+" 条").join(" · ");
+  const summary=(assigned?"自动分配 "+assigned+" 个五位 ID · ":"")+counts.map((n,k)=>tableSpecs[k][0]+" "+n+" 条").join(" · ");
   if(!added&&!changes.length)return dialog("核对完成",summary+"<p>没有新增或变化的记录。</p>");
   dialog("确认导入 Excel",esc(bookTitle(currentBook()))+"<p>"+summary+"</p><p>账本变更 "+changes.length+" 条 · 新增未关联记录 "+added+
     " 条。未列出的记录保持不变。新签约按月付，押金为合同约定金额，实收需单独登记。</p>"+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),

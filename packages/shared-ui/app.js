@@ -115,10 +115,7 @@ function city() {
 }
 function render() {
   if (!session) return authView();
-  const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
-  const count = pendingInvites().length;
-  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","depositPage","settingsPage"][page]}"><header><h1>${["资产总览","合同与收租","维修支出","押金管理","设置"][page]}</h1><div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
- <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>
+  main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","depositPage","settingsPage"][page]}">${page?headerBar():""}
 
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
@@ -216,10 +213,10 @@ function home() {
   const filters=["","已租","空置"].map((key,i)=>
     `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
   const picker=session.books?.length>1?button("books",esc(bookTitle(currentBook()))+" · 切换物业","","homeBooks"):"";
-  if(firstLoad && !hs.length && !state.last)return picker+blank(warning||"正在加载云端房源…");
+  if(firstLoad && !hs.length && !state.last)return picker+headerBar(true)+blank(warning||"正在加载房源…");
   return picker+`<section class="overview">
-    <div class="balance"><div class="balanceHead"><span>在租月租金</span>${button("reports","数据统计","","reportLink")}</div>
-      ${city()}<strong>¥ ${yuan(sum(cs,"rent_cents"))}</strong></div>
+    <div class="balance">${headerBar(true)}
+      ${city()}<strong>¥ ${yuan(sum(cs,"rent_cents"))}<small> / 月</small></strong></div>
     <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>
     </section>
     ${alerts.length ? button("due",dueSummary(alerts,today),"",alerts.some(g=>g.items.some(c=>c[g.field]<today))?"alert dueLink overdue":"alert dueLink") : ""}
@@ -292,7 +289,7 @@ function reportDialog() {
       const missing=leases.reduce((n,c)=>n+Math.max(0,c.deposit_cents-depositSummary(state.db,c.uuid,localDay()).received),0);
       body.innerHTML='<section class="reportSummary"><span>在租合同约定押金</span><b>¥ '+yuan(agreed)+'</b><small>尚未登记实收 ¥ '+yuan(missing)+'</small></section>'+
         '<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all-deduct.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span><span>累计扣除<br>¥ '+yuan(deduct.all)+'</span></div></section>'+
-        '<small>未退押金按截至今天的实收减退还及扣除计算，含退租未结清款项。约定金额不计入实收。</small>'+
+        '<small>余额＝实收－退还－扣除，含退租未结款。</small>'+
         '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+' · 扣除 ¥ '+yuan(deduct.month)+'</h3>'+
         '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+' · 扣除 ¥ '+yuan(deduct.year)+'</h3>'+button('depositManager','打开押金管理');
       return;
@@ -302,7 +299,7 @@ function reportDialog() {
       max = Math.max(...series.values, 1);
     body.innerHTML =
       `<section class="reportSummary"><span>本月${rent ? "实收租金" : "维修支出"}</span><b>¥ ${yuan(series.month)}</b><div><span>今年累计<br>¥ ${yuan(series.year)}</span><span>全部累计<br>¥ ${yuan(series.all)}</span></div></section>
- <small>${rent ? "按实收日期统计，含退租尾款，不含押金。" : "累计房东承担 ¥ " + yuan(series.landlord) + " · 租客承担 ¥ " + yuan(series.all - series.landlord)}</small>
+ <small>${rent ? "含退租尾款，不含押金。" : "累计房东承担 ¥ " + yuan(series.landlord) + " · 租客承担 ¥ " + yuan(series.all - series.landlord)}</small>
  <h3>近 6 个月（元）</h3>` +
       stats.months
         .map(
@@ -340,7 +337,7 @@ function houseList() {
           <span class="unitPrice">¥ ${amount}<small>/月</small></span><span class="chevron" aria-hidden="true"></span>
         </button></article>`;
       })
-      .join("") || blank("暂无匹配的房源")
+      .join("") || blank(query||filter?"暂无匹配房源":"暂无房源")
   );
 }
 function rents() {
@@ -373,7 +370,7 @@ function rents() {
         live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract))
           .map((c) => '<details class="archivedLease"><summary><b>' +
             nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
-            '</b><small>已退租 · 点击查看历史合同</small></summary><div>' +
+            '</b><small>已退租 · 查看合同</small></summary><div>' +
             esc(c.start_date) + " 至 " + esc(c.end_date) +
             "<br>月租 ¥ " + yuan(c.rent_cents) + " · 押金 ¥ " + yuan(c.deposit_cents) +
             '</div></details>').join("")
@@ -516,10 +513,10 @@ function editAlarm() {
       dayChoice("endDays", "合同到期", alarm.endDays) +
       "</div>" +
       '<div class="alarmSettingsNote" role="note">' +
-      "<small>• 提醒仅对本机当前物业生效。</small>" +
-      "<small>• 关闭闹钟后，首页仍显示到期通知。</small>" +
+      "<small>仅本机当前物业生效。</small>" +
+      "<small>关闭后仍有首页提醒。</small>" +
       (native
-        ? "<small>• 响铃受系统通知权限和音量设置控制。</small>"
+        ? "<small>响铃需开启通知和音量。</small>"
         : "<small>• 网页版仅在页面可见时提醒，后台闹钟请使用手机客户端。</small>") +
       "</div>" +
       (native
@@ -659,7 +656,7 @@ function utilityPanel() {
  <button type="button" aria-label="显示${label}密码">显示</button></div></div>`,
    )
    .join("")}
- <small>账号密码仅保存在本机，不同步、不导出。</small></section>`;
+ <small>账号密码仅存本机，不导出。</small></section>`;
 }
 function bindUtilities(panel, values) {
   const mode = panel.querySelector("select");
@@ -868,8 +865,8 @@ function editContract(id) {
       .join("") +
     '</div></fieldset></div>' +
     (hasPayments
-      ? '<div class="alarmSettingsNote"><small>该合同已有收租记录。为保护历史流水，只能修改租客姓名、电话和证件号码；其他字段不可修改。</small></div>'
-      : '<div class="alarmSettingsNote"><small>尚无收租记录，可修改合同资料。修改房源时不能选择已被其他有效合同占用的房源。</small></div>');
+      ? '<div class="alarmSettingsNote"><small>已收租，仅可改姓名、电话和证件号。</small></div>'
+      : '<div class="alarmSettingsNote"><small>未收租，可修改合同或更换空置房源。</small></div>');
   dialog("编辑合同", fields, (v) => {
     check(allowed("lease"), "没有合同编辑权限");
     check(v.name.trim(), "请填写租客姓名");
@@ -990,4 +987,13 @@ function sign(id) {
   };
   end_date.min = start_date.value;
   updateRent();
+}
+
+function headerBar(homePage=false){
+  const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
+  const count = pendingInvites().length;
+  const title=homePage?"资产总览":["","合同与收租","维修支出","押金管理","设置"][page];
+  return `<header class="${homePage?"balanceHead":"pageHead"}"><h1>${title}</h1>
+    ${homePage?button("reports","数据统计","","reportLink"):""}<div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
+ <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>`;
 }

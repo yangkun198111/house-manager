@@ -37,7 +37,44 @@ function encodeTable(kind,rows){
   for(const row of rows)lines.push(row.map((v,i)=>csvCell(v,kind!==2&&i===3)).join(","));
   return "\ufeff"+lines.join("\r\n")+"\r\n";
 }
-function decodeTable(body){
+// Reserve explicit IDs across every sheet before assigning any missing ones.
+function fillImportIds(snapshot,groups){
+  const {ids,owners}=tableIndex(snapshot.db,snapshot.csvIds,snapshot.csvPending);
+  const reserved=new Set(),matches=new Map(),signature=(k,v,row)=>JSON.stringify([k,v,...row.slice(1)]);
+  for(const {volume,lines} of groups)for(const [id] of lines){
+    if(!id)continue;
+    const slot=tableKey(volume,id);
+    check(!reserved.has(slot),"跨表重复 ID "+id);
+    reserved.add(slot);
+  }
+  const view=tableView(snapshot.db,ids,snapshot.csvPending);
+  view.forEach((parts,k)=>{
+    for(const [v,rows] of parts)for(const row of rows){
+      const key=signature(k,v,row);
+      matches.set(key,matches.has(key)?null:row[0]);
+    }
+  });
+  let assigned=0;
+  for(const {kind,volume,lines} of groups)for(const row of lines){
+    if(row[0])continue;
+    const key=signature(kind,volume,row);
+    let id=matches.get(key);
+    check(id!==null,"有多条相同记录，请填写原五位 ID");
+    if(!id){
+      let n=csvNumber(key),tries=0;
+      while(owners.has(tableKey(volume,n+10000))||reserved.has(tableKey(volume,n+10000))){
+        check(++tries<csvSlots,"本卷编号已满，请使用下一卷");
+        n=(n+1)%csvSlots;
+      }
+      id=String(n+10000);matches.set(key,id);assigned++;
+    }
+    const slot=tableKey(volume,id);
+    check(!reserved.has(slot),"有相同资料，请核对记录或指定五位 ID");
+    reserved.add(slot);row[0]=id;
+  }
+  return assigned;
+}
+function decodeTable(body,allowAuto=false){
   const lines=csvRows(body.replace(/^\ufeff/,""));
   const head=lines.shift();
   const legacy=head?.join(",")==="ID,房源,租客姓名,联系电话,租金,合同到期日";
@@ -48,10 +85,13 @@ function decodeTable(body){
     const label=tableSpecs[kind][0]+" 第 "+(i+2)+" 行";
     try{
       check(cells.length===head.length,"列数与表头不符");
-      const id=cells[0];
-      check(/^[1-9]\d{4}$/.test(id),"ID 必须是 10000 至 99999 的五位数");
-      check(!seen.has(id),"重复 ID "+id);
-      seen.add(id);
+      let id=cells[0].normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g,"").trim()
+        .replace(/^['’]{1,2}\s*/,"").replace(/^(\d{2}),(\d{3})(?=\.0+$|$)/,"$1$2").replace(/\.0+$/,"");
+      if(allowAuto&&/^(?:\d{0,4}|0\d{4})$/.test(id))id="";
+      check((allowAuto&&!id)||/^[1-9]\d{4}$/.test(id),"ID 应为五位数字，新增可留空");
+      check(!id||!seen.has(id),"重复 ID "+id);
+      cells[0]=id;
+      if(id)seen.add(id);
       for(let j=1;j<cells.length;j++){
         if(cells[j].startsWith("'"))cells[j]=cells[j].slice(1);
         check(!cells[j].includes("\ufffd")&&!cells[j].includes("\0"),"请使用 UTF-8 编码");

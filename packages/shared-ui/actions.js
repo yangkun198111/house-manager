@@ -47,7 +47,7 @@ function pendingTable(page=0){
 }
 async function importTable(text,name){
   const turn=epoch;
-  const {kind,lines,legacy}=decodeTable(text);
+  const {kind,lines,legacy}=decodeTable(text,true);
   check(lines.length,"本表没有数据，无需导入");
   const match=/^(在租|退租|维修)-([a-f0-9]{16})-v([1-9]\d*)-(\d+)-(\d+)(?: ?\(\d+\))?\.csv$/i.exec(name);
   const stamp=await tableScope(scope);
@@ -59,6 +59,7 @@ async function importTable(text,name){
   const volume=match?Number(match[3]):1;
   check(Number.isSafeInteger(volume)&&volume<=9999999,"分卷编号错误");
   const source=state;
+  const assigned=fillImportIds(source,[{kind,volume,lines}]);
   const plan=tablePlan(source,kind,volume,lines,!!match);
   if(plan.changes.length)planImport(source.db,plan.changes,Date.now());
   const details=plan.diffs.map(x=>"<li>"+esc(x)+"</li>").join("");
@@ -67,6 +68,7 @@ async function importTable(text,name){
   }
   dialog("确认导入"+tableSpecs[kind][0],"物业 · "+esc(bookTitle(currentBook()))+
     "<p>新增 "+plan.created+" 条 · 相同 "+plan.equal+" 条 · 更新 "+plan.diffs.length+" 条 · 未关联 "+plan.added+" 条</p>"+
+    (assigned?"<p>自动分配 "+assigned+" 个五位 ID</p>":"")+
     (legacy?"<p>旧表未提供起租日，沿用原合同日期。</p>":"")+
     (plan.created?"<p>将按编号新建房源、租客和在租合同并同步。新合同按月付，首次应收日为起租日，押金初值为 0，不生成任何收款流水。</p>":"")+
     (plan.added?"<p>未关联记录将单独同步，可查看和重新导出。不会补写缺失的合同信息或维修日期，不计入统计。</p>":"")+
@@ -462,7 +464,7 @@ function manageBooks() {
   dialog(
     "我的物业",
     profileCard("books") +
-      "<small>各物业的房源、合同、收支和成员各自独立。</small>" +
+      "<small>各物业数据独立。</small>" +
       section("我创建的", true) +
       section("他人共享给我的", false) +
       '<label>新物业名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
@@ -482,7 +484,7 @@ function renameBook(id) {
       '" placeholder="' +
       esc(bookTitle({ ...book, name: "我的账本" })) +
       '"></label>' +
-      "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>",
+      "<small>成员可见，留空恢复默认名称。</small>",
     async ({ name }) => {
       if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
         manageBooks();
@@ -548,7 +550,7 @@ function deposits(){
       esc(c.start_date)+" 起 · 约定 ¥ "+yuan(c.deposit_cents)+"<br>实收 ¥ "+yuan(d.received)+" · 余额 ¥ "+yuan(d.balance),
       button("depositDetail","管理",c.uuid))).join("");
   return depositHeader(depositSummary(db,null,today))+
-    '<small>每户按租约单独结算。余额为实际收款减去已退和已扣金额。</small>'+
+    '<small>余额＝实收－退还－扣除。</small>'+
     section("在租",list.filter(x=>x.c.status==="active"))+
     section("退租待结清",list.filter(x=>x.c.status==="closed"&&x.d.balance))+
     section("历史租约",list.filter(x=>x.c.status==="closed"&&!x.d.balance))+
@@ -574,7 +576,7 @@ function depositEntry(id,kind) {
   const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
   check(max>0,"当前无可登记金额");
   dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):depositLabels[kind],
-    "<b>"+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+"</b><small>本次最多 ¥ "+yuan(max)+"，只登记实际发生的金额。</small>"+
+    "<b>"+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+"</b><small>本次最多 ¥ "+yuan(max)+"。</small>"+
     input("amount","金额（元）",kind==="deduct"?"":(max/100).toFixed(2),"number").replace('min="0"','inputmode="decimal" min="0.01" max="'+(max/100).toFixed(2)+'"')+
     input("paid_at","发生日期",localDay(),"date")+
     input("remark","备注（选填）","","text",false),
@@ -858,7 +860,7 @@ async function act(a, id) {
       return switchTo(session, id);
     case "recovery":
       check(allowed("import"),"没有恢复权限");
-      return dialog("备份恢复",button("import","选择备份文件")+
+      return dialog("备份恢复","<small>新增记录可留空 ID，已有记录请保留原编号。</small>"+button("import","选择备份文件")+
         (state.backup?button("restoreBackup","读取本机备份"):"")+button("dataTools","返回数据与备份"));
     case "sync":
       if(blocked&&!state.denied)return act("resolve");

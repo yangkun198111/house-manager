@@ -92,6 +92,25 @@ const target=workbookPlan(bytes,stamp,{db:empty()});
 assert.equal(target.changes.length,3);assert.equal(target.patch.csvPending.length,3);
 const x=makeWorkbook(state,stamp).book,write=()=>XLSX.write(x,{type:"buffer",bookType:"xlsx"});
 assert.equal(target.changes.find(([k])=>k==="contracts")[1].deposit_cents,200000);
+const originalId=x.Sheets["在租"].A2.v;
+for(const raw of ["", "1", "00001", "  '"+originalId+".00 ",originalId.replace(/./g,n=>String.fromCharCode(65296+Number(n)))]){
+  x.Sheets["在租"].A2.v=raw;
+  assert.equal(workbookPlan(write(),stamp,state).changes.length,0);
+}
+delete x.Sheets["在租"].A2;
+const fresh=workbookPlan(write(),stamp,{db:empty()});
+assert.equal(fresh.assigned,1);
+const restoredSheet={db:apply(empty(),fresh.changes,1),...fresh.patch};
+assert.equal(restoredSheet.db.contracts[0].deposit_cents,200000);
+const again=workbookPlan(write(),stamp,restoredSheet);
+assert.equal(again.changes.length,0);assert.equal(again.assigned,0);
+const qaGroup={kind:2,volume:1,lines:[["","a","b","1.00"]]};
+const reserved=String(10000+csvNumber(JSON.stringify([2,1,"a","b","1.00"])));
+fillImportIds({db:empty()},[qaGroup,{kind:1,volume:1,lines:[[reserved,"a","b",""]]}]);
+assert.notEqual(qaGroup.lines[0][0],reserved);
+assert.equal(decodeTable(encodeTable(2,[["'１２３４５.0","a","b","1"]]),true).lines[0][0],"12345");
+x.Sheets["在租"].A2={t:"s",v:originalId};
+console.log("PASS missing ID, short serial, Excel text, normalized CSV, explicit ID reservation, repeat import and deposit");
 assert.equal(x.Sheets["在租"].H1.v,"押金");
 assert.equal(x.Sheets["在租"].H2.v,2000);
 assert.equal(x.Sheets["在租"].H2.z,"#,##0.00");
