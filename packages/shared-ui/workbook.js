@@ -2,9 +2,10 @@
 function makeWorkbook(snapshot,stamp){
   const {db,csvPending}=snapshot;
   const {ids}=tableIndex(db,snapshot.csvIds,csvPending);
-  const tables=tableView(db,ids,csvPending),book=XLSX.utils.book_new(),layout=[];
+  const tables=tableView(db,ids,csvPending,true),book=XLSX.utils.book_new(),layout=[];
   tables.forEach((parts,k)=>{
     const [name,...header]=tableSpecs[k],rows=[header],volumes=[];
+    if(k===0)header.push("押金");
     for(const [vol,lines] of [...parts].sort(([a],[b])=>a-b)){
       volumes.push([vol,lines.length]);
       for(const line of lines){
@@ -16,10 +17,11 @@ function makeWorkbook(snapshot,stamp){
     check(rows.length<=1048576,"超出 Excel 单表行数，请改用完整 JSON 备份");
     layout.push(volumes);
     const sheet=XLSX.utils.aoa_to_sheet(rows);
-    sheet["!cols"]=header.map((_,j)=>({wch:[11,26,k===2?36:18,k===2?16:23,16,18,18][j]}));
+    sheet["!cols"]=header.map((_,j)=>({wch:[11,26,k===2?36:18,k===2?16:23,16,18,18,16][j]}));
     sheet["!autofilter"]={ref:sheet["!ref"]};
     for(let i=2;i<=rows.length;i++){
       if(k!==1)sheet[(k===0?"E":"D")+i].z="#,##0.00";
+      if(k===0)sheet["H"+i].z="#,##0.00";
       if(k!==2)sheet["D"+i].z="@";
     }
     XLSX.utils.book_append_sheet(book,sheet,name);
@@ -50,6 +52,8 @@ function workbookPlan(bytes,stamp,snapshot){
   const changes=[],diffs=[],counts=[],seen=new Set();
   for(const [k,[name,...header]] of tableSpecs.entries()){
     const sheet=book.Sheets[name],range=XLSX.utils.decode_range(sheet["!ref"]||"A1");
+    const hasDeposit=k===0&&range.e.c===header.length;
+    if(hasDeposit)header.push("押金");
     check(!range.s.r&&!range.s.c&&range.e.c===header.length-1&&range.e.r<1048576,name+"表列数或范围错误");
     for(const [key,cell] of Object.entries(sheet)){
       if(key.startsWith("!"))continue;
@@ -66,6 +70,11 @@ function workbookPlan(bytes,stamp,snapshot){
       const group=rows.slice(offset,volumes.length===1?rows.length:offset+n);
       offset+=group.length;
       if(!group.length)continue;
+      const deposits=hasDeposit?new Map():null;
+      if(hasDeposit)for(const row of group){
+        const value=row.pop();
+        if(value!=="")deposits.set(String(row[0]),csvMoney(String(value)));
+      }
       const lines=group.map(row=>row.map((v,col)=>{
         if(k===0&&col>=5&&typeof v==="number"){
           const date=XLSX.SSF.parse_date_code(v,{date1904:!!book.Workbook?.WBProps?.date1904});
@@ -80,7 +89,7 @@ function workbookPlan(bytes,stamp,snapshot){
         check(!seen.has(slot),"跨表重复 ID "+row[0]);seen.add(slot);
       }
       const parsed=decodeTable(encodeTable(k,lines));
-      const plan=tablePlan(current,k,volume,parsed.lines,true);
+      const plan=tablePlan(current,k,volume,parsed.lines,true,deposits);
       const db=plan.changes.length?planImport(current.db,plan.changes,Date.now()).db:current.db;
       current={db,csvIds:plan.ids,csvPending:plan.pending};
       for(const entry of plan.changes)changes.push(entry);
@@ -100,7 +109,7 @@ async function importWorkbook(bytes){
   const summary=counts.map((n,k)=>tableSpecs[k][0]+" "+n+" 条").join(" · ");
   if(!added&&!changes.length)return dialog("核对完成",summary+"<p>没有新增或变化的记录。</p>");
   dialog("确认导入 Excel",esc(bookTitle(currentBook()))+"<p>"+summary+"</p><p>账本变更 "+changes.length+" 条 · 新增未关联记录 "+added+
-    " 条。未列出的记录保持不变。新签约按月付，押金需单独登记。</p>"+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
+    " 条。未列出的记录保持不变。新签约按月付，押金为合同约定金额，实收需单独登记。</p>"+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
     ()=>transact(async()=>{
       check(allowed("import")&&sameRecords(source.db,state.db)&&source.csvPending===state.csvPending&&source.csvIds===state.csvIds,"数据已变化，请重新核对");
       if(changes.length)return importLocal(changes,patch);

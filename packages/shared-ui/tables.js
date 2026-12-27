@@ -4,7 +4,7 @@ const tableSpecs=[
   ["退租","ID","房源","租客姓名","联系电话"],
   ["维修","ID","房源","累计维修项目","金额"]
 ];
-function tableView(db,ids,pending=[]){
+function tableView(db,ids,pending=[],includeDeposit=false){
   const houses=new Map(live(db,"houses").map(r=>[r.uuid,r.name]));
   const people=new Map(live(db,"tenants").map(r=>[r.uuid,r]));
   const tables=tableSpecs.map(()=>new Map([[1,[]]]));
@@ -20,6 +20,7 @@ function tableView(db,ids,pending=[]){
     check(t&&houses.has(c.house_id),"合同缺少房源或租客，无法导出");
     const cells=[id,houses.get(c.house_id),t.name,t.phone];
     if(c.status==="active")cells.push(money(c.rent_cents),c.start_date,c.end_date);
+    if(includeDeposit&&c.status==="active")cells.push(c.deposit_cents/100);
     add(c.status==="active"?0:1,+volume,cells);
   }
   for(const r of live(db,"repairs")){
@@ -78,7 +79,7 @@ async function tableScope(s){
   const digest=await crypto.subtle.digest("SHA-256",raw);
   return Array.from(new Uint8Array(digest).slice(0,8),n=>n.toString(16).padStart(2,"0")).join("");
 }
-function tablePlan(snapshot,kind,volume,lines,recognized){
+function tablePlan(snapshot,kind,volume,lines,recognized,deposits=null){
   const {db,csvPending=[]}=snapshot;
   const {ids,owners}=tableIndex(db,snapshot.csvIds,csvPending);
   const tables=tableView(db,ids,csvPending);
@@ -110,7 +111,7 @@ function tablePlan(snapshot,kind,volume,lines,recognized){
         put("houses",{uuid:house_id,name:house,address:"",area:"",meter_info:"",remark:"",base_rent_cents:price,deposit_cents:0});
         put("tenants",{uuid:tenant_id,name:person,phone,id_card:"",remark:""});
         put("contracts",{uuid,house_id,tenant_id,rent_cents:price,start_date:start,end_date:end,
-          next_due_date:start,pay_cycle:1,deposit_cents:0,status:"active"});
+          next_due_date:start,pay_cycle:1,deposit_cents:deposits?.get(id)??0,status:"active"});
         ids["contracts/"+uuid]=slot;
         created++;
       }else pending.push({kind,volume,cells});
@@ -120,6 +121,8 @@ function tablePlan(snapshot,kind,volume,lines,recognized){
     if(old[1]!==house || old[2]!==person)error("房源、租客或维修项目不一致，禁止按名称覆盖");
     if(kind!==2 && key!=="pending"){
       const lease=maps.contracts.get(key.split("/")[1]);
+      if(deposits?.has(id)&&deposits.get(id)!==lease.deposit_cents)
+        error("押金与原合同不符，请在押金管理中核对");
       if(phones.has(lease.tenant_id)&&phones.get(lease.tenant_id)!==phone)error("同一租客电话不一致");
       phones.set(lease.tenant_id,phone);
     }
