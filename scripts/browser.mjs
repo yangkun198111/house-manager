@@ -660,7 +660,7 @@ try {
     const refund={...d,uuid:uid(),kind:"refund",paid_at:"2024-02-01"};
     const r={uuid:uid(),house_id:h.uuid,repair_date:"2024-01-01",item:"回收维修",cost_cents:1000,payer:"房东",remark:""};
     await commit([["houses",h],["houses",keep],["tenants",t],["contracts",c],["rent_records",rent],["deposit_records",d],["deposit_records",refund],["repairs",r]]);
-    await save({...state,utilities:{...state.utilities,[keep.uuid]:{test:"保留本机加密资料的标记"}}});
+    await save({...state,utilities:{...state.utilities,[keep.uuid]:await utilityCipher(scope,keep.uuid,{test:"保留本机加密资料的标记"},true)}});
     await sync();
     return {house:h.uuid,keep:keep.uuid,contract:c.uuid};
   });
@@ -696,10 +696,10 @@ try {
   await trashRow().getByRole("button",{name:"删除",exact:true}).click();
   await click("确定");
   await idle();await p.reload();await idle();
-  assert.deepEqual(await p.evaluate(({house,keep,contract})=>({
+  assert.deepEqual(await p.evaluate(async({house,keep,contract})=>({
     removed:!state.db.houses.some(r=>r.uuid===house)&&!state.db.contracts.some(r=>r.uuid===contract),
     kept:state.db.houses.some(r=>r.uuid===keep),
-    utility:state.utilities[keep]?.test,tenant:state.db.tenants.some(r=>r.name==="关联租客")
+    utility:(await utilityCipher(scope,keep,state.utilities[keep],false)).test,tenant:state.db.tenants.some(r=>r.name==="关联租客")
   }),trashFixture),{removed:true,kept:true,utility:"保留本机加密资料的标记",tenant:true});
   await click("设置");
   // Real file chooser and upload queue, in the isolated second account.
