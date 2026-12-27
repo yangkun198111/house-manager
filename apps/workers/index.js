@@ -659,7 +659,8 @@ async function route(request, env) {
     "SELECT rev,floor FROM workspaces WHERE id=?",
     w,
   ).first();
-  const reset = cursor === 0 || cursor < meta.floor || cursor > meta.rev;
+  // On changes to field visibility, replace rather than merge an old cached view.
+  const reset = cursor === 0 || cursor < meta.floor || cursor > meta.rev || (!op && me.role==="member");
   const csvRead = b.csvVersion===1 && !op;
   const result = await env.DB.batch([
     sql(
@@ -676,7 +677,7 @@ async function route(request, env) {
       ),
     ),
     ...(op || csvRead ? [sql("SELECT entity,slot,payload FROM csv_slots WHERE workspace_id=? AND (SELECT rev FROM workspaces WHERE id=?)<>?",w,w,
-      !op && Number.isSafeInteger(b.csvRev) ? b.csvRev : -1)] : []),
+      !op && !reset && Number.isSafeInteger(b.csvRev) ? b.csvRev : -1)] : []),
     ...(!op ? [sql(selectBooks, u)] : []),
   ]);
   permit(result[0].results.length);
@@ -695,6 +696,15 @@ async function route(request, env) {
     else ids[row.entity]=row.slot;
   }
   if (!op) {
+    if(!allows(membership,"contacts")){
+      for(const t of db.tenants){t.phone="";t.id_card="";t.remark=""}
+      for(const p of pending)if(p.kind===1)p.cells[3]="";
+    }
+    if(!allows(membership,"bonds")){
+      db.deposit_records=[];
+      for(const c of db.contracts)c.deposit_cents=0;
+      for(const h of db.houses)h.deposit_cents=0;
+    }
     // Older clients only understand incoming and outgoing balances.
     if(b.depositVersion!==2)for(const r of db.deposit_records){
       if(r.kind==="deduct"){
@@ -704,7 +714,7 @@ async function route(request, env) {
     }
     return {
       ...(env.UTILITY_KEY && b.vaultVersion===1 ? {vaultVersion:1} : {}),
-      ...(csvRead ? (b.csvRev===rev ? {csvCurrent:true} : {csv:{ids,pending}}) : {}),
+      ...(csvRead ? (!reset && b.csvRev===rev ? {csvCurrent:true} : {csv:{ids,pending}}) : {}),
       rev,
       reset,
       db,
@@ -731,6 +741,10 @@ async function route(request, env) {
   if (cursor !== rev) conflict();
   const changes = op.changes.map(([k, r]) => [k, clean(k, r, k==="houses" ? db.houses.find(h=>h.uuid===r.uuid) : undefined)]);
   for(const [k,r] of changes){
+    if(!allows(membership,"bonds")){
+      if(k==="deposit_records")requireThat(false,403,"没有押金权限");
+      if(k==="contracts"||k==="houses")r.deposit_cents=db[k].find(x=>x.uuid===r.uuid)?.deposit_cents??0;
+    }
     if(k!=="deposit_records")continue;
     const old=db.deposit_records.find(x=>x.uuid===r.uuid);
     requireThat(!old || (old.contract_id===r.contract_id && old.kind===r.kind),409,"押金流水所属合同或类型冲突，请核对备份");

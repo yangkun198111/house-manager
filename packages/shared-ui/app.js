@@ -347,6 +347,7 @@ function reportDialog() {
       return;
     }
     if(mode==="deposit") {
+      if(!allowed("bonds")){body.innerHTML=blank("没有查看押金流水的权限");return;}
       const {receive,refund,deduct}=stats.deposit;
       const leases=active(state.db).filter(c=>!picker.value||c.house_id===picker.value);
       const agreed=leases.reduce((n,c)=>n+c.deposit_cents,0);
@@ -559,7 +560,7 @@ function editAlarm() {
       key +
       'Custom" aria-label="' +
       label +
-      '提前天数" type="number" inputmode="numeric" required min="0" max="365" step="1" placeholder="0 为当天" value="' +
+      '提前天数" type="number" inputmode="numeric" required min="0" max="365" step="1" placeholder="请输入天数" value="' +
       (standard ? "" : value) +
       '"></label></div>'
     );
@@ -653,6 +654,8 @@ function dataTools() {
     row("云数据同步",'<span id="syncInfo" aria-live="polite"></span>',button("sync","立即同步"))+
     (allowed("export")?'<article class="row"><b>数据导出</b><div class="exportButtons">'+
       button("xlsx","Excel")+button("json","JSON")+'</div></article>':"")+
+    (allowed("export")?row("旧版兼容","",button("legacyExcel","旧版 Excel")):"")+
+    (currentBook().role==="owner"?row("加密完整备份","",button("secureBackup","创建备份")):"")+
     (state.csvPending?.length?row("未关联记录",state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
     (allowed("import")?row("备份恢复","",button("recovery","选择备份")):""));
 }
@@ -671,7 +674,8 @@ function dialog(title, body, submit, label = "保存", cancelAction = "") {
   const openedDb = state.db;
   modal.recordSource = openedDb;
   modal.classList.remove("concealed");
-  modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
+  modal.classList.toggle("houseDialog", body.includes('class="fullRow houseContact"')); 
+  modal.classList.toggle("contractDialog",body.includes('class="fullRow leaseTitle"'));
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   const confirmation = title==="永久删除" || title==="删除房屋";
   modal.innerHTML =
@@ -881,7 +885,7 @@ function edit(kind, id) {
     select("house_id", "房屋", houseOptions(), r?.house_id || repairHouse) +
     input("item", "维修项目", r?.item) +
     input("repair_date", "维修日期", r?.repair_date || localDay(), "date") +
-    '<div class="moneyField">' + input("cost", "金额（元）", (r?.cost_cents || 0) / 100, "number") + "</div>" +
+    '<div class="moneyField">' + input("cost", "金额（元）", r ? r.cost_cents / 100 : "", "number") + "</div>" +
     select(
       "payer",
       "承担方",
@@ -995,7 +999,7 @@ function sign(id) {
         day(nextDue(localDay(), localDay(), 12), -1),
         "date",
       ) +
-      '<div class="moneyField fullRow">' + input("rent", "月租金（元）", h.base_rent_cents / 100, "number") + "</div>" +
+      '<div class="moneyField fullRow">' + input("rent", "月租金（元）", h.base_rent_cents ? h.base_rent_cents / 100 : "", "number") + "</div>" +
       '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
       [
         [1, "月付"],
@@ -1043,7 +1047,7 @@ function sign(id) {
   };
   house_id.onchange = () => {
     const house = state.db.houses.find((x) => x.uuid === house_id.value);
-    rent.value = house.base_rent_cents / 100;
+    rent.value = house.base_rent_cents ? house.base_rent_cents / 100 : "";
     updateRent();
   };
   rent.min = "0";

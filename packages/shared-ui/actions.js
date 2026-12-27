@@ -82,7 +82,88 @@ async function importTable(text,name){
       if(turn===epoch&&plan.added)pendingTable();
     },turn),"确认导入");
 }
-async function importData(text,name="") {
+// Keep the recovery password and decrypted utility values out of app storage.
+async function recoveryKey(password,salt){
+  const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt,iterations:600000},base,
+    {name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+function packBytes(bytes){
+  const chunks=[];
+  for(let n=0;n<bytes.length;n+=24576)chunks.push(btoa(String.fromCharCode(...bytes.subarray(n,n+24576))));
+  return chunks.join("");
+}
+function unpackBytes(text){
+  const raw=atob(text),buf=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);
+  return buf;
+}
+async function protectLedger(owner,snapshot,password){
+  check(password.length>=12,"备份密码至少 12 位");
+  check(!Object.keys(snapshot.utilityConflicts||{}).length,"请先解决水电煤冲突");
+  const file=JSON.parse(fullBackup(owner,snapshot.db,Date.now(),snapshot));
+  const secrets=[];
+  for(const [id,encrypted] of Object.entries(snapshot.utilities||{})){
+    if(encrypted)secrets.push([id,await utilityCipher(owner,id,encrypted,false)]);
+  }
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const plaintext=new TextEncoder().encode(JSON.stringify({file,secrets}));
+  const data=await crypto.subtle.encrypt({name:"AES-GCM",iv},await recoveryKey(password,salt),plaintext);
+  return JSON.stringify({hmEncrypted:1,salt:packBytes(salt),iv:packBytes(iv),data:packBytes(new Uint8Array(data))});
+}
+async function unlockLedger(owner,box,password){
+  let contents;
+  try{
+    const key=await recoveryKey(password,unpackBytes(box.salt));
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unpackBytes(box.iv)},key,unpackBytes(box.data));
+    contents=JSON.parse(new TextDecoder().decode(plain));
+  }catch{throw Error("密码错误或备份已损坏")}
+  assertScope(owner,contents.file);
+  return contents;
+}
+function secureDialog(box){
+  const turn=epoch,owner=scope;
+  check(currentBook().role==="owner","仅物业所有者可以操作完整备份");
+  dialog(box?"解锁完整备份":"创建加密完整备份",
+    input("pass","备份密码","","password")+
+    (box?"":input("repeat","再次输入密码","","password")+"<p>至少 12 位。包含账本和本机水电煤资料，请妥善保管密码。</p>"),
+    async v=>{
+      check(currentBook().role==="owner"&&turn===epoch,"物业已切换");
+      const snapshot=state,form=modal.querySelector("form");
+      if(box){
+        const {file,secrets}=await unlockLedger(owner,box,v.pass);
+        if(turn===epoch&&form.isConnected&&modal.open)return importData(JSON.stringify(file),"",secrets);
+        return;
+      }
+      check(v.pass===v.repeat,"两次输入的密码不一致");
+      const body=await protectLedger(owner,snapshot,v.pass);
+      if(turn!==epoch||!form.isConnected||!modal.open)return;
+      check(currentBook().role==="owner"&&snapshot.db===state.db&&snapshot.utilities===state.utilities,"数据已变化，请重新备份");
+      await writeExport("HouseManager-secure-"+Date.now()+".json",body);
+      form.reset();
+      modal.close();
+    },box?"核对备份":"加密导出");
+}
+async function restoreSecrets(owner,original,merged,secrets){
+  const utilities={...original.utilities},utilityDirty={...original.utilityDirty};
+  const ids=new Set(merged.houses.map(h=>h.uuid));
+  let added=0,kept=0;
+  for(const [id,value] of secrets){
+    check(ids.has(id),"水电煤所属房源不存在");
+    // Never overwrite an existing or previously cleared vault entry.
+    if(utilities[id]||original.utilityVersions?.[id]||utilityDirty[id]||original.utilityConflicts?.[id]){kept++;continue}
+    utilities[id]=await utilityCipher(owner,id,value,true);
+    utilityDirty[id]=true;
+    added++;
+  }
+  return {utilities,utilityDirty,added,kept};
+}
+
+async function importData(text,name="",secrets=null) {
+  if(text.trimStart().startsWith("{")){
+    const box=JSON.parse(text);
+    if(box.hmEncrypted===1)return secureDialog(box);
+  }
   check(allowed("import"), "没有导入权限");
   if(/^"?ID"?,/.test(text.trimStart()))return importTable(text,name);
   if(/\.csv$/i.test(name)&&!/^("?当前租客信息"?,|workspace_id,account_id,time,entity,json)/.test(text.trimStart()))
@@ -93,6 +174,15 @@ async function importData(text,name="") {
   const plan=planImport(source,changes,Date.now()),planned=plan.batches.flat();
   const file=text.trim().startsWith("{")?JSON.parse(text):null;
   const patch=file&&(file.csvPending||file.csvIds)?backupExtras(file,state,plan.db):null;
+  let secretInfo="",secretCount=0;
+  if(secrets){
+    check(currentBook().role==="owner"&&patch,"仅所有者可恢复完整备份");
+    const {utilities,utilityDirty,added,kept}=await restoreSecrets(scope,original,plan.db,secrets);
+    if(turn!==epoch||!modal.open)return;
+    secretCount=added;
+    if(added)Object.assign(patch,{utilities,utilityDirty});
+    secretInfo="<p>水电煤新增 "+added+" 套 · 保留现有版本 "+kept+" 套</p>";
+  }
   const added=patch?patch.csvPending.length-(state.csvPending||[]).length:0;
   const existing=Object.fromEntries(types.map(k=>[k,new Set(source[k].map(r=>r.uuid))]));
   const updates=planned.filter(([k,r])=>existing[k].has(r.uuid)).length;
@@ -104,10 +194,12 @@ async function importData(text,name="") {
   const deleted=changes.filter(([,r])=>r.is_deleted).length;
   dialog(
     "确认合并",
-    `${core?"旧版备份包含三表之外的原始字段。确认后将按旧版完整合并。<br>":""}导入到「${esc(bookTitle(currentBook()))}」${added?" · 新增未关联记录 "+added+" 条":""}<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
+    secretInfo+`${core?"旧版备份包含三表之外的原始字段。确认后将按旧版完整合并。<br>":""}导入到「${esc(bookTitle(currentBook()))}」${added?" · 新增未关联记录 "+added+" 条":""}<p>${details || summary}</p><p>新增 ${planned.length-updates} 条 · 更新 ${updates} 条 · 相同 ${changes.length-planned.length} 条</p>${deleted?"含已删除记录 "+deleted+" 条。":""}按关联编号合并，统计含关联房源和租客。未列出的记录保持不变。${core?"押金为合同约定金额，不会新增收退流水。":""}`,
     () => transact(async()=>{
       check(allowed("import")&&sameRecords(state.db,source)&&original.csvIds===state.csvIds&&original.csvPending===state.csvPending,"本机资料已变化，请重新核对");
-      if(!planned.length&&added){
+      if(secrets)check(currentBook().role==="owner"&&original.utilities===state.utilities&&original.utilityDirty===state.utilityDirty,"水电煤资料已变化，请重新核对");
+      if(!planned.length&&(added||secretCount)){
+        if(!added){await save({...state,utilities:patch.utilities,utilityDirty:patch.utilityDirty});if(turn===epoch){modal.close();clearTimeout(timer);timer=setTimeout(sync,250)}return;}
         await save({...state,...patch});
         if(turn===epoch){clearTimeout(timer);timer=setTimeout(sync,250);pendingTable()}
         return;
@@ -520,6 +612,7 @@ function depositHeader(d){
       '<span>'+label+'<strong>¥ '+yuan(n)+'</strong></span>').join("")+'</div></section>';
 }
 function deposits(){
+  if(!allowed("bonds"))return blank("没有查看押金流水的权限");
   const db=visibleLedger(),today=localDay();
   const list=live(db,"contracts").map(c=>({c,d:depositSummary(db,c.uuid,today)}));
   const section=(title,rows)=>!rows.length?"":group(title+" · "+rows.length)+rows.map(({c,d})=>
@@ -850,10 +943,10 @@ async function act(a, id) {
         close ? "结清退租" : "是否确定收租？",
         nameOf("houses", c.house_id) +
           (close
-            ? input("amount", "实收尾款（元）", 0, "number")
+            ? input("amount", "实收尾款（元）", "", "number", false)
             : ` · 本期 ${c.next_due_date} 起，实收 ¥ ${yuan(c.rent_cents * c.pay_cycle)}`),
         (v) =>
-          commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null)),
+          commit(payment(c, uid(), localDay(), close ? cents(v.amount || "0") : null)),
         close ? "结清并释放房源" : "确定收租",
       );
     }
@@ -993,6 +1086,9 @@ async function act(a, id) {
       );
     case "saveTable": return saveTable(id);
     case "pendingTable": return pendingTable(Number(id||0));
+    case "legacyExcel":return dialog("旧版 Excel",button("oldBook","2.0.29–35 · 含押金","29")+button("oldBook","2.0.27–28 · 不含押金","27"));
+    case "oldBook":return exportWorkbook(+id);
+    case "secureBackup":return secureDialog();
     case "xlsx":return exportWorkbook();
     case "json":
     case "csv":

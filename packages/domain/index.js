@@ -267,6 +267,28 @@ export function payment(c, uuid, today, settle = null) {
     ["rent_records", row],
   ];
 }
+function roomIdentity(h){
+  if(!h||h.is_deleted||!h.room_no?.trim())return "";
+  return JSON.stringify([h.name,h.room_no].map(x=>x.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase()));
+}
+// Preserve legacy duplicates on read. Reject new collisions and new leases on ambiguous rooms.
+function guardRooms(db,out,changes){
+  if(!changes.some(([k])=>k==="houses"||k==="contracts"))return;
+  const counts=new Map(),rooms=new Map();
+  for(const h of out.houses){
+    const key=roomIdentity(h);
+    if(key){rooms.set(h.uuid,key);counts.set(key,(counts.get(key)||0)+1)}
+  }
+  for(const [kind,r] of changes){
+    if(r.is_deleted)continue;
+    const room=rooms.get(kind==="houses"?r.uuid:r.house_id);
+    if(!room||counts.get(room)<2)continue;
+    if(kind==="houses"&&roomIdentity(db.houses.find(h=>h.uuid===r.uuid))!==room)
+      check(false,"小区名和房号重复，请核对楼栋及房号");
+    if(kind==="contracts"&&r.status==="active"&&!db.contracts.some(c=>c.uuid===r.uuid&&!c.is_deleted&&c.status==="active"&&c.house_id===r.house_id))
+      check(false,"该小区房号重复，请先核对房源再签约");
+  }
+}
 export function apply(db, changes, now) {
   const out = Object.fromEntries(types.map((k) => [k, db[k].slice()]));
   for (const [k, input] of changes) {
@@ -284,10 +306,11 @@ export function apply(db, changes, now) {
     else out[k][i] = row;
   }
   validate(out);
+  guardRooms(db,out,changes);
   return out;
 }
 
-// View access is common to every active member. Management always includes all business rights.
+// Basic membership does not grant access to tenant contact details or deposit history.
 export const permissionLabels = {
   houses: "房源维护",
   lease: "签约",
@@ -296,9 +319,11 @@ export const permissionLabels = {
   repairs: "维修登记",
   trash: "删除与恢复",
   export: "导出数据",
+  contacts: "查看租客电话与证件",
+  bonds: "查看押金流水",
 };
 export const permissionKeys = Object.keys(permissionLabels);
-export const writeKeys = permissionKeys.filter((k) => k !== "export");
+export const writeKeys = permissionKeys.filter((k) => !["export","contacts","bonds"].includes(k));
 export function rightsFor(book) {
   if (!book) return [];
   if (book.role === "owner" || book.role === "admin") return permissionKeys;
@@ -312,7 +337,7 @@ export function rightsFor(book) {
 export function allows(book, key) {
   const rights = rightsFor(book);
   return key === "import"
-    ? writeKeys.every((k) => rights.includes(k))
+    ? writeKeys.every((k) => rights.includes(k)) && rights.includes("contacts") && rights.includes("bonds")
     : rights.includes(key);
 }
 export function permissionSummary(book) {

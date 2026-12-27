@@ -1,20 +1,20 @@
 // Store scope and volume boundaries in document properties, never in extra cells.
 const propertyColumns=["房号","管理处电话","面积","备注","房源月租"];
-function makeWorkbook(snapshot,stamp){
+function makeWorkbook(snapshot,stamp,legacy=false){
   const {db,csvPending}=snapshot;
   const {ids}=tableIndex(db,snapshot.csvIds,csvPending);
-  const tables=tableView(db,ids,csvPending,true),book=XLSX.utils.book_new(),layout=[];
+  const tables=tableView(db,ids,csvPending,legacy!==27),book=XLSX.utils.book_new(),layout=[];
   const homes=new Map(db.houses.map(h=>[h.uuid,h]));
   const bySlot=new Map(live(db,"contracts").map(c=>[ids["contracts/"+c.uuid],homes.get(c.house_id)]));
   tables.forEach((parts,k)=>{
     const [name,...header]=tableSpecs[k],rows=[header],volumes=[];
-    if(k===0)header.push("押金",...propertyColumns);
+    if(k===0&&legacy!==27)header.push("押金",...(legacy?[]:propertyColumns));
     for(const [vol,lines] of [...parts].sort(([a],[b])=>a-b)){
       volumes.push([vol,lines.length]);
       for(const line of lines){
         const row=line.slice();
         if(k!==1)row[k===0?4:3]=Number(row[k===0?4:3]);
-        if(k===0){
+        if(k===0&&!legacy){
           const h=bySlot.get(tableKey(vol,row[0]));
           row[1]=h.name;
           row.push(h.room_no||"",h.management_phone||"",h.area,h.remark,h.base_rent_cents/100);
@@ -29,8 +29,9 @@ function makeWorkbook(snapshot,stamp){
     sheet["!autofilter"]={ref:sheet["!ref"]};
     for(let i=2;i<=rows.length;i++){
       if(k!==1)sheet[(k===0?"E":"D")+i].z="#,##0.00";
-      if(k===0){
-        sheet["H"+i].z=sheet["M"+i].z="#,##0.00";
+      if(k===0&&legacy!==27)sheet["H"+i].z="#,##0.00";
+      if(k===0&&!legacy){
+        sheet["M"+i].z="#,##0.00";
         sheet["I"+i].z=sheet["J"+i].z="@";
       }
       if(k!==2)sheet["D"+i].z="@";
@@ -40,16 +41,16 @@ function makeWorkbook(snapshot,stamp){
   book.Props={Title:"房管家",Subject:"HM27-"+stamp,Comments:JSON.stringify(layout)};
   return {book,ids};
 }
-async function exportWorkbook(){
+async function exportWorkbook(legacy=false){
   const turn=epoch,stamp=await tableScope(scope);
   const file=await transact(async()=>{
     check(allowed("export"),"没有导出权限");
-    const {book,ids}=makeWorkbook(state,stamp);
+    const {book,ids}=makeWorkbook(state,stamp,legacy);
     const bytes=XLSX.write(book,{bookType:"xlsx",type:native?"base64":"array",compression:true});
     await save({...state,csvIds:ids});
     return bytes;
   },turn);
-  if(turn===epoch&&file)return writeExport("房管家-"+stamp+"-"+Date.now()+".xlsx",file);
+  if(turn===epoch&&file)return writeExport((legacy?"房管家-兼容"+legacy+"-":"房管家-")+stamp+"-"+Date.now()+".xlsx",file);
 }
 function workbookPlan(bytes,stamp,snapshot){
   const data=new Uint8Array(bytes);
@@ -108,6 +109,23 @@ function workbookPlan(bytes,stamp,snapshot){
       groups.push({kind:k,volume,lines:parsed.lines,amounts,details});
     }
     check(offset===rows.length,"分卷行数不一致");
+  }
+  // Older files store only the community in column B. Resolve within the
+  // stamped ledger using the original slot, category, tenant/item and name.
+  if(!groups.some(g=>g.details.size)){
+    const homes=new Map(live(snapshot.db,"houses").map(h=>[h.uuid,h]));
+    const {ids}=tableIndex(snapshot.db,snapshot.csvIds,snapshot.csvPending);
+    const refs=new Map(),tenants=new Map(snapshot.db.tenants.map(t=>[t.uuid,t.name]));
+    for(const k of ["contracts","repairs"])for(const r of live(snapshot.db,k)){
+      const h=homes.get(r.house_id);
+      if(!h?.room_no)continue;
+      const kind=k==="repairs"?2:r.status==="active"?0:1;
+      refs.set(ids[k+"/"+r.uuid],{h,kind,person:kind===2?r.item:tenants.get(r.tenant_id)});
+    }
+    for(const {volume,lines,kind} of groups)for(const row of lines){
+      const ref=refs.get(tableKey(volume,row[0]));
+      if(ref&&ref.kind===kind&&ref.person===row[2]&&ref.h.name===row[1])row[1]=houseLabel(ref.h);
+    }
   }
   const notes=[],assigned=fillImportIds(snapshot,groups,notes);
   for(const {kind:k,volume,lines,amounts,details} of groups){
