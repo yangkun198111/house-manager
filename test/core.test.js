@@ -910,8 +910,14 @@ test("独立押金流水部分收取与退还、权限限制、统计和备份�
   assert.equal(report.vacant.length,1);
   await call(a.workspace_id+"/purge",{kind:"contracts",uuid:c.uuid,cursor:4},a.access_token,409);
   for(const csv of [false,true]) {
-    const changes=decodeFile(a,encodeFile(a,db,csv,10));
-    assert.equal(changes.filter(([k])=>k==="deposit_records").length,2);
+    const payload=encodeFile(a,db,csv,10);
+    const changes=decodeFile(a,payload);
+    assert.equal(changes.find(([k,r])=>k==="contracts"&&r.uuid===c.uuid)[1].deposit_cents,50000);
+    // Editable CSV carries the agreed amount. The full JSON backup also carries the ledger.
+    assert.equal(changes.filter(([k])=>k==="deposit_records").length,csv?0:2);
+    const restored=planImport(csv?db:empty(),csv?decodeFile(a,payload,db):changes,11).db;
+    assert.deepEqual(depositSummary(restored,c.uuid),depositSummary(db,c.uuid));
+    assert.deepEqual(restored.deposit_records.map(r=>r.uuid).sort(),[receive.uuid,refund.uuid].sort());
   }
   const legacy={...db};delete legacy.deposit_records;
   const old=JSON.stringify({schema:1,account_id:a.account_id,workspace_id:a.workspace_id,time:1,db:legacy});
