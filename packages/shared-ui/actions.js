@@ -704,6 +704,61 @@ main.addEventListener("touchend",()=>{
   endPull();
   if(ready)refreshPage().catch(showError);
 });
+// Android's edge gesture and in-page swipes share the same cancel-only path.
+function houseBack() {
+  if (modal.open) {
+    const submit = modal.querySelector('footer [type="submit"]');
+    if (submit?.disabled && !submit.dataset.blocked) return true;
+    if (submit && modal.querySelector("form")?.dataset.edited &&
+        !window.confirm("有未保存的修改，确定放弃并返回？")) return true;
+    const cancel = modal.querySelector("footer [data-a]");
+    if (cancel) cancel.click();
+    else modal.close();
+    return true;
+  }
+  if (!session || !page) return false;
+  const previous = tabTrail.length > 1 ? tabTrail[tabTrail.length-2] : 0;
+  act("tab",String(previous)).catch(showError);
+  return true;
+}
+
+let backTouch = null;
+document.addEventListener("touchstart",e=>{
+  backTouch = null;
+  if (e.touches.length !== 1 || (!modal.open && (!session || !page))) return;
+  const {clientX:x,clientY:y,identifier}=e.touches[0];
+  if (x > innerWidth*.5 || e.target.closest("input,textarea,select,[contenteditable],nav")) return;
+  for(let el=e.target;el && el!==document.body;el=el.parentElement){
+    if(el.scrollWidth>el.clientWidth+1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return;
+  }
+  backTouch={x,y,identifier,turn:epoch,tab:page,form:modal.open?modal.querySelector("form"):null};
+},{passive:true});
+document.addEventListener("touchmove",e=>{
+  const s=backTouch;
+  if (!s) return;
+  const p=e.touches[0];
+  if(e.touches.length!==1 || p.identifier!==s.identifier){backTouch=null;return;}
+  const dx=p.clientX-s.x,dy=Math.abs(p.clientY-s.y);
+  if(Math.max(Math.abs(dx),dy)<9)return;
+  if(dx<dy*1.6 || dx<=0 || !e.cancelable){backTouch=null;return;}
+  s.horizontal=true;
+  e.preventDefault();
+  endPull();
+},{passive:false,capture:true});
+document.addEventListener("touchcancel",()=>{backTouch=null});
+document.addEventListener("touchend",e=>{
+  const s=backTouch;
+  backTouch=null;
+  if(!s?.horizontal || e.touches.length || s.turn!==epoch || s.tab!==page ||
+     s.form!==(modal.open?modal.querySelector("form"):null)) return;
+  const p=e.changedTouches[0],dx=p.clientX-s.x;
+  if(p.identifier!==s.identifier || dx<Math.min(104,Math.max(64,innerWidth*.2)) ||
+     dx<2*Math.abs(p.clientY-s.y)) return;
+  if(e.cancelable)e.preventDefault();
+  endPull();
+  houseBack();
+},{passive:false,capture:true});
+
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") return modal.close();

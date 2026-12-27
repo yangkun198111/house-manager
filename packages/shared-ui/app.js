@@ -152,7 +152,15 @@ function positionIslands(nav, target) {
   draw(start);
 }
 
+// Keep at most one entry per tab, scoped to the current login and workspace.
+let tabTrail = [], trailEpoch = -1;
 function render() {
+  if (!session || trailEpoch!==epoch) { tabTrail=[]; trailEpoch=epoch; }
+  if (session) {
+    const seen=tabTrail.indexOf(page);
+    if (seen<0) tabTrail.push(page);
+    else tabTrail.length=seen+1;
+  }
   if (!session) { islandMotion = undefined; return authView(); }
   main.innerHTML = `<div class="appPage ${["homePage","rentsPage","repairsPage","depositPage","settingsPage"][page]}">${page?headerBar():""}
 
@@ -646,6 +654,11 @@ function dialog(title, body, submit, label = "保存", cancelAction = "") {
     (submit ? '<footer>'+(confirmation||cancelAction?button(cancelAction || (title==="永久删除"?"trash":"dismiss"),"取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
   modal.classList.toggle("destructive", ["永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
+  if (submit) {
+    const markEdited = () => { formNode.dataset.edited="1"; };
+    formNode.addEventListener("input",markEdited);
+    formNode.addEventListener("change",markEdited);
+  }
   const errorNode = formNode.querySelector(".error");
   errorNode.setAttribute("role", "alert");
   errorNode.setAttribute("aria-live", "assertive");

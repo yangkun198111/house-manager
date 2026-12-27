@@ -18,6 +18,23 @@ import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 
 public class Main extends Activity {
+ private WebView web;
+ private boolean backPending;
+ private static class BackApi33 {
+  static void register(Main activity){
+   activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,activity::handleBack);
+  }
+ }
+ @Override public void onBackPressed(){handleBack();}
+ private void handleBack(){
+  if(backPending || isFinishing() || isDestroyed())return;
+  backPending=true;
+  web.evaluateJavascript("typeof houseBack==='function' && houseBack()",result->{
+   backPending=false;
+   if("false".equals(result) && !isFinishing() && !isDestroyed())moveTaskToBack(true);
+  });
+ }
  private SQLiteDatabase db;
  private ValueCallback<Uri[]> picker;
  private volatile String exportBody;
@@ -27,7 +44,8 @@ public class Main extends Activity {
   super.onCreate(saved);
   db=openOrCreateDatabase("house.db",MODE_PRIVATE,null);
   db.execSQL("CREATE TABLE IF NOT EXISTS partitions(account_id TEXT,workspace_id TEXT,kind TEXT,body TEXT,PRIMARY KEY(account_id,workspace_id,kind))");
-  WebView web=new WebView(this);
+  web=new WebView(this);
+  if(Build.VERSION.SDK_INT>=33) BackApi33.register(this);
   // Size the browser viewport itself. WebView content can draw through
   // its own padding, including fixed-position web elements and dialogs.
   android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
