@@ -85,7 +85,7 @@ function workbookPlan(bytes,stamp,snapshot){
     }
     check(offset===rows.length,"分卷行数不一致");
   }
-  const assigned=fillImportIds(snapshot,groups);
+  const notes=[],assigned=fillImportIds(snapshot,groups,notes);
   for(const {kind:k,volume,lines,amounts} of groups){
     const deposits=amounts?new Map():null;
     if(amounts)amounts.forEach((v,i)=>{
@@ -98,18 +98,18 @@ function workbookPlan(bytes,stamp,snapshot){
     for(const diff of plan.diffs)diffs.push(diff);
   }
   if(changes.length)planImport(snapshot.db,changes,Date.now());
-  return {changes,counts,diffs,assigned,patch:{csvIds:current.csvIds,csvPending:current.csvPending,csvVerified:false}};
+  return {changes,counts,diffs,assigned,notes,patch:{csvIds:current.csvIds,csvPending:current.csvPending,csvVerified:false}};
 }
 async function importWorkbook(bytes){
   const turn=epoch,stamp=await tableScope(scope);
   if(turn!==epoch)return;
   check(allowed("import"),"没有导入权限");
-  const source=state,{changes,counts,diffs,assigned,patch}=workbookPlan(bytes,stamp,source);
+  const source=state,{changes,counts,diffs,assigned,notes,patch}=workbookPlan(bytes,stamp,source);
   const added=(patch.csvPending?.length||0)-(source.csvPending?.length||0);
   const summary=(assigned?"自动分配 "+assigned+" 个五位 ID · ":"")+counts.map((n,k)=>tableSpecs[k][0]+" "+n+" 条").join(" · ");
-  if(!added&&!changes.length)return dialog("核对完成",summary+"<p>没有新增或变化的记录。</p>");
+  if(!added&&!changes.length)return dialog("核对完成",summary+importNotes(notes)+"<p>没有需要写入的记录。</p>");
   dialog("确认导入 Excel",esc(bookTitle(currentBook()))+"<p>"+summary+"</p><p>账本变更 "+changes.length+" 条 · 新增未关联记录 "+added+
-    " 条。未列出的记录保持不变。新签约按月付，押金为合同约定金额，实收需单独登记。</p>"+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
+    " 条。未列出的记录保持不变。新签约按月付，押金为合同约定金额，实收需单独登记。</p>"+importNotes(notes)+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
     ()=>transact(async()=>{
       check(allowed("import")&&sameRecords(source.db,state.db)&&source.csvPending===state.csvPending&&source.csvIds===state.csvIds,"数据已变化，请重新核对");
       if(changes.length)return importLocal(changes,patch);

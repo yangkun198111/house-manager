@@ -38,7 +38,8 @@ function encodeTable(kind,rows){
   return "\ufeff"+lines.join("\r\n")+"\r\n";
 }
 // Reserve explicit IDs across every sheet before assigning any missing ones.
-function fillImportIds(snapshot,groups){
+function fillImportIds(snapshot,groups,notes=[]){
+  const replacements=new Map();
   const {ids,owners}=tableIndex(snapshot.db,snapshot.csvIds,snapshot.csvPending);
   const reserved=new Set(),matches=new Map(),signature=(k,v,row)=>JSON.stringify([k,v,...row.slice(1)]);
   for(const {volume,lines} of groups)for(const [id] of lines){
@@ -48,12 +49,51 @@ function fillImportIds(snapshot,groups){
     reserved.add(slot);
   }
   const view=tableView(snapshot.db,ids,snapshot.csvPending);
+  // Public numbers are unique across all sheets of a volume, including retired slots.
+  // Never redirect a write based on a name. Exact matches only suppress duplicates.
+  const occupied=new Map(), houses=new Map(snapshot.db.houses.map(h=>[h.uuid,h.name]));
+  const knownNames=new Set(houses.values());
+  const retired=new Map();
+  for(const kind of ["contracts","repairs"])for(const r of snapshot.db[kind]){
+    if(r.is_deleted)retired.set(ids[kind+"/"+r.uuid],houses.get(r.house_id));
+  }
   view.forEach((parts,k)=>{
     for(const [v,rows] of parts)for(const row of rows){
       const key=signature(k,v,row);
       matches.set(key,matches.has(key)?null:row[0]);
+      occupied.set(tableKey(v,row[0]),{kind:k,row});
     }
   });
+  for(const group of groups){
+    const {kind,volume,lines,amounts}=group;
+    let keep=0;
+    for(let i=0;i<lines.length;i++){
+      const row=lines[i],id=row[0],slot=tableKey(volume,id),old=occupied.get(slot);
+      const label=tableSpecs[kind][0]+" · ID "+id;
+      if(id && owners.has(slot) && (!old || old.kind!==kind || old.row[1]!==row[1] || old.row[2]!==row[2])){
+        const same=matches.get(signature(kind,volume,row));
+        const source=old?tableSpecs[old.kind][0]:"历史保留";
+        const reason=label+"（原编号属于"+source+"记录）";
+        const sameHouse=(old?.row[1]??retired.get(slot))===row[1];
+        if(same!==undefined || (sameHouse&&(!old || (old.kind!==2&&kind!==2))) ||
+           (kind===0 && knownNames.has(row[1])) || (old?.kind===kind && old.row[2]===row[2])){
+          const why=same?"已有相同资料 ID "+same+"，保留原金额和流水":
+            same===null?"多条资料相同，请核对原编号":"请核对房源和原记录状态，未覆盖或恢复";
+          notes.push(reason+"，跳过。"+why);
+          continue;
+        }
+        // Allocate only after reserving every explicit number. Keep deposits aligned
+        // with their source row even if an earlier row was skipped.
+        row[0]="";
+        replacements.set(row,reason);
+      }
+      lines[keep]=row;
+      if(amounts)amounts[keep]=amounts[i];
+      keep++;
+    }
+    lines.length=keep;
+    if(amounts)amounts.length=keep;
+  }
   let assigned=0;
   for(const {kind,volume,lines} of groups)for(const row of lines){
     if(row[0])continue;
@@ -71,8 +111,12 @@ function fillImportIds(snapshot,groups){
     const slot=tableKey(volume,id);
     check(!reserved.has(slot),"有相同资料，请核对记录或指定五位 ID");
     reserved.add(slot);row[0]=id;
+    if(replacements.has(row))notes.push(replacements.get(row)+"，改用 "+id);
   }
   return assigned;
+}
+function importNotes(notes){
+  return notes.length?"<h3>编号核对 · "+notes.length+" 条</h3>"+notes.map(note=>"<p>"+esc(note)+"</p>").join(""):"";
 }
 function decodeTable(body,allowAuto=false){
   const lines=csvRows(body.replace(/^\ufeff/,""));

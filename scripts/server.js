@@ -12,6 +12,7 @@ const DB = database(process.env.DB_FILE || "local.db");
 const env = { DB };
 for (const key of [
   "OTP_SECRET",
+  "UTILITY_KEY",
   "REGISTRATION_CODE",
   "RESEND_API_KEY",
   "RESEND_FROM",
@@ -24,6 +25,7 @@ if (
   process.env.HM_BROWSER_TEST === "1"
 ) {
   env.OTP_SECRET = crypto.randomUUID();
+  env.UTILITY_KEY = crypto.randomUUID();
   env.deliver = async (address, purpose, code) =>
     process.send({ address, purpose, code });
 } else if (

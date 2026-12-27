@@ -59,16 +59,16 @@ async function importTable(text,name){
   const volume=match?Number(match[3]):1;
   check(Number.isSafeInteger(volume)&&volume<=9999999,"分卷编号错误");
   const source=state;
-  const assigned=fillImportIds(source,[{kind,volume,lines}]);
+  const notes=[],assigned=fillImportIds(source,[{kind,volume,lines}],notes);
   const plan=tablePlan(source,kind,volume,lines,!!match);
   if(plan.changes.length)planImport(source.db,plan.changes,Date.now());
   const details=plan.diffs.map(x=>"<li>"+esc(x)+"</li>").join("");
   if(!plan.added&&!plan.changes.length){
-    return dialog("核对完成","<p>"+tableSpecs[kind][0]+" "+plan.equal+" 条与本机一致，未重复写入。</p>"+button("dataTools","返回数据与备份"));
+    return dialog("核对完成","<p>"+tableSpecs[kind][0]+" "+plan.equal+" 条与本机一致，未重复写入。</p>"+importNotes(notes)+button("dataTools","返回数据与备份"));
   }
   dialog("确认导入"+tableSpecs[kind][0],"物业 · "+esc(bookTitle(currentBook()))+
     "<p>新增 "+plan.created+" 条 · 相同 "+plan.equal+" 条 · 更新 "+plan.diffs.length+" 条 · 未关联 "+plan.added+" 条</p>"+
-    (assigned?"<p>自动分配 "+assigned+" 个五位 ID</p>":"")+
+    importNotes(notes)+(assigned?"<p>自动分配 "+assigned+" 个五位 ID</p>":"")+
     (legacy?"<p>旧表未提供起租日，沿用原合同日期。</p>":"")+
     (plan.created?"<p>将按编号新建房源、租客和在租合同并同步。新合同按月付，首次应收日为起租日，押金初值为 0，不生成任何收款流水。</p>":"")+
     (plan.added?"<p>未关联记录将单独同步，可查看和重新导出。不会补写缺失的合同信息或维修日期，不计入统计。</p>":"")+
@@ -818,6 +818,8 @@ async function act(a, id) {
       focusContract = id;
       page = 1;
       return render();
+    case "cloudUtilities": return chooseUtilities(id,true);
+    case "localUtilities": return chooseUtilities(id,false);
     case "house":
       return edit("houses", id);
     case "repair":
@@ -986,9 +988,20 @@ async function act(a, id) {
       f.type = "file";
       f.accept = ".xlsx,.csv,.json";
       const turn = epoch;
+      const form=modal.querySelector("form");
       f.onchange = async () => {
         try {
           if (f.files[0]) {
+            // Resolve public IDs against the signed-in ledger before preview.
+            if(navigator.onLine){
+              const limit=Date.now()+12000;
+              while(busy && turn===epoch && Date.now()<limit)await new Promise(r=>setTimeout(r,80));
+              if(turn!==epoch||!modal.open||!form.isConnected)return;
+              check(!busy&&!blocked,"请等待本次同步完成后再导入");
+              await requestFullSync();
+              if(turn!==epoch||!modal.open||!form.isConnected)return;
+              check(!blocked&&!fullRequested&&!state.queue.length&&state.csvVerified,"云端编号未核对，请同步后再导入");
+            }else check(state.csvVerified,"首次导入请先联网读取云端编号");
             if(/\.xlsx$/i.test(f.files[0].name)){
               const bytes=await f.files[0].arrayBuffer();
               if(turn===epoch)await importWorkbook(bytes);

@@ -76,7 +76,7 @@ function showError(e) {
 }
 function statusText() {
   const el=modal.querySelector("#syncInfo");
-  if(el && state) el.textContent=(warning || (busy?"后台同步中":state.verifyImport||(state.csvPending?.length&&!state.csvVerified)?"等待核对":(state.queue.length?"待上传 "+state.queue.length+" 条":state.last?"已同步":"等待同步")))+
+  if(el && state) el.textContent=(warning || (busy?"后台同步中":Object.keys(state.utilityDirty||{}).length?"水电煤待上传":state.verifyImport||(state.csvPending?.length&&!state.csvVerified)?"等待核对":(state.queue.length?"待上传 "+state.queue.length+" 条":state.last?"已同步":"等待同步")))+
     (state.last?" · "+new Date(state.last).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):"");
 }
 function authView(register = false) {
@@ -691,7 +691,7 @@ const utilityTypes = [
 ];
 function utilityPanel() {
   return `<section class="utilities" data-mode="full">
- <div class="row"><strong>水电煤 · 本机私密资料</strong>
+ <div class="row"><strong>水电煤 · 账号同步</strong>
  <select aria-label="水电煤展示方式"><option value="full">账号和密码</option><option value="accounts">仅账号</option><option value="closed">收起</option></select></div>
  ${utilityTypes
    .map(
@@ -754,6 +754,10 @@ async function editHouse(id) {
     house = id || uid(),
     canEdit = allowed("houses");
   const saved = state.utilities?.[house];
+  if(canEdit && state.utilityConflicts?.[house]){
+    return dialog("水电煤资料冲突",esc(r.name)+" · 两台设备的资料不同，请选择保留的版本。"+
+      button("cloudUtilities","使用云端版本",house)+button("localUtilities","保留本机并上传",house));
+  }
   let values = {},
     failed = false;
   if (saved && canEdit) {
@@ -794,6 +798,7 @@ async function editHouse(id) {
         panel = form.querySelector(".utilities");
       let local;
       if (panel) {
+        check(saved===state.utilities?.[house] && !state.utilityConflicts?.[house],"水电煤资料已更新，请重新打开房源");
         const data = { mode: panel.dataset.mode };
         let filled = false;
         for (const [key] of utilityTypes) {
@@ -805,7 +810,7 @@ async function editHouse(id) {
           if (account || password) filled = true;
         }
         try {
-          local =
+          local = JSON.stringify(values)===JSON.stringify(data) || (!saved&&!filled&&data.mode==="full") ? undefined :
             filled || data.mode !== "full"
               ? await utilityCipher(owner, house, data, true)
               : null;

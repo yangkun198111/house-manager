@@ -99,7 +99,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
         ? { Authorization: "Bearer " + session.access_token }
         : {}),
     },
-    body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2}:body),
+    body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2,vaultVersion:1}:body),
   });
   const data = await res.json();
   if (current !== epoch) throw new DOMException("已切换", "AbortError");
@@ -227,7 +227,18 @@ if (!native) {
   document.addEventListener("visibilitychange", () => checkWebAlarm());
 }
 let writes = Promise.resolve();
+function unsentHistory(s){
+  // Older clients marked the entire import unverified until the first read-back.
+  if(!s.csvOutbox)return s.csvVerified===false?s.csvPending||[]:[];
+  const pending=new Set(s.csvOutbox);
+  return (s.csvPending||[]).filter(r=>pending.has(tableKey(r.volume,r.cells[0])));
+}
 function save(next) {
+  if(next.csvVerified===false && next.csvPending && next.csvPending!==state.csvPending){
+    const previous=new Set((state.csvPending||[]).map(r=>tableKey(r.volume,r.cells[0])));
+    const added=next.csvPending.filter(r=>!previous.has(tableKey(r.volume,r.cells[0])));
+    next.csvOutbox=[...unsentHistory(state),...added].map(r=>tableKey(r.volume,r.cells[0]));
+  }
   const key = partition(scope),
     turn = epoch;
   const task = writes.then(async () => {
@@ -306,8 +317,8 @@ async function utilityKey(account, create) {
     };
   });
 }
-async function utilityCipher(owner, house, data, encrypt) {
-  const key = await utilityKey(owner.account_id, encrypt);
+async function utilityCipher(owner, house, data, encrypt, cloudKey) {
+  const key = cloudKey || await utilityKey(owner.account_id, encrypt);
   const iv = encrypt
     ? crypto.getRandomValues(new Uint8Array(12))
     : new Uint8Array(data.iv);
@@ -330,6 +341,76 @@ async function utilityCipher(owner, house, data, encrypt) {
     new Uint8Array(data.body),
   );
   return JSON.parse(new TextDecoder().decode(plain));
+}
+// Cloud ciphertext is account/workspace scoped. Re-seal with the device key for
+// offline use. Neither cloud keys nor plaintext enter the ledger or export.
+async function syncUtilities(turn) {
+  const source=state,owner=scope,url=owner.workspace_id+"/vault";
+  const res=await post(url,owner);
+  if(turn!==epoch)return;
+  const key=await crypto.subtle.importKey("raw",new Uint8Array(res.key),"AES-GCM",false,["encrypt","decrypt"]);
+  const remote=new Map(res.rows.map(row=>[row.house,row]));
+  const versions={...source.utilityVersions},dirty={...source.utilityDirty},utilities={...source.utilities};
+  const conflicts={};
+  let changed=false;
+  for(const h of live(source.db,"houses")){
+    if(turn!==epoch)return;
+    const id=h.uuid,r=remote.get(id),local=utilities[id],base=versions[id]||0;
+    const pending=dirty[id] || (local && !base);
+    if(!pending && (!r || r.revision===base))continue;
+    changed=true;
+    if(r && r.revision!==base){
+      const value=await utilityCipher(owner,id,r.sealed,false,key);
+      if(pending){
+        const mine=local?await utilityCipher(owner,id,local,false):null;
+        if(JSON.stringify(mine)!==JSON.stringify(value)){
+          conflicts[id]={revision:r.revision,value:value?await utilityCipher(owner,id,value,true):null};
+          continue;
+        }
+      }
+      if(value)utilities[id]=await utilityCipher(owner,id,value,true);
+      else delete utilities[id];
+      versions[id]=r.revision;
+    }else{
+      check(!base||r,"水电煤版本缺失");
+      const data=local?await utilityCipher(owner,id,local,false):null;
+      const sealed=await utilityCipher(owner,id,data,true,key);
+      if(turn!==epoch||state.utilities!==source.utilities)return;
+      const result=await post(url,{...owner,write:{house:id,base,sealed}});
+      versions[id]=result.revision;
+    }
+    delete dirty[id];
+  }
+  if(!changed && !Object.keys(source.utilityConflicts||{}).length)return;
+  await transact(async()=>{
+    if(state.utilities!==source.utilities||state.utilityDirty!==source.utilityDirty){
+      clearTimeout(timer);timer=setTimeout(sync,300);return;
+    }
+    await save({...state,utilities,utilityVersions:versions,utilityDirty:dirty,utilityConflicts:conflicts});
+    if(Object.keys(conflicts).length)warning="水电煤资料有冲突，请打开对应房源核对";
+  },turn);
+}
+async function chooseUtilities(id,useCloud){
+  const turn=epoch,expected=state.utilityConflicts?.[id];
+  check(expected,"请重新打开房源");
+  await transact(async()=>{
+    const conflicts={...state.utilityConflicts},versions={...state.utilityVersions},
+      dirty={...state.utilityDirty},utilities={...state.utilities};
+    check(conflicts[id]===expected && allows(currentBook(),"houses"),"资料已变化，请重新核对");
+    if(useCloud){
+      if(expected.value)utilities[id]=expected.value;
+      else delete utilities[id];
+      delete dirty[id];
+    }else dirty[id]=true;
+    versions[id]=expected.revision;
+    delete conflicts[id];
+    await save({...state,utilities,utilityVersions:versions,utilityDirty:dirty,utilityConflicts:conflicts});
+  },turn);
+  if(turn===epoch){
+    modal.close();
+    clearTimeout(timer);timer=setTimeout(sync,250);
+    await editHouse(id);
+  }
 }
 // Serialize only local transactions. No network request holds this lock.
 function transact(fn, turn = epoch) {
@@ -354,9 +435,10 @@ async function commitLocal(changes, localUtility) {
   check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
   changes = changes.map(([k, r]) => [k, clean(k, r)]);
   check(mayWrite(currentBook(), state.db, changes), "没有此项操作权限");
-  const utilities = { ...state.utilities };
+  const utilities = { ...state.utilities },utilityDirty={...state.utilityDirty};
   if (localUtility !== undefined) {
     const house = changes[0][1];
+    utilityDirty[house.uuid]=true;
     if (localUtility) utilities[house.uuid] = localUtility;
     else delete utilities[house.uuid];
     const previous = state.db.houses.find((r) => r.uuid === house.uuid);
@@ -364,7 +446,8 @@ async function commitLocal(changes, localUtility) {
       previous &&
       JSON.stringify(clean("houses", previous)) === JSON.stringify(house)
     ) {
-      await save({ ...state, utilities });
+      await save({ ...state, utilities, utilityDirty });
+      if(turn===epoch){clearTimeout(timer);timer=setTimeout(sync,250);}
       if (turn === epoch) modal.close();
       return;
     }
@@ -380,11 +463,11 @@ async function commitLocal(changes, localUtility) {
     base: operationBase(state.db, changes),
   };
   check(new Blob([JSON.stringify(wireOperation(op))]).size < 88000, "操作数据过大");
-  await save({ ...state, utilities, db, queue: [...state.queue, op] });
+  await save({ ...state, utilities, utilityDirty, db, queue: [...state.queue, op] });
   if (turn !== epoch) return;
   reminders();
   clearTimeout(timer);
-  timer = setTimeout(sync, 3000);
+  timer = setTimeout(sync, 350);
   modal.close();
   render();
 }
@@ -437,7 +520,7 @@ async function importLocal(changes,patch={}) {
   if (turn !== epoch) return;
   reminders();
   clearTimeout(timer);
-  timer = setTimeout(sync, 3000);
+  timer = setTimeout(sync, 350);
   showImported(changes);
   notify("本机已合并 "+plan.batches.flat().length+" 条 · 有效房源 "+live(state.db,"houses").length+" 套，等待云端核对");
 }
@@ -585,8 +668,8 @@ async function sync() {
       email,
       membership,
       books,
-      invitations,csv,csvCurrent,
-    } = await pullTables(url,full?0:state.cursor,turn,localHistory);
+      invitations,csv,csvCurrent,vaultVersion,
+    } = await pullTables(url,full?0:state.cursor,turn,unsentHistory(state));
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
@@ -656,7 +739,7 @@ async function sync() {
         denied: false,
         conflict: null,
         db: merged,depositV2:true,
-        ...(csvChanged?{csvIds:csv.ids,csvPending:csv.pending,csvVerified:true,csvRev:rev}:{}),
+        ...(csvChanged?{csvIds:csv.ids,csvPending:csv.pending,csvVerified:true,csvRev:rev,csvOutbox:[]}:{}),
         verifyImport:false,
         cursor: rev,
         last: now,
@@ -666,6 +749,20 @@ async function sync() {
       warning = "";
       reminders();
     },turn);
+    if(turn!==epoch || state.queue.length || blocked)return;
+    if(allows(currentBook(),"houses")){
+      if(vaultVersion===1){
+        try {await syncUtilities(turn);}
+        catch(err){
+          if(turn!==epoch)return;
+          if(err.status===401)throw err;
+          warning="水电煤尚未同步，已保留加密缓存";
+          clearTimeout(timer);timer=setTimeout(sync,15000);
+        }
+      }else if(Object.keys(state.utilityDirty||{}).length || Object.keys(state.utilities||{}).length){
+        warning="水电煤待云端支持";
+      }
+    }
   } catch (e) {
     if (turn !== epoch) return;
     if(full)fullRequested=true;
@@ -744,7 +841,7 @@ function refreshRentAtMidnight() {
   );
 }
 refreshRentAtMidnight();
-window.addEventListener("online", sync);
+window.addEventListener("online", requestFullSync);
 window.setInterval?.(()=>{
   if(!document.hidden && state && !busy && !blocked && !trashPending)sync();
 },60000);
@@ -757,7 +854,7 @@ window.addEventListener("storage", (e) => {
     location.reload();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) sync();
+  if (!document.hidden) requestFullSync();
 });
 if (!native && "serviceWorker" in navigator)
   navigator.serviceWorker

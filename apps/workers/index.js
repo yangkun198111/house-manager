@@ -453,13 +453,38 @@ async function route(request, env) {
       createdId,
     };
   }
-  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members|purge|trash)$/);
+  const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members|purge|trash|vault)$/);
   check(match);
   const w = match[1];
   const member =
     "SELECT role FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1";
   const me = await sql(member, w, u).first();
   permit(me);
+  if (match[2] === "vault") {
+    permit(b.account_id===u && b.workspace_id===w);
+    const rights=await sql("SELECT role,rights FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1",w,u).first();
+    requireThat(allows(rights,"houses"),403,"没有房源维护权限");
+    requireThat(env.UTILITY_KEY?.length>=32,503,"水电煤同步暂不可用");
+    // Never accept an account, house owner or key from an untrusted payload.
+    if(b.write){
+      const {house,base,sealed}=b.write;
+      check(typeof house==="string" && /^[a-f0-9-]{36}$/.test(house) && Number.isSafeInteger(base) && base>=0);
+      const valid=(a,min,max)=>Array.isArray(a)&&a.length>=min&&a.length<=max&&a.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
+      check(sealed && valid(sealed.iv,12,12) && valid(sealed.body,16,8192));
+      const value=JSON.stringify({iv:sealed.iv,body:sealed.body});
+      const permitted="EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=? AND status=1 AND role=? AND rights=?) AND EXISTS(SELECT 1 FROM houses WHERE workspace_id=? AND uuid=? AND is_deleted=0)";
+      const args=[w,u,rights.role,rights.rights,w,house];
+      const saved=await (base===0?
+        sql("INSERT INTO utility_vault(workspace_id,account_id,house_id,revision,sealed) SELECT ?,?,?,1,? WHERE "+permitted+" ON CONFLICT DO NOTHING RETURNING revision",w,u,house,value,...args):
+        sql("UPDATE utility_vault SET sealed=?,revision=revision+1 WHERE workspace_id=? AND account_id=? AND house_id=? AND revision=? AND "+permitted+" RETURNING revision",value,w,u,house,base,...args)).first();
+      requireThat(saved,409,"水电煤资料已变更，请重新同步");
+      return {revision:saved.revision};
+    }
+    const master=await crypto.subtle.importKey("raw",bytes(env.UTILITY_KEY),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    const key=await crypto.subtle.sign("HMAC",master,bytes("hm-utilities-v1/"+w+"/"+u));
+    const rows=await sql("SELECT house_id,revision,sealed FROM utility_vault WHERE workspace_id=? AND account_id=? AND EXISTS("+member+")",w,u,w,u).all();
+    return {key:Array.from(new Uint8Array(key)),rows:rows.results.map(r=>({house:r.house_id,revision:r.revision,sealed:JSON.parse(r.sealed)}))};
+  }
   if (match[2] === "purge" || match[2] === "trash") {
     const kind = String(b.kind || ""), key = String(b.uuid || "");
     requireThat(types.includes(kind) && /^[a-f0-9-]{36}$/.test(key), 400, "删除目标无效");
@@ -678,6 +703,7 @@ async function route(request, env) {
       }
     }
     return {
+      ...(env.UTILITY_KEY && b.vaultVersion===1 ? {vaultVersion:1} : {}),
       ...(csvRead ? (b.csvRev===rev ? {csvCurrent:true} : {csv:{ids,pending}}) : {}),
       rev,
       reset,
@@ -783,7 +809,7 @@ async function route(request, env) {
  // email address, IP, token or provider error text.
 function routeCategory(request) {
   const path = new URL(request.url).pathname;
-  if (/^\/api\/[a-f0-9-]{36}\/(sync|members|purge|trash)$/.test(path)) return path.split("/").at(-1);
+  if (/^\/api\/[a-f0-9-]{36}\/(sync|members|purge|trash|vault)$/.test(path)) return path.split("/").at(-1);
   const name=path.slice(5);
   return path.startsWith("/api/") && ["health","login","register","refresh","logout","send-code","reset-password-code","reset-password","migrate-email","migrate-email-code","profile","books","invitations","forget-device"].includes(name) ? name : "other";
 }

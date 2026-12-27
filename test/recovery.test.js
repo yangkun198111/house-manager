@@ -23,9 +23,9 @@ test("隔离数据库备份和恢复演练，完整保留账本及认证数据�
   const scope={account_id:session.account_id,workspace_id:session.books[0].id};
   const house={uuid:crypto.randomUUID(),name:"备份测试房源",address:"",area:"",base_rent_cents:10000,deposit_cents:5000,meter_info:"",remark:""};
   await call(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now(),op:{...scope,op_id:crypto.randomUUID(),changes:[["houses",house]]}},session.access_token);
-  assert.equal((await recoveryCopy(paths[0],paths[1])).version,8);
+  assert.equal((await recoveryCopy(paths[0],paths[1])).version,9);
   await assert.rejects(recoveryCopy(paths[1],paths[0]),/全新/);
-  assert.equal((await recoveryCopy(paths[1],paths[2])).version,8);
+  assert.equal((await recoveryCopy(paths[1],paths[2])).version,9);
   const recovered=database(paths[2]);
   try{
    const data=await call(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now()},session.access_token,{...env,DB:recovered});
@@ -36,7 +36,7 @@ test("隔离数据库备份和恢复演练，完整保留账本及认证数据�
  }finally{rmSync(folder,{recursive:true,force:true});}
 });
 
-test("旧版 005 数据库原地升级至 008 保留原有账本，不自动生成押金记录",async()=>{
+test("旧版 005 数据库原地升级至 009 保留原有账本，不自动生成押金记录",async()=>{
   const folder=mkdtempSync(join(tmpdir(),"hm-upgrade-"));
   const file=join(folder,"legacy.db");
   try {
@@ -57,7 +57,7 @@ test("旧版 005 数据库原地升级至 008 保留原有账本，不自动生�
       const result=await post(scope.workspace_id+"/sync",{...scope,clock:Date.now(),cursor:0},before.access_token);
       assert.equal(result.books[0].id,scope.workspace_id);
       assert.deepEqual(result.db.deposit_records,[]);
-      assert.equal(upgraded.db.prepare("PRAGMA user_version").get().user_version,8);
+      assert.equal(upgraded.db.prepare("PRAGMA user_version").get().user_version,9);
     }finally{upgraded.db.close();}
   }finally{rmSync(folder,{recursive:true,force:true});}
 });
