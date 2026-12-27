@@ -37,9 +37,27 @@ const normalPost=post;
 post=async()=>{throw new TypeError("offline")};
 await commit([house(84)]);await sync();assert.equal(saved.queue.length,1);
 post=normalPost;state=structuredClone(saved);await sync();assert.equal(cloud.houses.length,84);
+// A second device has already applied the same edit, plus another room
+// with the same name. Only the matching UUID and content are coalesced.
+const same=house(105),other=house(105),localOnly=house(106);
+await commit([same]);await commit([localOnly]);
+cloud=apply(cloud,[same,other],Date.now());rev++;
+let retries=0;
+post=async(u,b)=>{
+ if(b.op&&b.cursor!==rev){retries++;throw Object.assign(Error("stale"),{status:409})}
+ return normalPost(u,b);
+};
+await requestFullSync();
+assert.equal(retries,1);assert(!blocked);assert.equal(state.queue.length,0);
+assert.equal(state.db.houses.filter(r=>r.name==="房源105").length,2);
+assert.equal(cloud.houses.filter(r=>r.uuid===localOnly[1].uuid).length,1);
+assert.equal(cloud.houses.find(r=>r.uuid===same[1].uuid).version,1);
+assert.throws(()=>pendingAfterSnapshot(cloud,[{...scope,account_id:uid(),changes:[same]}]));
+await requestFullSync();assert.equal(state.db.houses.length,87);
+console.log("PASS same UUID + contents coalesced, distinct same-name rooms kept, offline addition merged");
 await commitImport([house(85)]);
 post=async(u,b)=>b.op?{rev:++rev}:normalPost(u,b);
-await sync();assert(blocked);assert.equal(saved.db.houses.length,85);assert(saved.conflict);
+await sync();assert(blocked);assert.equal(saved.db.houses.length,88);assert(saved.conflict);
 console.log("PASS offline retry + protects import on missing server data");
 console.log("PASS delayed pull/import, delayed upload/parallel edits, durable reload, deduplication, ledger comparison, deposits");
 process.exit(0)

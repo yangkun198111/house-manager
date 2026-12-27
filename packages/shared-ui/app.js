@@ -77,8 +77,8 @@ function showError(e) {
 }
 function statusText() {
   const el=modal.querySelector("#syncInfo");
-  if(el && state) el.textContent=(warning || (busy?"后台同步中":state.verifyImport||(state.csvPending?.length&&!state.csvVerified)?"等待核对":"待上传 "+state.queue.length+" 条"))+
-    " · 上次成功 "+(state.last?new Date(state.last).toLocaleString():"暂无");
+  if(el && state) el.textContent=(warning || (busy?"后台同步中":state.verifyImport||(state.csvPending?.length&&!state.csvVerified)?"等待核对":(state.queue.length?"待上传 "+state.queue.length+" 条":state.last?"已同步":"等待同步")))+
+    (state.last?" · "+new Date(state.last).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):"");
 }
 function authView(register = false) {
   const migrate = !register && location.hash === "#migrate-email";
@@ -215,7 +215,9 @@ function home() {
   const counts=[hs.length,cs.length,hs.length-cs.length];
   const filters=["","已租","空置"].map((key,i)=>
     `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
-  return `<section class="overview">
+  const picker=session.books?.length>1?button("books",esc(bookTitle(currentBook()))+" · 切换物业","","homeBooks"):"";
+  if(firstLoad && !hs.length && !state.last)return picker+blank(warning||"正在加载云端房源…");
+  return picker+`<section class="overview">
     <div class="balance"><div class="balanceHead"><span>在租月租金</span>${button("reports","数据统计","","reportLink")}</div>
       ${city()}<strong>¥ ${yuan(sum(cs,"rent_cents"))}</strong></div>
     <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>
@@ -353,8 +355,8 @@ function rents() {
     group(
       focusContract ? "合同详情" : "租赁合同",
       focusContract
-        ? '<div class="leaseTools">'+button("depositManager","打开押金管理")+button("focus", "全部合同")+'</div>'
-        : '<div class="leaseTools">'+button("depositManager","打开押金管理")+primary("contract", "＋ 新签合同")+'</div>',
+        ? '<div class="leaseTools">'+button("focus", "全部合同")+'</div>'
+        : '<div class="leaseTools">'+primary("contract", "＋ 新签合同")+'</div>',
     ) +
 
     (cs.map((c) =>
@@ -581,40 +583,13 @@ function editAlarm() {
     choice.onchange();
   }
 }
-function csvOverview(db) {
-  const n=coreCounts(db);
-  return "当前租客 "+n.current+" 条 · 退租租客 "+n.closed+" 条 · 历史维修 "+n.repairs+" 条"+
-    (n.unlinked?"<br>"+n.unlinked+" 份租客档案无关联合同，未列入 Excel。请在本机明细核对，使用 JSON 完整备份。":"");
-}
 function dataTools() {
-  dialog(
-    "数据与备份",
-    (state.csvPending?.length?row("表格未关联记录",(state.csvVerified?"云端已核对 · ":"等待云端核对 · ")+state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
-    row("本机明细","含未关联合同的租客",button("localRecords","查看明细"))+
-    row("本机与云端",esc(bookTitle(currentBook()))+" · 本机房源 "+live(state.db,"houses").length+" 套",button("compare","核对数据"))+
-    row(
-      "数据同步",
-      '<span id="syncInfo"></span>',
-      button("sync", "立即同步"),
-    ) +
-      (allowed("export")
-        ? row(
-            "数据导出",
-            csvOverview(state.db)+"<br>一个 Excel 文件含在租、退租、维修三表。含押金流水的完整备份请用 JSON。",
-            button("json", "JSON") + button("xlsx", "Excel"),
-          )
-        : "") +
-      (allowed("import")
-        ? row(
-            "导入与备份",
-            "每 7 天覆盖 · " +
-              (state.backup
-                ? new Date(state.backup).toLocaleDateString()
-                : "未备份"),
-            button("import", "导入") + button("restoreBackup", "读取备份"),
-          )
-        : ""),
-  );
+  dialog("数据与备份",
+    row("云数据同步",'<span id="syncInfo" aria-live="polite"></span>',button("sync","立即同步"))+
+    (allowed("export")?'<article class="row"><b>数据导出</b><div class="exportButtons">'+
+      button("xlsx","Excel")+button("json","JSON")+'</div></article>':"")+
+    (state.csvPending?.length?row("未关联记录",state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
+    (allowed("import")?row("备份恢复",state.backup?new Date(state.backup).toLocaleDateString("zh-CN"):"",button("recovery","选择备份")):""));
 }
 function input(name, label, value = "", type = "text", required = true) {
   const optional = !required || label.includes("（选填）");

@@ -1978,3 +1978,6 @@ body .appPage nav {grid-template-columns:repeat(5,minmax(0,1fr))}
 .bondActions {grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0}
 body dialog .bondActions button {width:100%;margin:0;min-height:44px;padding-inline:4px}
 .depositPage article.row {margin-bottom:8px}
+body .homePage .homeBooks {max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-bottom:10px}
+body #modal .exportButtons {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+body #modal .exportButtons button {margin:0;min-width:65px;width:100%}

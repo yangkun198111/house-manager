@@ -1,5 +1,6 @@
 const native = window.HouseBridge || window.webkit?.messageHandlers?.house;
 let transactions = Promise.resolve(), trashPending = false;
+let firstLoad=false, fullRequested=false;
 let session = null,
   state,
   scope,
@@ -127,6 +128,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
 }
 async function switchTo(next, book) {
   const turn = ++epoch;
+  firstLoad=fullRequested=false;
   main.inert = true;
   modal.close();
   controller?.abort();
@@ -144,22 +146,29 @@ async function switchTo(next, book) {
   controller = new AbortController();
   if (next) {
     session = next;
-    session.current = book || next.current || next.books[0].id;
+    const lastKey="lastBook_"+next.account_id;
+    const preferred=book||next.current||await storage.get(lastKey);
+    if(turn!==epoch)return;
+    session.current=next.books.some(b=>b.id===preferred)?preferred:next.books[0].id;
     check(next.books.some((b) => b.id === session.current));
     scope = { account_id: next.account_id, workspace_id: session.current };
     const saved = await storage.get(partition(scope));
     if (turn !== epoch) return;
+    firstLoad=!saved;
     state = saved || { db: empty(), queue: [], cursor: 0 };
     if(state.conflict){blocked=true;warning=state.conflict.reason;}
     if (!state.db.deposit_records) state.db.deposit_records=[];
+    await storage.set(lastKey,session.current);
+    if(turn!==epoch)return;
     await storage.set("session", session);
   } else await storage.remove("session");
+  if(turn!==epoch)return;
   main.inert = false;
   page = 0;
   render();
   if (next) {
     reminders();
-    sync();
+    requestFullSync();
   }
 }
 function alarmSettings() {
@@ -403,7 +412,7 @@ function showImported(changes) {
   modal.close();
   render();
   window.scrollTo(0,0);
-  if(!changes.some(([k,r])=>k==="houses"&&!r.is_deleted)) act("localRecords");
+
 }
 async function importLocal(changes,patch={}) {
   const turn = epoch;
@@ -452,7 +461,7 @@ function ledgerDiff(local,cloud) {
 // A lost response is safe: reread the registry before resending any history.
 async function pullTables(url,cursor,turn,local) {
   // Do not transfer the full index on idle refreshes.
-  const known=state.csvVerified ? state.csvRev : -1;
+  const known=cursor>0 && state.csvVerified ? state.csvRev : -1;
   const read=()=>post(url,{...scope,cursor,clock:Date.now(),csvVersion:1,csvRev:known});
   let remote=await read();
   if(turn!==epoch||!local?.length||remote.csvCurrent)return remote;
@@ -489,10 +498,30 @@ async function pullTables(url,cursor,turn,local) {
   check(remote.csv&&!missing().length,"CSV 历史云端回读不一致");
   return remote;
 }
+function requestFullSync(){
+  fullRequested=true;
+  return sync();
+}
+// Only coalesce an already committed operation when every scoped UUID
+// and every business field match. Identical names or amounts are insufficient.
+function pendingAfterSnapshot(remote,queue){
+  const index=Object.fromEntries(types.map(k=>[k,new Map(remote[k].map(r=>[r.uuid,r]))]));
+  let i=0;
+  for(const op of queue){
+    assertScope(scope,op);
+    if(!op.changes.every(([k,r])=>{
+      const row=index[k].get(r.uuid);
+      return row && JSON.stringify(clean(k,row))===JSON.stringify(clean(k,r));
+    }))break;
+    i++;
+  }
+  return queue.slice(i);
+}
 async function sync() {
   if (!session || !state || busy || (blocked && !state?.denied)) return;
   const turn = epoch;
-  const initialHistory=state.csvPending;
+  const initialHistory=state.csvPending, loading=firstLoad;
+  let full=false;
   const initialDb=state.db, initialSession=JSON.stringify(session), initialBlock=blocked;
   busy = true;
   statusText();
@@ -522,12 +551,13 @@ async function sync() {
         await updateMembership(remote.membership);
         if (turn !== epoch) return;
         await transact(async()=>{
-          const merged=rebaseOperations(remote.db,state.queue,remote.membership,Date.now());
+          const queue=pendingAfterSnapshot(remote.db,state.queue);
+          const merged=rebaseOperations(remote.db,queue,remote.membership,Date.now());
           if(!merged.ok) {
             await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev}});
             throw Object.assign(Error(merged.reason),{status:409});
           }
-          await save({...state,db:merged.db,cursor:remote.rev,conflict:null});
+          await save({...state,db:merged.db,queue,cursor:remote.rev,conflict:null});
         },turn);
         if(turn!==epoch)return;
         rebases++;
@@ -541,6 +571,8 @@ async function sync() {
       if (turn !== epoch) return;
     }
     const verify = !!state.verifyImport, localHistory=state.csvPending;
+    full=fullRequested || verify || !state.depositV2;
+    fullRequested=false;
     const previousInvites = session.invitations,
       before = session.username,
       previousBooks = session.books;
@@ -554,7 +586,7 @@ async function sync() {
       membership,
       books,
       invitations,csv,csvCurrent,
-    } = await pullTables(url,verify||!state.depositV2?0:state.cursor,turn,localHistory);
+    } = await pullTables(url,full?0:state.cursor,turn,localHistory);
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
@@ -592,6 +624,7 @@ async function sync() {
     await transact(async () => {
       // An edit made while the pull was in flight wins over this stale response.
       if (state.queue.length || state.csvPending!==localHistory) {
+        if(full)fullRequested=true;
         clearTimeout(timer);
         timer=setTimeout(sync,250);
         return;
@@ -645,6 +678,7 @@ async function sync() {
     },turn);
   } catch (e) {
     if (turn !== epoch) return;
+    if(full)fullRequested=true;
     if (e.status === 403 && e.code === "WRITE_DENIED") {
       warning = e.message;
       blocked = true;
@@ -686,7 +720,11 @@ async function sync() {
   } finally {
     if (turn === epoch) {
       busy = false;
-      const changed = initialBlock!==blocked || initialSession!==JSON.stringify(session) ||
+      if(state?.last)firstLoad=false;
+      if(fullRequested&&!blocked&&!warning&&!trashPending){
+        clearTimeout(timer);timer=setTimeout(sync,250);
+      }
+      const changed = loading || initialBlock!==blocked || initialSession!==JSON.stringify(session) ||
         (state && (initialHistory!==state.csvPending||!sameRecords(initialDb,state.db)));
       if (changed && !modal.open && !document.querySelector("#search:focus")) render();
       else if(changed && document.querySelector("#search:focus")) {
