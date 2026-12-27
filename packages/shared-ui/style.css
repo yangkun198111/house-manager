@@ -2040,3 +2040,34 @@ body .appPage nav.islandNav button {
 }
 .islandLabel {display:grid;justify-items:center;gap:1px;font:600 12px/15px system-ui,sans-serif;pointer-events:none}
 body .appPage .islandNav .islandLabel svg {width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+
+/* Compact phone layout */
+body {--control-font:600 15px/1.3 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+body .appPage header h1 {font-size:21px}
+body :is(.appPage,#modal) h2 {font-size:17px;display:flex;align-items:center}
+body :is(.appPage,#modal) article.row b,body .unitName b {font-size:16px}
+body #modal button[data-a=dismiss] {background:#f5f4f1!important;color:#332f2b!important}
+body #modal button.danger,body #modal.destructive footer .primary {background:#fff0ed!important;color:#b42f22!important}
+body .appPage .headerTools button.privacy,body #modal button.privacy {background:transparent!important;display:inline-grid;place-items:center;padding:0;width:44px;margin:0}
+.balanceValue {display:flex;justify-content:space-between;align-items:center;gap:6px}
+body .balanceValue button.reportLink {margin:0;white-space:nowrap;padding:0 6px;background:#fff6dbea!important;flex:none}
+body #modal #dialogBody .fieldTitle,body #modal .utilities b {font-size:14px;font-weight:700;color:#302a24;line-height:20px}
+body #modal #dialogBody :is(input:not([type=checkbox],[type=radio]),select) {font:400 16px/1.35 system-ui,sans-serif!important;padding:7px 8px;min-height:40px;height:auto;min-width:0}
+body #modal.houseDialog .houseGrid {display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,22%) minmax(82px,28%);gap:9px 7px}
+body #modal.houseDialog .houseGrid>* {min-width:0}
+body #modal.houseDialog .houseContact {grid-column:1/-1;display:grid;gap:8px;grid-template-columns:85px minmax(0,1fr)}
+body #modal.houseDialog #dialogBody .field-remark {display:grid;grid-column:1/-1;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:6px}
+body #modal.houseDialog #dialogBody .utilities {padding:6px 0 0;background:transparent;border:none;border-top:1px solid #eee;border-radius:0;margin:12px 0 0}
+body #modal.houseDialog #dialogBody .utilities .utilityLine {display:grid;grid-template-columns:34px minmax(0,1fr) 44px;gap:6px;align-items:center;margin:6px 0}
+body #modal.houseDialog #dialogBody .utilities .utilityLine b {padding:0;align-self:center}
+body #modal.houseDialog #dialogBody .utilities .secretBox {grid-column:2/-1;grid-template-columns:minmax(0,1fr) 44px;gap:6px}
+body #modal.houseDialog #dialogBody .utilities .secretBox[hidden] {display:none}
+body #modal.houseDialog #dialogBody .utilities button {padding:0;width:44px;margin:0;display:grid;place-items:center;background:var(--soft)!important;font-size:20px!important}
+body #modal.houseDialog #dialogBody .utilities button[aria-expanded=true] {background:#f4f3ee!important}
+body #modal.houseDialog footer {display:flex;gap:8px}
+body #modal.houseDialog footer button {flex:1;min-width:0;width:auto;margin:0}
+body #modal.concealed :is(form,footer) {display:none!important}
+body #modal.concealed:after {content:"房源信息已隐藏";display:block;padding:24px;text-align:center}
+body #modal.houseDialog #dialogBody .utilities .utilityLine input {min-height:44px}
+body #modal.houseDialog #dialogBody .houseGrid input[type=number] {appearance:textfield;padding-inline:5px}
+body #modal.houseDialog #dialogBody .houseGrid input::-webkit-inner-spin-button {appearance:none;margin:0}

@@ -520,13 +520,13 @@ function depositHeader(d){
       '<span>'+label+'<strong>¥ '+yuan(n)+'</strong></span>').join("")+'</div></section>';
 }
 function deposits(){
-  const db=state.db,today=localDay();
+  const db=visibleLedger(),today=localDay();
   const list=live(db,"contracts").map(c=>({c,d:depositSummary(db,c.uuid,today)}));
   const section=(title,rows)=>!rows.length?"":group(title+" · "+rows.length)+rows.map(({c,d})=>
     row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
       esc(c.start_date)+" 起 · 约定 ¥ "+yuan(c.deposit_cents)+"<br>实收 ¥ "+yuan(d.received)+" · 余额 ¥ "+yuan(d.balance),
       button("depositDetail","管理",c.uuid))).join("");
-  return depositHeader(depositSummary(db,null,today))+
+  return (db===state.db?"":blank("仅统计可见房源"))+depositHeader(depositSummary(db,null,today))+
     section("在租",list.filter(x=>x.c.status==="active"))+
     section("退租待结清",list.filter(x=>x.c.status==="closed"&&x.d.balance))+
     section("历史租约",list.filter(x=>x.c.status==="closed"&&!x.d.balance))+
@@ -567,7 +567,7 @@ function conflictSummary() {
   const data=state.conflict;
   if(!data)return "";
   const labels={houses:"房源",tenants:"租客",contracts:"合同",rent_records:"租金流水",repairs:"维修",deposit_records:"押金流水"};
-  const fieldLabels={name:"名称",address:"地址",area:"面积",meter_info:"表号/读数",remark:"备注",
+  const fieldLabels={room_no:"房号",management_phone:"管理处电话",name:"名称",address:"地址",area:"面积",meter_info:"表号/读数",remark:"备注",
     item:"项目",phone:"电话",id_card:"证件",status:"状态",is_deleted:"删除标记",
     base_rent_cents:"基础月租",rent_cents:"月租",deposit_cents:"押金",cost_cents:"费用",
     amount_cents:"金额",start_date:"开始日期",end_date:"结束日期",next_due_date:"下次交租日",
@@ -590,7 +590,7 @@ function trashName(k,r) {
     const label=k==="rent_records"?"租金":depositLabels[r.kind];
     return esc(label+" ¥ "+yuan(r.amount_cents)+" · "+r.paid_at)+(c?" · "+nameOf("houses",c.house_id):"");
   }
-  return esc(r.name||r.item||recordLabels[k]);
+  return esc(k==="houses"?houseLabel(r):r.name||r.item||recordLabels[k]);
 }
 function trashCounts(rows) {
   return types.map(k=>[recordLabels[k],rows.filter(([t])=>t===k).length])
@@ -711,7 +711,7 @@ function houseBack() {
     if (submit?.disabled && !submit.dataset.blocked) return true;
     if (submit && modal.querySelector("form")?.dataset.edited &&
         !window.confirm("有未保存的修改，确定放弃并返回？")) return true;
-    const cancel = modal.querySelector("footer [data-a]");
+    const cancel = modal.classList.contains("houseDialog") ? null : modal.querySelector("footer [data-a]");
     if (cancel) cancel.click();
     else modal.close();
     return true;
@@ -775,6 +775,20 @@ async function act(a, id) {
   if (!session) return;
   const db = state.db;
   switch (a) {
+    case "privacy": {
+      const key=privacyKey(id);
+      if(localStorage.getItem(key)==="1")localStorage.removeItem(key);
+      else localStorage.setItem(key,"1");
+      query="";
+      if(id&&modal.open&&modal.querySelector(".houseGrid")){
+        modal.classList.toggle("concealed",masked(id));
+        modal.querySelector(".privacy").outerHTML=privacyButton(id);
+      }else if(modal.open){
+        modal.close();
+        if(id)await editHouse(id);
+      }
+      return render();
+    }
     case "tab":
       window.scrollTo(0,0);
       const changed = page!==+id;

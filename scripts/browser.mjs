@@ -156,9 +156,9 @@ try {
   await click("＋ 新增房源");
   await fill("name", "测试房源");
   await fill("base", "3200.12");
-  await fill("meter_info", "12345 度");
-  const utilities = p.getByLabel("水电煤展示方式"),
-    secret = "testUtility-" + crypto.randomUUID(),
+  await fill("room_no","0012");
+  await fill("management_phone","0755-00000000");
+  const secret = "testUtility-" + crypto.randomUUID(),
     accountNo = "utility-" + Date.now();
   const leaks = [];
   p.on("request", (r) => {
@@ -169,16 +169,16 @@ try {
   const houseDialog = p.locator("dialog.houseDialog");
   for (const label of ["水费", "电费", "燃气"]) {
     await p.getByLabel(label + "账号").fill(accountNo + label);
+    await click("展开"+label+"密码");
     await p.getByLabel(label + "密码", { exact: true }).fill(secret + label);
   }
   await click("显示水费密码");
   assert.equal(await p.locator("#waterSecret").getAttribute("type"), "text");
   assert.equal(await p.locator("#gasSecret").getAttribute("type"), "password");
-  await utilities.selectOption("accounts");
+  await click("收起水费密码");
   assert.ok(await p.locator("#waterSecret").isHidden());
-  await utilities.selectOption("closed");
-  assert.ok(await p.locator("#waterAccount").isHidden());
-  await utilities.selectOption("full");
+  assert.ok(await p.locator("#waterAccount").isVisible());
+  await click("展开水费密码");
   assert.equal(
     await p.locator("#waterSecret").getAttribute("type"),
     "password",
@@ -195,7 +195,7 @@ try {
     assert.ok(await houseDialog.evaluate((d) => d.getBoundingClientRect().height <= innerHeight), "房源弹窗应保持在屏幕内");
   }
   await p.setViewportSize({ width: 390, height: 844 });
-  await utilities.selectOption("accounts");
+  await click("收起水费密码");
   await click("保存");
   await houseDialog.waitFor({ state: "hidden" });
   const stored = await p.evaluate(() => JSON.stringify(localStorage));
@@ -406,10 +406,10 @@ try {
   assert.match(await dueList.first().innerText(), /到期/);
   await click("关闭");
   await p.locator("#houses .unitLink").first().click();
-  await utilities.waitFor();
-  assert.equal(await utilities.inputValue(), "accounts");
-  assert.equal(await p.locator("[name=meter_info]").inputValue(), "12345 度");
-  await utilities.selectOption("full");
+  await p.locator("#waterAccount").waitFor();
+  assert.equal(await p.locator("[name=room_no]").inputValue(),"0012");
+  assert.equal(await p.locator("[name=management_phone]").inputValue(),"0755-00000000");
+  assert.ok(await p.locator("#waterSecret").isHidden());
   for (const label of ["水费", "电费", "燃气"]) {
     assert.equal(
       await p.getByLabel(label + "账号").inputValue(),

@@ -56,7 +56,20 @@ function button(a, label, id = "", cls = "") {
 }
 const primary = (a, label, id) => button(a, label, id, "primary");
 const blank = (t) => `<div class="blank">${t}</div>`;
-const nameOf = (k, id) => esc(state.db[k].find((r) => r.uuid === id)?.name);
+function privacyKey(id=""){return "hide:"+scope?.account_id+":"+scope?.workspace_id+":"+id}
+function masked(id=""){
+  try{return localStorage.getItem(privacyKey())==="1" || (!!id&&localStorage.getItem(privacyKey(id))==="1")}catch{return false}
+}
+function eyeGlyph(hidden){
+  return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>'+(hidden?'<path d="M3 3L21 21"/>':'')+'</svg>';
+}
+function privacyButton(id=""){
+  return '<button type="button" class="privacy" data-a="privacy" data-id="'+esc(id)+'" aria-label="'+(masked(id)?"显示":"隐藏")+'房源信息">'+eyeGlyph(masked(id))+'</button>';
+}
+const nameOf = (k, id) => {
+  const r=state.db[k].find(x=>x.uuid===id);
+  return masked(id)?"••••":esc(k==="houses"&&r?houseLabel(r):r?.name);
+};
 const group = (title, action = "") =>
   `<div class="row"><h2>${title}</h2>${action}</div>`;
 const row = (title, detail, action = "") =>
@@ -165,7 +178,7 @@ function render() {
 
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
- ${[home, rents, repairs, deposits, settings][page]()}
+ ${masked()&&page>0&&page<4?blank("房源信息已隐藏"):[home, rents, repairs, deposits, settings][page]()}
  <nav aria-label="主导航" class="islandNav">
    <div class="islandTrack" aria-hidden="true"><span class="islandOrb"></span></div>
    ${labels.map((l,i)=>button("tab", '<span class="islandLabel">'+icon(i)+l+'</span>', i, page===i?"selected":"")).join("")}
@@ -258,6 +271,7 @@ function home() {
     cs = active(db),
     hs = live(db, "houses"),
     today = localDay();
+  const privateHome=masked()||hs.some(h=>masked(h.uuid));
   const alerts = dueGroups(cs, today);
   const counts=[hs.length,cs.length,hs.length-cs.length];
   const filters=["","已租","空置"].map((key,i)=>
@@ -266,10 +280,10 @@ function home() {
   if(firstLoad && !hs.length && !state.last)return picker+headerBar(true)+blank(warning||"正在加载房源…");
   return picker+`<section class="overview">
     <div class="balance">${headerBar(true)}
-      ${city()}<strong>¥ ${yuan(sum(cs,"rent_cents"))}<small> / 月</small></strong></div>
+      ${city()}<div class="balanceValue"><strong>¥ ${privateHome?"••••":yuan(sum(cs,"rent_cents"))}<small> / 月</small></strong>${privateHome?"":button("reports","数据统计","","reportLink")}</div></div>
     <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>
     </section>
-    ${alerts.length ? button("due",dueSummary(alerts,today),"",alerts.some(g=>g.items.some(c=>c[g.field]<today))?"alert dueLink overdue":"alert dueLink") : ""}
+    ${alerts.length && !privateHome ? button("due",dueSummary(alerts,today),"",alerts.some(g=>g.items.some(c=>c[g.field]<today))?"alert dueLink overdue":"alert dueLink") : ""}
     <div class="propertySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" aria-label="搜索房源、地址或租客" placeholder="搜索房源或租客" value="${esc(query)}">${primary("house","＋ 新增房源")}</div>
     <div class="houseCards"><div class="occupancy" role="group" aria-label="房源筛选">${filters}</div><div id="houses">${houseList()}</div></div>`;
 }
@@ -324,8 +338,8 @@ function reportDialog() {
         (vacant
           .map((h) =>
             row(
-              esc(h.name),
-              esc(h.address || "地址未填"),
+              esc(houseLabel(h)),
+              esc(h.management_phone||""),
               button("house", "详情", h.uuid),
             ),
           )
@@ -376,21 +390,32 @@ function houseList() {
           status = c ? "已租" : "空置";
         if (
           (filter && filter !== status) ||
-          ![h.name,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
+          (term&&masked(h.uuid)) || ![h.name,h.room_no,h.management_phone,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
         )
           return "";
-        const tenant=c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
-        const amount=yuan(c?.rent_cents ?? h.base_rent_cents);
+        const tenant=masked(h.uuid)?"••••":c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
+        const amount=masked(h.uuid)?"••••":yuan(c?.rent_cents ?? h.base_rent_cents);
         return `<article class="unitRow"><button type="button" data-a="house" data-id="${esc(h.uuid)}" class="unitLink">
-          <span class="unitName"><b>${esc(h.name)}</b><small>${status} · ${esc(tenant)}</small></span>
+          <span class="unitName"><b>${masked(h.uuid)?"••••":esc(houseLabel(h))}</b><small>${status} · ${esc(tenant)}</small></span>
           <span class="unitPrice">¥ ${amount}<small>/月</small></span><span class="chevron" aria-hidden="true"></span>
         </button></article>`;
       })
       .join("") || blank(query||filter?"暂无匹配房源":"暂无房源")
   );
 }
+// A view-only projection. Never use it for exports, validation or writes.
+function visibleLedger(){
+  const db=state.db;
+  const hidden=new Set(live(db,"houses").filter(h=>masked(h.uuid)).map(h=>h.uuid));
+  if(!hidden.size)return db;
+  const contracts=db.contracts.filter(c=>!hidden.has(c.house_id));
+  const visible=new Set(contracts.map(c=>c.uuid));
+  return {...db,contracts,repairs:db.repairs.filter(r=>!hidden.has(r.house_id)),
+    rent_records:db.rent_records.filter(r=>visible.has(r.contract_id)),
+    deposit_records:db.deposit_records.filter(r=>visible.has(r.contract_id))};
+}
 function rents() {
-  const db = state.db;
+  const db = visibleLedger();
   const cs = live(db, "contracts").filter(
     (c) => c.status === "active" && (!focusContract || c.uuid === focusContract),
   );
@@ -452,7 +477,8 @@ function rents() {
   );
 }
 function repairs() {
-  const list = live(state.db, "repairs")
+  const db=visibleLedger();
+  const list = live(db, "repairs")
     .filter((r) => !repairHouse || r.house_id === repairHouse)
     .sort((a, b) => b.repair_date.localeCompare(a.repair_date));
   const months = Array.from({ length: 6 }, (_, i) => {
@@ -467,7 +493,7 @@ function repairs() {
     ),
   );
   return (
-    select(
+    (db===state.db?"":blank("仅统计可见房源"))+select(
       "repairHouse",
       "",
       [["", "全部房源"], ...houseOptions()],
@@ -632,7 +658,7 @@ function dataTools() {
 }
 function input(name, label, value = "", type = "text", required = true) {
   const cleanLabel = label.replace("（选填）", "");
-  const placeholders = { name: cleanLabel.includes("房源")?"请输入房源名称":"请输入姓名", phone: "请输入手机号码", id_card: "请输入证件号码", address: "请输入详细地址", item: "请输入维修项目", remark: "请输入备注", area: "请输入面积", amount: "请输入金额", cost: "请输入金额" };
+  const placeholders = { name: cleanLabel==="小区名"?"小区名":cleanLabel.includes("房源")?"请输入房源名称":"请输入姓名", phone: "请输入手机号码", id_card: "请输入证件号码", address: "请输入详细地址", item: "请输入维修项目", remark: "请输入备注", area: "请输入面积", amount: "请输入金额", cost: "请输入金额" };
   const placeholder = ["date", "number"].includes(type) ? "" : (placeholders[name] || "");
   return `<label class="fieldLabel field-${name}"><span class="fieldTitle">${esc(cleanLabel)}</span><input name="${name}" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" maxlength="150" ${type === "number" ? 'min="0" step="0.01"' : ""} ${required ? "required" : ""}></label>`;
 }
@@ -640,10 +666,11 @@ function select(name, label, options, value) {
   return `<label>${label}<select name="${name}">${options.map(([k, l]) => `<option value="${esc(k)}" ${k == value ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
 }
 const houseOptions = () =>
-  live(state.db, "houses").map((h) => [h.uuid, h.name]);
+  live(state.db, "houses").filter(h=>!masked(h.uuid)).map((h) => [h.uuid, houseLabel(h)]);
 function dialog(title, body, submit, label = "保存", cancelAction = "") {
   const openedDb = state.db;
   modal.recordSource = openedDb;
+  modal.classList.remove("concealed");
   modal.classList.toggle("houseDialog", body.includes('class="houseGrid"')); 
   modal.classList.toggle("entryDialog", /^(新增房源|房源详情|新签合同|添加维修|维修记录)/.test(title));
   const confirmation = title==="永久删除" || title==="删除房屋";
@@ -691,39 +718,40 @@ const utilityTypes = [
 ];
 function utilityPanel() {
   return `<section class="utilities" data-mode="full">
- <div class="row"><strong>水电煤 · 账号同步</strong>
- <select aria-label="水电煤展示方式"><option value="full">账号和密码</option><option value="accounts">仅账号</option><option value="closed">收起</option></select></div>
  ${utilityTypes
    .map(
      ([id, label]) => `<div class="utilityLine">
  <b>${label}</b>
  <input autocomplete="off" aria-label="${label}账号" id="${id}Account" maxlength="128" placeholder="账号 / 户号" autocapitalize="none" spellcheck="false">
- <div class="secretBox"><input autocomplete="new-password" type="password" aria-label="${label}密码" id="${id}Secret" maxlength="128" placeholder="密码" spellcheck="false" autocapitalize="none">
- <button type="button" aria-label="显示${label}密码">显示</button></div></div>`,
+ <button class="addSecret" type="button" aria-expanded="false" aria-label="展开${label}密码">＋</button>
+ <div class="secretBox" hidden><input autocomplete="new-password" type="password" aria-label="${label}密码" id="${id}Secret" maxlength="128" placeholder="密码" spellcheck="false" autocapitalize="none">
+ <button type="button" aria-label="显示${label}密码">${eyeGlyph(true)}</button></div></div>`,
    )
    .join("")}
  </section>`;
 }
 function bindUtilities(panel, values) {
-  const mode = panel.querySelector("select");
+  if(!panel.querySelector(".addSecret")?.setAttribute)return;
   const hide = () => {
     for (const [id, label] of utilityTypes) {
       const input = panel.querySelector("#" + id + "Secret");
       input.type = "password";
       const btn = input.nextElementSibling;
-      btn.textContent = "显示";
+      btn.innerHTML = eyeGlyph(true);
       btn.setAttribute("aria-label", "显示" + label + "密码");
     }
-  };
-  mode.value = values.mode || "full";
-  panel.dataset.mode = mode.value;
-  mode.onchange = () => {
-    hide();
-    panel.dataset.mode = mode.value;
   };
   for (const [id, label] of utilityTypes) {
     const input = panel.querySelector("#" + id + "Secret"),
       btn = input.nextElementSibling;
+    const box=input.parentElement,toggle=box.previousElementSibling;
+    toggle.onclick=()=>{
+      hide();
+      box.hidden=!box.hidden;
+      toggle.textContent=box.hidden?"＋":"−";
+      toggle.setAttribute("aria-expanded",String(!box.hidden));
+      toggle.setAttribute("aria-label",(box.hidden?"展开":"收起")+label+"密码");
+    };
     input.value = values[id]?.password || "";
     panel.querySelector("#" + id + "Account").value = values[id]?.account || "";
     btn.onclick = () => {
@@ -731,7 +759,7 @@ function bindUtilities(panel, values) {
       hide();
       if (reveal) {
         input.type = "text";
-        btn.textContent = "隐藏";
+        btn.innerHTML = eyeGlyph(false);
         btn.setAttribute("aria-label", "隐藏" + label + "密码");
       }
     };
@@ -753,6 +781,7 @@ async function editHouse(id) {
     r = state.db.houses.find((h) => h.uuid === id),
     house = id || uid(),
     canEdit = allowed("houses");
+  if(id&&masked(id))return dialog("房源详情"+privacyButton(masked()?"":id),blank("房源信息已隐藏"));
   const saved = state.utilities?.[house];
   if(canEdit && state.utilityConflicts?.[house]){
     return dialog("水电煤资料冲突",esc(r.name)+" · 两台设备的资料不同，请选择保留的版本。"+
@@ -772,22 +801,20 @@ async function editHouse(id) {
   const action=!r ? "" : lease ? button("focus","查看合同",lease.uuid) : button("contract","签约",r.uuid);
   const body =
     '<div class="houseGrid">' +
-    input("name", "房源名称", r?.name) +
-    input("area", "面积 (㎡)", r?.area, "number", false) +
-    '<div class="fullRow">' +
-    input("address", "详细地址", r?.address, "text", false) +
-    "</div>" +
-    '<div class="moneyField fullRow">' + input("base", "月租 (元)", (r?.base_rent_cents || 0) / 100, "number") + "</div>" +
-    input("meter_info", "表号 / 读数", r?.meter_info, "text", false) +
-    input("remark", "备注", r?.remark, "text", false) +
-    "</div>";
+    input("name","小区名",r?.name)+
+    input("room_no","房号",r?.room_no,"text",false)+
+    input("base","月租（元）",r?r.base_rent_cents/100:"","number")+
+    '<div class="fullRow houseContact">'+
+    input("area","面积（㎡）",r?.area,"number",false)+
+    input("management_phone","管理处电话",r?.management_phone,"tel",false)+"</div>"+
+    input("remark","备注",r?.remark,"text",false)+"</div>";
   if (!canEdit) {
     dialog("房源详情 · 只读", action + body);
     modal.querySelectorAll("input").forEach((el) => (el.disabled = true));
     return;
   }
   dialog(
-    r ? "房源详情" : "新增房源",
+    r ? "房源详情"+privacyButton(id) : "新增房源",
     action + body +
       (failed
         ? "<small>本机账号密码暂时无法解密，保存房源将保留原加密记录。</small>"
@@ -825,6 +852,7 @@ async function editHouse(id) {
           [
             "houses",
             {
+              address:r?.address??"",meter_info:r?.meter_info??"",
               ...v,
               uuid: house,
               base_rent_cents: cents(v.base),
@@ -837,6 +865,7 @@ async function editHouse(id) {
     },
   );
   const link=modal.querySelector('[data-a="contract"],[data-a="focus"]');
+  if(link&&modal.querySelector("footer")?.prepend)modal.querySelector("footer").prepend(link);
   if(link) modal.querySelector("form").addEventListener("input",()=>{
     link.disabled=true;
     link.textContent="请先保存房源修改";
@@ -1039,6 +1068,6 @@ function headerBar(homePage=false){
   const count = pendingInvites().length;
   const title=homePage?"资产总览":["","合同与收租","维修支出","押金管理","设置"][page];
   return `<header class="${homePage?"balanceHead":"pageHead"}"><h1>${title}</h1>
-    ${homePage?button("reports","数据统计","","reportLink"):""}<div class="headerTools">${button("account", switcherLabel, "", "avatarButton")}
+    <div class="headerTools">${privacyButton()}${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>`;
 }

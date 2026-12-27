@@ -729,7 +729,7 @@ async function route(request, env) {
   ).first();
   if (seen) return { rev: seen.rev };
   if (cursor !== rev) conflict();
-  const changes = op.changes.map(([k, r]) => [k, clean(k, r)]);
+  const changes = op.changes.map(([k, r]) => [k, clean(k, r, k==="houses" ? db.houses.find(h=>h.uuid===r.uuid) : undefined)]);
   for(const [k,r] of changes){
     if(k!=="deposit_records")continue;
     const old=db.deposit_records.find(x=>x.uuid===r.uuid);

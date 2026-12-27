@@ -4,8 +4,11 @@ const tableSpecs=[
   ["退租","ID","房源","租客姓名","联系电话"],
   ["维修","ID","房源","累计维修项目","金额"]
 ];
+function houseLabel(h){
+  return h.room_no ? h.name+" · "+h.room_no : h.name;
+}
 function tableView(db,ids,pending=[],includeDeposit=false){
-  const houses=new Map(live(db,"houses").map(r=>[r.uuid,r.name]));
+  const houses=new Map(live(db,"houses").map(r=>[r.uuid,houseLabel(r)]));
   const people=new Map(live(db,"tenants").map(r=>[r.uuid,r]));
   const tables=tableSpecs.map(()=>new Map([[1,[]]]));
   const add=(kind,volume,cells)=>{
@@ -51,7 +54,7 @@ function fillImportIds(snapshot,groups,notes=[]){
   const view=tableView(snapshot.db,ids,snapshot.csvPending);
   // Public numbers are unique across all sheets of a volume, including retired slots.
   // Never redirect a write based on a name. Exact matches only suppress duplicates.
-  const occupied=new Map(), houses=new Map(snapshot.db.houses.map(h=>[h.uuid,h.name]));
+  const occupied=new Map(), houses=new Map(snapshot.db.houses.map(h=>[h.uuid,houseLabel(h)]));
   const knownNames=new Set(houses.values());
   const retired=new Map();
   for(const kind of ["contracts","repairs"])for(const r of snapshot.db[kind]){
@@ -163,7 +166,7 @@ async function tableScope(s){
   const digest=await crypto.subtle.digest("SHA-256",raw);
   return Array.from(new Uint8Array(digest).slice(0,8),n=>n.toString(16).padStart(2,"0")).join("");
 }
-function tablePlan(snapshot,kind,volume,lines,recognized,deposits=null){
+function tablePlan(snapshot,kind,volume,lines,recognized,deposits=null,details=null){
   const {db,csvPending=[]}=snapshot;
   const {ids,owners}=tableIndex(db,snapshot.csvIds,csvPending);
   const tables=tableView(db,ids,csvPending);
@@ -176,15 +179,18 @@ function tablePlan(snapshot,kind,volume,lines,recognized,deposits=null){
   for(const c of live(db,"contracts"))linked.set(c.tenant_id,(linked.get(c.tenant_id)||0)+1);
   const put=(k,r)=>edits.set(k+"/"+r.uuid,[k,r]);
   let equal=0,created=0;
-  const originalNames=new Set(live(db,"houses").map(h=>h.name));
+  const originalNames=new Set(live(db,"houses").map(h=>houseLabel(h)));
   const byName=new Set();
   for(const cells of lines){
     const [id,house,person,phone,rent,start,end]=cells;
+    const detail=details?.get(cells);
     const slot=tableKey(volume,id),key=owners.get(slot),old=rows.get(id);
     const error=msg=>check(false,"ID "+id+" · "+msg);
     if(!key){
       if(kind===0){
         if(!start)error("旧表缺少起租日，无法创建新合同");
+        if(detail?.room_no&&byName.has(house))error("同一小区房号有多份在租合同，请核对");
+        if(detail?.room_no)byName.add(house);
         if(originalNames.has(house))error("本机已有同名房源，请使用原表的 ID 核对，避免重复建房");
         const signature=JSON.stringify(cells.slice(1));
         if(byName.has(signature))error("存在编号不同但全部资料相同的在租记录");
@@ -192,7 +198,7 @@ function tablePlan(snapshot,kind,volume,lines,recognized,deposits=null){
         const house_id=uid(),tenant_id=uid(),price=csvMoney(rent);
         const uuid=uid().slice(0,14)+"8ca5-a25b-"+String(volume).padStart(7,"0")+id;
         check(volume<=9999999,"卷号无效");
-        put("houses",{uuid:house_id,name:house,address:"",area:"",meter_info:"",remark:"",base_rent_cents:price,deposit_cents:0});
+        put("houses",{uuid:house_id,name:house,address:"",area:"",meter_info:"",remark:"",base_rent_cents:price,deposit_cents:0,...detail});
         put("tenants",{uuid:tenant_id,name:person,phone,id_card:"",remark:""});
         put("contracts",{uuid,house_id,tenant_id,rent_cents:price,start_date:start,end_date:end,
           next_due_date:start,pay_cycle:1,deposit_cents:deposits?.get(id)??0,status:"active"});
@@ -205,6 +211,11 @@ function tablePlan(snapshot,kind,volume,lines,recognized,deposits=null){
     if(old[1]!==house || old[2]!==person)error("房源、租客或维修项目不一致，禁止按名称覆盖");
     if(kind!==2 && key!=="pending"){
       const lease=maps.contracts.get(key.split("/")[1]);
+      if(detail){
+        const existing=maps.houses.get(lease.house_id);
+        if(Object.keys(detail).some(f=>(existing[f]??"")!==detail[f]))
+          error("房源资料与现有记录不同，请在房源详情核对后重新导出");
+      }
       if(deposits?.has(id)&&deposits.get(id)!==lease.deposit_cents)
         error("押金与原合同不符，请在押金管理中核对");
       if(phones.has(lease.tenant_id)&&phones.get(lease.tenant_id)!==phone)error("同一租客电话不一致");

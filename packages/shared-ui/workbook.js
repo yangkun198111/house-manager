@@ -1,27 +1,38 @@
 // Store scope and volume boundaries in document properties, never in extra cells.
+const propertyColumns=["房号","管理处电话","面积","备注","房源月租"];
 function makeWorkbook(snapshot,stamp){
   const {db,csvPending}=snapshot;
   const {ids}=tableIndex(db,snapshot.csvIds,csvPending);
   const tables=tableView(db,ids,csvPending,true),book=XLSX.utils.book_new(),layout=[];
+  const homes=new Map(db.houses.map(h=>[h.uuid,h]));
+  const bySlot=new Map(live(db,"contracts").map(c=>[ids["contracts/"+c.uuid],homes.get(c.house_id)]));
   tables.forEach((parts,k)=>{
     const [name,...header]=tableSpecs[k],rows=[header],volumes=[];
-    if(k===0)header.push("押金");
+    if(k===0)header.push("押金",...propertyColumns);
     for(const [vol,lines] of [...parts].sort(([a],[b])=>a-b)){
       volumes.push([vol,lines.length]);
       for(const line of lines){
         const row=line.slice();
         if(k!==1)row[k===0?4:3]=Number(row[k===0?4:3]);
+        if(k===0){
+          const h=bySlot.get(tableKey(vol,row[0]));
+          row[1]=h.name;
+          row.push(h.room_no||"",h.management_phone||"",h.area,h.remark,h.base_rent_cents/100);
+        }
         rows.push(row);
       }
     }
     check(rows.length<=1048576,"超出 Excel 单表行数，请改用完整 JSON 备份");
     layout.push(volumes);
     const sheet=XLSX.utils.aoa_to_sheet(rows);
-    sheet["!cols"]=header.map((_,j)=>({wch:[11,26,k===2?36:18,k===2?16:23,16,18,18,16][j]}));
+    sheet["!cols"]=header.map((_,j)=>({wch:[11,26,k===2?36:18,k===2?16:23,16,18,18,16,13,23,12,32,16][j]}));
     sheet["!autofilter"]={ref:sheet["!ref"]};
     for(let i=2;i<=rows.length;i++){
       if(k!==1)sheet[(k===0?"E":"D")+i].z="#,##0.00";
-      if(k===0)sheet["H"+i].z="#,##0.00";
+      if(k===0){
+        sheet["H"+i].z=sheet["M"+i].z="#,##0.00";
+        sheet["I"+i].z=sheet["J"+i].z="@";
+      }
       if(k!==2)sheet["D"+i].z="@";
     }
     XLSX.utils.book_append_sheet(book,sheet,name);
@@ -52,8 +63,10 @@ function workbookPlan(bytes,stamp,snapshot){
   const changes=[],diffs=[],counts=[],groups=[];
   for(const [k,[name,...header]] of tableSpecs.entries()){
     const sheet=book.Sheets[name],range=XLSX.utils.decode_range(sheet["!ref"]||"A1");
-    const hasDeposit=k===0&&range.e.c===header.length;
+    const extended=k===0&&range.e.c===header.length+propertyColumns.length;
+    const hasDeposit=extended||(k===0&&range.e.c===header.length);
     if(hasDeposit)header.push("押金");
+    if(extended)header.push(...propertyColumns);
     check(!range.s.r&&!range.s.c&&range.e.c===header.length-1&&range.e.r<1048576,name+"表列数或范围错误");
     for(const [key,cell] of Object.entries(sheet)){
       if(key.startsWith("!"))continue;
@@ -70,6 +83,16 @@ function workbookPlan(bytes,stamp,snapshot){
       const group=rows.slice(offset,volumes.length===1?rows.length:offset+n);
       offset+=group.length;
       if(!group.length)continue;
+      const details=new Map();
+      const props=extended?group.map(row=>{
+        const [room,phone,area,remark,base]=row.splice(8);
+        for(const v of [room,phone])check(typeof v==="string"||Number.isSafeInteger(v)&&String(v).length<=15,"房号和管理处电话请使用文本格式");
+        const h={name:String(row[1]),room_no:String(room).trim(),management_phone:String(phone).trim(),
+          area:String(area),remark:String(remark),base_rent_cents:csvMoney(String(base===""?row[4]:base))};
+        check(h.name.trim(),"小区名不能为空");
+        row[1]=houseLabel(h);
+        return h;
+      }):null;
       const amounts=hasDeposit?group.map(row=>row.pop()):null;
       const lines=group.map(row=>row.map((v,col)=>{
         if(k===0&&col>=5&&typeof v==="number"){
@@ -81,17 +104,18 @@ function workbookPlan(bytes,stamp,snapshot){
         return String(v);
       }));
       const parsed=decodeTable(encodeTable(k,lines),true);
-      groups.push({kind:k,volume,lines:parsed.lines,amounts});
+      if(props)parsed.lines.forEach((line,i)=>details.set(line,props[i]));
+      groups.push({kind:k,volume,lines:parsed.lines,amounts,details});
     }
     check(offset===rows.length,"分卷行数不一致");
   }
   const notes=[],assigned=fillImportIds(snapshot,groups,notes);
-  for(const {kind:k,volume,lines,amounts} of groups){
+  for(const {kind:k,volume,lines,amounts,details} of groups){
     const deposits=amounts?new Map():null;
     if(amounts)amounts.forEach((v,i)=>{
       if(v!=="")deposits.set(lines[i][0],csvMoney(String(v)));
     });
-    const plan=tablePlan(current,k,volume,lines,true,deposits);
+    const plan=tablePlan(current,k,volume,lines,true,deposits,details);
     const db=plan.changes.length?planImport(current.db,plan.changes,Date.now()).db:current.db;
     current={db,csvIds:plan.ids,csvPending:plan.pending};
     for(const entry of plan.changes)changes.push(entry);

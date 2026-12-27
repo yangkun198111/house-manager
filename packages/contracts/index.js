@@ -19,7 +19,7 @@ export const fields = {
   repairs: "house_id repair_date item cost_cents payer remark",
   deposit_records: "contract_id kind amount_cents paid_at remark",
 };
-export function clean(k, r) {
+export function clean(k, r, previous) {
   check(types.includes(k));
   const obj = { uuid: r.uuid, is_deleted: r.is_deleted ?? 0 };
   if (r.trash_group !== undefined && obj.is_deleted) {
@@ -32,6 +32,13 @@ export function clean(k, r) {
       check(Number.isSafeInteger(v));
     else check(typeof v === "string");
     obj[f] = v;
+  }
+  // Older clients omit the room and phone. Only an explicit empty string clears them.
+  if(k==="houses")for(const field of ["room_no","management_phone"]){
+    const v=r[field]===undefined?previous?.[field]:r[field];
+    if(v===undefined)continue;
+    check(typeof v==="string"&&v.length<=150&&!/[\r\n\0]/.test(v),"房号或管理处电话格式错误");
+    obj[field]=v.trim();
   }
   // A restored, closed lease stays historical and must not return to trash
   // on export/import or on a trip through a sync operation. Legacy rows
@@ -260,7 +267,7 @@ export function decodeFile(s, text, current) {
 // semantics instead of silently replacing unrelated records.
 export function planImport(db, input, now) {
   const existing = Object.fromEntries(types.map(k => [k, new Map(db[k].map(r => [r.uuid, r]))]));
-  const changes = input.map(([k,r]) => [k, clean(k,r)]).filter(([k,r]) => {
+  const changes = input.map(([k,r]) => [k, clean(k,r,existing[k]?.get(r.uuid))]).filter(([k,r]) => {
     const old = existing[k].get(r.uuid);
     if(k==="deposit_records"&&old)check(old.contract_id===r.contract_id&&old.kind===r.kind,"押金流水所属合同或类型冲突");
     return !old || JSON.stringify(clean(k,old)) !== JSON.stringify(r);
