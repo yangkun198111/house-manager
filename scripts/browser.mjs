@@ -203,9 +203,10 @@ try {
   await p.locator("#houses .unitLink").first().click();
   const touchSession=await p.context().newCDPSession(p);
   await touchSession.send("Emulation.setTouchEmulationEnabled",{enabled:true});
-  const head=await p.locator("dialog h2").first().boundingBox();
+  await houseDialog.waitFor({state:"visible"});
+  const head=await houseDialog.boundingBox();
   for(let x=40;x<=220;x+=20)await touchSession.send("Input.dispatchTouchEvent",{
-    type:x===40?"touchStart":"touchMove",touchPoints:[{x,y:head.y+10}]
+    type:x===40?"touchStart":"touchMove",touchPoints:[{x,y:head.y+28}]
   });
   await touchSession.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
   await houseDialog.waitFor({state:"hidden"});
