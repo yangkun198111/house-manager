@@ -902,7 +902,7 @@ test("独立押金流水部分收取与退还、权限限制、统计和备份�
   await call(a.workspace_id+"/members",{...member,rights:["checkout"]},a.access_token);
   await sync(shared,[["deposit_records",refund]],3);
   const {db}=await sync(a);
-  assert.deepEqual(depositSummary(db,c.uuid),{received:30000,refunded:10000,balance:20000});
+  assert.deepEqual(depositSummary(db,c.uuid),{received:30000,refunded:10000,deducted:0,balance:20000});
   const report=propertyStats(db,"2024-02-01",house.uuid);
   assert.equal(report.rent.all,123);
   assert.equal(report.deposit.receive.all,30000);
@@ -991,7 +991,7 @@ test("房屋关联资料整体回收、恢复、永久删除：租客及其他�
   assert.equal(snap.db.contracts.find(r=>r.uuid===c.uuid).status,"closed");
   assert.equal(snap.db.contracts.find(r=>r.uuid===c.uuid).restored_from_trash,true);
   assert.equal(snap.db.rent_records[0].amount_cents,123);
-  assert.deepEqual(depositSummary(snap.db,c.uuid),{received:50000,refunded:50000,balance:0});
+  assert.deepEqual(depositSummary(snap.db,c.uuid),{received:50000,refunded:50000,deducted:0,balance:0});
   assert.equal(snap.db.repairs.find(r=>r.uuid===earlier.uuid).is_deleted,1);
   assert.equal(snap.db.houses.find(r=>r.uuid===house.uuid).trash_group,undefined);
   await trash("archive",5,6);
