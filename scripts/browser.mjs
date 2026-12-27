@@ -201,6 +201,17 @@ try {
   const stored = await p.evaluate(() => JSON.stringify(localStorage));
   assert.ok(!stored.includes(secret) && !stored.includes(accountNo));
   await p.locator("#houses .unitLink").first().click();
+  const touchSession=await p.context().newCDPSession(p);
+  await touchSession.send("Emulation.setTouchEmulationEnabled",{enabled:true});
+  const head=await p.locator("dialog h2").first().boundingBox();
+  for(let x=40;x<=220;x+=20)await touchSession.send("Input.dispatchTouchEvent",{
+    type:x===40?"touchStart":"touchMove",touchPoints:[{x,y:head.y+10}]
+  });
+  await touchSession.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  await houseDialog.waitFor({state:"hidden"});
+  console.log("PASS house detail swipe back");
+  await touchSession.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+  await p.locator("#houses .unitLink").first().click();
   await click("签约");
   await fill("name", "示例租客");
   const lease = p.locator("dialog[open]");
@@ -248,12 +259,19 @@ try {
   await fill("name", "更正租客");
   await fill("phone", "13800138000");
   await fill("rent", "3300.12");
-  await fill("deposit", "6600.24");
+  assert.equal(await p.locator("dialog [name=deposit]").count(),0);
   await click("保存修改");
+  await click("押金");
+  await click("管理");
+  await click("设置押金");
+  await fill("amount","6600.24");
+  await click("保存");
+  await p.getByText(/约定 ¥ 6,600.24/).first().waitFor();
+  await click("收租");
   await p.getByText("更正租客", { exact: false }).first().waitFor();
   await click("编辑");
   assert.equal(await p.locator('dialog [name="rent"]').inputValue(), "3300.12");
-  assert.equal(await p.locator('dialog [name="deposit"]').inputValue(), "6600.24");
+  assert.equal(await p.locator('dialog [name="deposit"]').count(),0);
   assert.equal(await p.locator('dialog [name="phone"]').inputValue(), "13800138000");
   await click("关闭");
   // Restore original rent to preserve downstream payment expectations.
@@ -372,12 +390,12 @@ try {
   await click("关闭");
 
   // Deposit receipt is separate from the rent record, including offline.
-  await click("打开押金管理");
+  await click("押金");
   await checkLayout("deposits");
-  await click("押金详情");
+  await click("管理");
   await click("收取押金");
   await fill("amount","500");
-  await click("确认登记");
+  await click("确认实收押金");
   await p.context().setOffline(false);
   await idle();
   await p.reload();
@@ -413,7 +431,7 @@ try {
   await fill("item", "门锁");
   await fill("cost", "33.01");
   await click("保存");
-  await click("待同步 1");
+  await p.evaluate(()=>sync());
   await idle();
   await click("首页");
   const reports = p.locator("[data-a=reports]");
@@ -434,20 +452,20 @@ try {
   assert.equal(await pay.count(), 0);
   await click("退租");
   await click("结清并释放房源");
-  await click("待同步 1");
+  await p.evaluate(()=>sync());
   await idle();
-  await click("打开押金管理");
-  await click("押金详情");
+  await click("押金");
+  await click("管理");
   await click("退还押金");
   await fill("amount","200");
-  await click("确认登记");
-  await click("待同步 1");
+  await click("确认退还押金");
+  await p.evaluate(()=>sync());
   await idle();
-  await click("打开押金管理");
-  await click("押金详情");
+  await click("押金");
+  await click("管理");
   assert.match(await p.locator("dialog").innerText(),/实收押金 ¥ 500/);
   assert.match(await p.locator("dialog").innerText(),/退还押金 ¥ 200/);
-  assert.match(await p.locator("dialog .reportSummary").innerText(),/¥ 300/);
+  assert.match(await p.locator("dialog .bondTotal").innerText(),/¥ 300/);
   await click("关闭");
   await click("首页");
   assert.equal(await due.count(), 0);
@@ -627,7 +645,7 @@ try {
     0,
   );
   await click("打开");
-  await panel.getByText("数据同步").waitFor();
+  await panel.getByText("云数据同步").waitFor();
   await click("关闭");
   await trustedLogin("second@example.org");
   // Use real dialog actions against an isolated ledger, not production data.
@@ -695,7 +713,8 @@ try {
   });
   await click("打开");
   const chooseFile = p.waitForEvent("filechooser");
-  await click("导入");
+  await click("选择备份");
+  await click("选择备份文件");
   await (await chooseFile).setFiles({name:"qa-backup.json",mimeType:"application/json",buffer:Buffer.from(file)});
   await click("确认导入");
   await p.locator("#houses").getByText(/批量房源0$/).waitFor();
