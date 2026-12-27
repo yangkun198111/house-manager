@@ -138,6 +138,18 @@ const mobile=`
 session=login;scope=owner;state={db:initial,queue:[],cursor:0};
 let panel;
 dialog=(title,body,submit,label,cancel)=>{panel={title,body,submit,label,cancel}};
+const dashboard=home();
+assert(dashboard.includes('class="city"') && dashboard.includes('¥ 3,210.12'));
+assert(dashboard.includes("已租 · 陈李") && dashboard.includes("空置 · 待出租"));
+assert.equal((dashboard.match(/class="unitLink"/g)||[]).length,3);
+assert(dashboard.includes("房源 <b>3</b>") && dashboard.includes("已租 <b>1</b>") && dashboard.includes("空置 <b>2</b>"));
+filter="空置";
+assert.equal((houseList().match(/class="unitLink"/g)||[]).length,2);
+filter="";
+await editHouse(initial.houses[0].uuid);
+assert(panel.body.includes('data-a="focus"')&&panel.body.includes("查看合同"));
+await editHouse(initial.houses[1].uuid);
+assert(panel.body.includes('data-a="contract"')&&panel.body.includes("签约"));
 manageBooks();
 assert.match(panel.body,/class="bookActions".*data-a="renameBook".*class="currentBook"/);
 renameBook(scope.workspace_id);

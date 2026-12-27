@@ -102,19 +102,14 @@ function authView(register = false) {
   updateTrust().catch(showError);
 }
 function city() {
-  return `<svg class="city" viewBox="0 0 220 140" aria-hidden="true"><circle cx="135" cy="70" r="66" fill="#ffffff12"/>
- ${[
-   [12, 83],
-   [54, 44],
-   [96, 62],
-   [138, 15],
-   [180, 79],
- ]
-   .map(
-     ([x, y]) =>
-       `<path fill="#ffffff20" d="M${x} 140V${y}l28 -12 14 8V140"/><path fill="#12285766" d="M${x + 28} ${y - 12}l14 8V140h-14Z"/>${Array.from({ length: 6 }, (_, j) => `<path stroke="#c3e6ff" stroke-width="3" d="M${x + 6} ${y + 9 + j * 17}l15 -6"/>`).join("")}`,
-   )
-   .join("")}</svg>`;
+  // Decorative perspective drawing, independent of real property counts.
+  const towers = [[4,42,28,12],[45,23,30,14],[90,12,31,15],[137,47,20,9]];
+  return '<svg class="city" viewBox="0 0 168 88" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round">'+
+    towers.map(([x,y,w,d])=>`<g transform="translate(${x} ${y})">
+      <path d="M0 ${88-y}V0L${w} -9l${d} 5V${88-y}M${w} -9V${88-y}"/>
+      ${Array.from({length:Math.floor((88-y)/11)},(_,j)=>
+        `<path d="M4 ${5+11*j}l${w-8} -6v6L4 ${11+11*j}Z M${w+4} ${11*j}v6"/>`).join("")}
+    </g>`).join("")+'</svg>';
 }
 function render() {
   if (!session) return authView();
@@ -219,11 +214,12 @@ function home() {
   const filters=["","已租","空置"].map((key,i)=>
     `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
   return `<section class="overview">
-    <div><small>在租月租金</small><strong>¥ ${yuan(sum(cs,"rent_cents"))}</strong></div>
-    <div><small>空置率</small><strong>${vacancyRate(counts[2],counts[0])}</strong></div>
-    ${button("reports","数据统计","","reportLink")}</section>
-    ${alerts.length ? button("due",dueSummary(alerts,today),"","alert dueLink") : ""}
-    <div class="propertySearch"><input id="search" type="search" aria-label="搜索房源、地址或租客" placeholder="搜索房源、地址或租客" value="${esc(query)}">${primary("house","＋ 新增房源")}</div>
+    <div class="balance"><div class="balanceHead"><span>在租月租金</span>${button("reports","数据统计","","reportLink")}</div>
+      ${city()}<strong>¥ ${yuan(sum(cs,"rent_cents"))}</strong></div>
+    <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>
+    </section>
+    ${alerts.length ? button("due",dueSummary(alerts,today),"",alerts.some(g=>g.items.some(c=>c[g.field]<today))?"alert dueLink overdue":"alert dueLink") : ""}
+    <div class="propertySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" aria-label="搜索房源、地址或租客" placeholder="搜索房源或租客" value="${esc(query)}">${primary("house","＋ 新增房源")}</div>
     <div class="houseCards"><div class="occupancy" role="group" aria-label="房源筛选">${filters}</div><div id="houses">${houseList()}</div></div>`;
 }
 function vacancyRate(count, total) {
@@ -273,7 +269,7 @@ function reportDialog() {
       const { total, vacant, occupied } = stats;
       const percent = (vacant.length * 100) / total;
       body.innerHTML =
-        `<section class="vacancyPanel"><div class="vacancyRing"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" stroke="#31ae88"/><circle cx="50" cy="50" r="43" stroke="#ffad44" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 50 50)"/></svg><b>${vacancyRate(vacant.length, total)}</b></div><div>当前空置率<small>空置 ${vacant.length} 套 / 共 ${total} 套</small><small>已租 ${occupied} 套</small></div></section><h3>空置房源</h3>` +
+        `<section class="vacancyPanel"><div class="vacancyRing"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" stroke="#efe4cf"/><circle cx="50" cy="50" r="43" stroke="#e9b43b" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 50 50)"/></svg><b>${vacancyRate(vacant.length, total)}</b></div><div>当前空置率<small>空置 ${vacant.length} 套 / 共 ${total} 套</small><small>已租 ${occupied} 套</small></div></section><h3>空置房源</h3>` +
         (vacant
           .map((h) =>
             row(
@@ -307,7 +303,7 @@ function reportDialog() {
       stats.months
         .map(
           (month, index) =>
-            `<div class="reportBar"><span>${month}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(series.values[index] * 100) / max}" height="10" fill="${rent ? "#ff7e00" : "#d98932"}"/></svg><b>${yuan(series.values[index])}</b></div>`,
+            `<div class="reportBar"><span>${month}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(series.values[index] * 100) / max}" height="10" fill="${rent ? "#edb431" : "#98856b"}"/></svg><b>${yuan(series.values[index])}</b></div>`,
         )
         .join("");
   }
@@ -333,17 +329,12 @@ function houseList() {
           ![h.name,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
         )
           return "";
-        return row(
-          `<em class="${c ? "green" : ""}">${status}</em> ${esc(h.name)}`,
-          '<span class="unitPrice">¥ '+yuan(c?.rent_cents ?? h.base_rent_cents)+'/月</span>'+
-            (h.address ? " · "+esc(h.address) : ""),
-          button("house", "详情", h.uuid) +
-            button(
-              c ? "focus" : "contract",
-              c ? "合同" : "签约",
-              c?.uuid || h.uuid,
-            ),
-        );
+        const tenant=c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
+        const amount=yuan(c?.rent_cents ?? h.base_rent_cents);
+        return `<article class="unitRow"><button type="button" data-a="house" data-id="${esc(h.uuid)}" class="unitLink">
+          <span class="unitName"><b>${esc(h.name)}</b><small>${status} · ${esc(tenant)}</small></span>
+          <span class="unitPrice">¥ ${amount}<small>/月</small></span><span class="chevron" aria-hidden="true"></span>
+        </button></article>`;
       })
       .join("") || blank("暂无匹配的房源")
   );
@@ -752,6 +743,8 @@ async function editHouse(id) {
     }
   }
   if (turn !== epoch || canEdit !== allowed("houses")) return;
+  const lease=r && active(state.db).find(c=>c.house_id===r.uuid);
+  const action=!r ? "" : lease ? button("focus","查看合同",lease.uuid) : button("contract","签约",r.uuid);
   const body =
     '<div class="houseGrid">' +
     input("name", "房源名称", r?.name) +
@@ -765,13 +758,13 @@ async function editHouse(id) {
     input("remark", "备注", r?.remark, "text", false) +
     "</div>";
   if (!canEdit) {
-    dialog("房源详情 · 只读", body);
+    dialog("房源详情 · 只读", action + body);
     modal.querySelectorAll("input").forEach((el) => (el.disabled = true));
     return;
   }
   dialog(
     r ? "房源详情" : "新增房源",
-    body +
+    action + body +
       (failed
         ? "<small>本机账号密码暂时无法解密，保存房源将保留原加密记录。</small>"
         : utilityPanel()) +
@@ -817,6 +810,11 @@ async function editHouse(id) {
       );
     },
   );
+  const link=modal.querySelector('[data-a="contract"],[data-a="focus"]');
+  if(link) modal.querySelector("form").addEventListener("input",()=>{
+    link.disabled=true;
+    link.textContent="请先保存房源修改";
+  },{once:true});
   const panel = modal.querySelector(".utilities");
   if (panel) bindUtilities(panel, values);
 }

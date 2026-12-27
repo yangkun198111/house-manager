@@ -200,6 +200,7 @@ try {
   await houseDialog.waitFor({ state: "hidden" });
   const stored = await p.evaluate(() => JSON.stringify(localStorage));
   assert.ok(!stored.includes(secret) && !stored.includes(accountNo));
+  await p.locator("#houses .unitLink").first().click();
   await click("签约");
   await fill("name", "示例租客");
   const lease = p.locator("dialog[open]");
@@ -385,7 +386,7 @@ try {
   assert.equal(await dueList.count(), 1);
   assert.match(await dueList.first().innerText(), /到期/);
   await click("关闭");
-  await click("详情");
+  await p.locator("#houses .unitLink").first().click();
   await utilities.waitFor();
   assert.equal(await utilities.inputValue(), "accounts");
   assert.equal(await p.locator("[name=meter_info]").inputValue(), "12345 度");
@@ -516,7 +517,7 @@ try {
   }));
   assert.equal(pairStyles.length,2);
   assert.deepEqual(pairStyles[0],pairStyles[1]);
-  assert.equal(pairStyles[0][5],"rgb(255, 126, 0)");
+  assert.equal(pairStyles[0][5],"rgb(255, 211, 94)");
   await inPanel("改名");
   await checkLayout("修改物业名称");
   await inPanel("取消");
