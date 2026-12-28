@@ -1,50 +1,8 @@
-name: Android
-on:
-  push:
-    tags: ['v2.*.*']
-  workflow_dispatch:
-permissions:
-  contents: read
+name: Legacy signing retired
+on: workflow_dispatch
+permissions: {}
 jobs:
-  apk:
+  notice:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - run: |
-          test -n "$API_ORIGIN"
-          node scripts/build.js
-        env:
-          API_ORIGIN: ${{ vars.API_ORIGIN }}
-      - run: |
-          for key in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!key}" ]; then echo "Missing required signing secret: $key"; exit 1; fi
-          done
-          export KEYSTORE_PATH="$RUNNER_TEMP/house-signing.jks"
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
-          chmod 600 "$KEYSTORE_PATH"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            gradle -p apps/android assembleRelease
-          else
-            gradle -p apps/android assembleDebug
-          fi
-        env:
-          CI_VERSION_CODE: ${{ github.run_number }}
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: house-manager-apk
-          path: apps/android/app/build/outputs/apk/*/*.apk
-          if-no-files-found: error
+      - run: echo "Legacy signing disabled. Use the V3 release workflow."
