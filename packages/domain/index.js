@@ -387,9 +387,13 @@ export function auditCommand(db,changes,command) {
     const [type,receipt]=changes[1];
     check(kind==="contracts"&&type==="rent_records"&&!receipt.is_deleted&&!db.rent_records.some(x=>x.uuid===receipt.uuid),"租金流水重复或缺失");
     const expected=payment(c,receipt.uuid,receipt.paid_at,command==="collect"?null:receipt.amount_cents);
-    for(const [i,fields] of [[0,["uuid","house_id","tenant_id","start_date","end_date","rent_cents","deposit_cents","next_due_date","pay_cycle","status","is_deleted"]],[1,["contract_id","period_start","period_end","amount_cents","remark"]]]){
-      for(const key of fields)check(changes[Number(i)][1][key]===expected[Number(i)][1][key],"收租金额、期间或合同状态不一致");
-    }
+    const fields=[
+      ["uuid","house_id","tenant_id","start_date","end_date","rent_cents","deposit_cents","next_due_date","pay_cycle","status","is_deleted"],
+      ["contract_id","period_start","period_end","amount_cents","remark"]
+    ];
+    fields.forEach((keys,i)=>{
+      for(const key of keys)check(changes[i][1][key]===expected[i][1][key],"收租金额、期间或合同状态不一致");
+    });
   }
   if(isDeposit||settle){
     const [type,d]=changes[changes.length-1];

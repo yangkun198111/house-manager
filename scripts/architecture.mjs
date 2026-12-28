@@ -19,7 +19,7 @@ const restricted={
 const bind={
   modal:"modalPort()",read:"readLedger",currentTurn:"()=>epoch",ownerScope:"Object.freeze({...scope})",
   bookName:"bookTitle(currentBook())",booksCount:"session.books?.length",last:"state.last",
-  accountId:"scope.account_id",currentBook:"()=>privateView(currentBook())",
+  accountId:"scope.account_id",currentBook:"()=>privateView({...currentBook()})",
   alarmSettings:"()=>privateView(alarmSettings())",
   onVisibility:'f=>document.addEventListener("visibilitychange",f)',
   offVisibility:'f=>document.removeEventListener("visibilitychange",f)',
