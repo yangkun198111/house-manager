@@ -1,0 +1,25 @@
+name: Public repository safety
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  public-safety:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject private files and device jobs
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, pathlib, sys
+          paths = subprocess.check_output(["git","ls-files","-z"]).decode().split("\0")
+          blocked = re.compile(r"(^|/)(private|backups|exports|[^/]*evidence)/|(^|/)\.env(?!\.example$)|\.(xlsx?|csv|sqlite3?|db|jks|keystore|pem|key|p12|pfx|apk|aab|log|dump|zip)$|(?:房管家|备份|backup|ledger).*\.json$|secrets.*\.txt$|screenshot.*\.png$", re.I)
+          for p in filter(None,paths):
+              if blocked.search(p):
+                  sys.exit("Remove private or generated files from the commit")
+              if p.startswith(".github/workflows/"):
+                  data=pathlib.Path(p).read_text()
+                  if re.search(r"self"+"-hosted|pull_request"+"_"+"target|adb.+screen"+"cap",data,re.I):
+                      sys.exit("Public workflows may not use physical runners, privileged PRs or ADB screen capture")
+          PY
