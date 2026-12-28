@@ -214,7 +214,7 @@ async function showInvites(body = {}) {
       (pendingInvites()
         .map(
           (i) =>
-            '<section class="member"><small>房源共享邀请</small><b>' +
+            '<section class="noticeRow"><small>房源共享邀请</small><b>' +
             esc(bookTitle(i)) +
             "</b><small>邀请人：" +
             esc(i.inviterName || "") +
@@ -443,7 +443,7 @@ function conflictSummary() {
     const keys=new Set([...Object.keys(local||{}),...Object.keys(cloud||{})]);
     const rows=[...keys].filter(k=>k!=="uuid"&&JSON.stringify(local?.[k])!==JSON.stringify(cloud?.[k])).map(k=>
       "<li><b>"+esc(fieldLabels[k]||k)+"</b><small>本机："+present(k,local?.[k])+" · 云端："+present(k,cloud?.[k])+"</small></li>").join("");
-    return '<section class="member"><b>'+esc(labels[kind]||kind)+" · "+esc(local?.name||local?.item||cloud?.name||"记录")+"</b><ul>"+rows+"</ul></section>";
+    return '<section class="noticeRow"><b>'+esc(labels[kind]||kind)+" · "+esc(local?.name||local?.item||cloud?.name||"记录")+"</b><ul>"+rows+"</ul></section>";
   }).join("");
   return "<p>"+esc(data.reason)+"</p>"+sections;
 }
@@ -644,7 +644,7 @@ async function act(a, id) {
       if(localStorage.getItem(key)==="1")localStorage.removeItem(key);
       else localStorage.setItem(key,"1");
       query="";
-      if(id&&modal.open&&modal.querySelector(".houseGrid")){
+      if(id&&modal.open&&modal.querySelector(".roomFields")){
         modal.classList.toggle("concealed",masked(id));
         modal.querySelector(".privacy").outerHTML=privacyButton(id);
       }else if(modal.open){

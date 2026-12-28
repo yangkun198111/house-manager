@@ -1,0 +1,112 @@
+/* order 37 */
+.utilities { margin: 12px 0 10px;
+  padding: 10px;
+  background: #f3f7fe;
+  border-radius: 12px; }
+.utilities strong { font-size: 15px; }
+.utilities select { font-size: 14px;
+  width: auto;
+  height: 34px;
+  margin: 0;
+  padding: 4px 6px;
+  color: #2056b9; }
+.utilityLine { display: grid;
+  grid-template-columns: 2em minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 14px; }
+.utilityLine b { font-weight: 500; }
+.utilityLine input { margin: 0; }
+.secretBox { position: relative; }
+.secretBox input { padding-right: 41px; }
+.secretBox button { position: absolute;
+  right: 1px;
+  top: 1px;
+  background: transparent;
+  font-size: 13px;
+  padding: 0 6px;
+  height: 36px; }
+.utilities small { font-size: 12px;
+  margin: 7px 0 0;
+  line-height: 1.45; }
+.utilities[data-mode="closed"] .utilityLine, .utilities[data-mode="accounts"] .secretBox { display: none; }
+.utilities[data-mode="accounts"] .utilityLine { grid-template-columns: 2em minmax(0, 1fr); }
+/* order 39 */
+@media (max-width: 360px) { .utilities { padding: 8px; } }
+@media (max-width: 360px) { .utilityLine { gap: 4px; } }
+/* order 77 */
+.utilities { border: 1px solid var(--ui-line); }
+/* order 92 */
+.entryDialog .utilities { margin: 16px 0 12px;
+  padding: 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  background: #f8fafc; }
+.entryDialog .utilities > .row { align-items: center; gap: 10px; }
+.entryDialog .utilities > .row strong { font-size: 15px; }
+.entryDialog .utilities > .row select { width: auto;
+  min-height: 36px;
+  margin: 0;
+  font-size: 13px; }
+.entryDialog .utilityLine { grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px; }
+.entryDialog .utilityLine b { font-size: 13px; color: #475569; }
+.entryDialog .utilityLine input { margin: 0; min-height: 40px; }
+.entryDialog .secretBox button { height: 38px; }
+.entryDialog .utilities small { margin-top: 12px; }
+/* order 96 */
+@media (max-width: 410px) { .entryDialog .utilities { padding: 10px; } }
+@media (max-width: 410px) { .entryDialog .utilityLine { grid-template-columns: 30px minmax(0, 1fr); } }
+@media (max-width: 410px) { .entryDialog .utilityLine .secretBox { grid-column: 2; } }
+/* order 148 */
+.utilities { background:#F8FAFC; border:1px solid var(--md-line); }
+.utilities input { min-height:44px; height:44px; }
+/* order 173 */
+.houseDialog .utilities, .houseDialog .utilityLine, .houseDialog .secretBox, .entryDialog .utilities, .entryDialog .utilityLine, .entryDialog .secretBox { min-width: 0; max-width: 100%; }
+/* order 180 */
+@media (max-width: 360px) { .houseDialog .utilityLine, .entryDialog .utilityLine { grid-template-columns: 30px minmax(0,1fr); } }
+@media (max-width: 360px) { .houseDialog .utilityLine .secretBox, .entryDialog .utilityLine .secretBox { grid-column: 2; } }
+/* order 190 */
+.entryDialog .utilities > .row, .houseDialog .utilities > .row { flex-wrap: wrap; }
+.entryDialog .utilities > .row strong, .houseDialog .utilities > .row strong { min-width: 0; overflow-wrap: anywhere; }
+/* order 249 */
+#modal #dialogBody .utilities { padding:10px;margin-top:12px }
+#modal .utilities .utilityLine { margin-top:6px }
+/* order 264 */
+#modal .utilities .row { flex-wrap:wrap;align-items:center;gap:6px }
+#modal .utilities .row select { margin:0;flex:1 1 125px;max-width:100% }
+#modal .utilities .utilityLine { align-items:center;gap:6px }
+#modal #dialogBody .utilities .utilityLine input { height:44px;min-height:44px;margin:0;padding:0 8px;min-width:0;width:100% }
+#modal .utilities[data-mode=full] .secretBox { display:grid;grid-template-columns:minmax(0,1fr) 52px;align-items:center;gap:6px }
+#modal .utilities .secretBox button { position:static;display:flex;align-items:center;justify-content:center;margin:0;padding:0;
+  width:52px;min-width:0;height:44px;min-height:44px;border:none;border-radius:9px;
+  background:var(--soft);color:var(--accent-text);font-size:14px;white-space:nowrap }
+#modal .utilities[data-mode=full] .utilityLine { grid-template-columns:34px minmax(0,1fr) }
+#modal .utilities[data-mode=full] .secretBox { grid-column:2 }
+#modal .utilities[data-mode=accounts] .utilityLine { grid-template-columns:34px minmax(0,1fr) }
+/* order 268 */
+#modal .utilities .row select { color:var(--accent-text) }
+#modal .utilities .utilityLine b { align-self:start;padding-top:12px }
+/* order 283 */
+body #modal #dialogBody .utilities .secretBox button { height:var(--control-height) !important }
+/* order 291 */
+body #modal .utilities { background:var(--gold-card);color:var(--coffee);border-color:#f1e4be }
+body #modal #dialogBody .utilities input, body #modal #dialogBody .utilities select { background:white }
+/* order 297 */
+body #modal #dialogBody .secretBox button { background:#ffe7a3 !important }
+/* order 317 */
+body #modal #dialogBody .utilities .utilityLine input { height:auto;min-height:44px; }
+/* order 324 */
+body #modal .utilities b { font-size:14px;font-weight:700;color:#302a24;line-height:20px }
+/* order 329 */
+body #modal.houseDialog #dialogBody .utilities { padding:6px 0 0;background:transparent;border:none;border-top:1px solid #eee;border-radius:0;margin:12px 0 0 }
+body #modal.houseDialog #dialogBody .utilities .utilityLine { display:grid;grid-template-columns:34px minmax(0,1fr) 44px;gap:6px;align-items:center;margin:6px 0 }
+body #modal.houseDialog #dialogBody .utilities .utilityLine b { padding:0;align-self:center }
+body #modal.houseDialog #dialogBody .utilities .secretBox { grid-column:2/-1;grid-template-columns:minmax(0,1fr) 44px;gap:6px }
+body #modal.houseDialog #dialogBody .utilities .secretBox[hidden] { display:none }
+body #modal.houseDialog #dialogBody .utilities button { padding:0;width:44px;margin:0;display:grid;place-items:center;background:var(--soft)!important;font-size:20px!important }
+body #modal.houseDialog #dialogBody .utilities button[aria-expanded=true] { background:#f4f3ee!important }
+/* order 331 */
+body #modal.houseDialog #dialogBody .utilities .utilityLine input { min-height:44px }

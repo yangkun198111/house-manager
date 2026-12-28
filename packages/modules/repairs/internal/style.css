@@ -1,0 +1,25 @@
+/* order 3 */
+.chart { display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px; }
+/* order 63 */
+.chart div { flex: 1;
+  font-size: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere; }
+/* order 203 */
+.repairTotals { display:grid;grid-template-columns:1fr 1fr;gap:12px;color:#5c6d83;font-size:13px }
+.repairTotals b { display:block;font-size:18px;color:var(--ink);overflow-wrap:anywhere;margin-top:5px }
+.repairsPage .card h3 { margin:14px 0 8px;border-top:1px solid var(--line);padding-top:12px;font-size:14px }
+.repairsPage .chart { text-align:center;gap:6px }
+.repairsPage .chart meter { margin-block:5px;accent-color:var(--accent) }
+.repairsPage article.row button { border:0;background:transparent;color:var(--accent-text);overflow-wrap:anywhere }
+/* order 236 */
+.repairsPage > label select { margin:0 0 8px;height:44px;min-height:44px;padding:7px 12px }
+.repairsPage .card h3 { margin:9px 0 5px;padding-top:8px }
+.repairsPage .chart { font-size:12px;line-height:16px }
+.repairsPage .chart meter { margin:2px 0 }
+.repairsPage > article.row { margin:0;padding:7px 12px;border-radius:0;border-width:0 0 1px }
+.repairsPage > article.row:first-of-type { border-radius:12px 12px 0 0 }
+.repairsPage > article.row:last-of-type { border-radius:0 0 12px 12px }

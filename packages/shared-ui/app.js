@@ -311,10 +311,10 @@ function editAlarm() {
   const times = ["07:00", "08:00", "09:00", "12:00", "18:00", "20:00"];
   dialog(
     "闹钟",
-    '<label class="grant"><input type="checkbox" name="enabled" ' +
+    '<label class="alarmChoice"><input type="checkbox" name="enabled" ' +
       (alarm.enabled ? "checked" : "") +
       ">开启定时提醒</label>" +
-      '<div class="houseGrid"><div class="fullRow">' +
+      '<div class="alarmFields"><div class="fullRow">' +
       input("alarmTime", "提醒时间", alarm.time, "time") +
       '<div class="alarmPresets" role="group" aria-label="常用提醒时间">' +
       times

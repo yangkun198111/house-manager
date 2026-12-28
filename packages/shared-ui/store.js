@@ -700,7 +700,10 @@ async function sync() {
       try {
         ({rev} = await send(op));
       } catch(e) {
-        if (e.status !== 409 || rebases >= 2) throw e;
+        if (e.status !== 409) throw e;
+        // Let another device drain its queue before reading the latest snapshot.
+        await new Promise(resolve=>setTimeout(resolve,Math.min(1000,100*2**rebases)+Math.random()*120));
+        if(turn!==epoch)return;
         const remote = await post(url,{...scope,cursor:0,clock:Date.now()});
         if (turn !== epoch) return;
         if (remote.rev === state.cursor) throw e;
@@ -716,9 +719,16 @@ async function sync() {
           await save({...state,db:merged.db,queue,cursor:remote.rev,conflict:null});
         },turn);
         if(turn!==epoch)return;
-        rebases++;
+        // A successful merge is contention, not a record conflict. Keep the
+        // pending edit durable and yield instead of blocking the workspace.
+        if(++rebases>=5 && state.queue.length){
+          clearTimeout(timer);
+          timer=setTimeout(sync,1500+Math.random()*500);
+          return;
+        }
         continue;
       }
+      rebases=0;
       if (turn !== epoch) return;
       await transact(() => {
         check(state.queue[0]?.op_id === op.op_id, "待上传记录已变动");

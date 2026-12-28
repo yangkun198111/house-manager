@@ -24,7 +24,7 @@ export function createHouses({read, currentTurn, ownerScope, uid, allowed, maske
     const lease=r && active(read()).find(c=>c.house_id===r.uuid);
     const action=!r ? "" : lease ? button("focus","查看合同",lease.uuid) : button("contract","签约",r.uuid);
     const body =
-      '<div class="houseGrid">' +
+      '<div class="roomFields">' +
       input("name","小区名",r?.name)+
       input("room_no","房号",r?.room_no,"text",false)+
       input("base","月租（元）",r?r.base_rent_cents/100:"","number")+

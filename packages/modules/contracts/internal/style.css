@@ -1,15 +1,160 @@
-/* Contract and alarm grids must never inherit the three-column room editor. */
-body #modal.contractDialog #dialogBody .houseGrid {
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 8px;
-}
-body #modal.contractDialog #dialogBody .houseGrid > * {min-width:0;width:100%;margin:0}
-body #modal.contractDialog #dialogBody .houseGrid .fullRow {grid-column:1/-1}
-body #modal.contractDialog #dialogBody .houseGrid :is(.fieldLabel,label:not(.leaseCycle label)) {display:grid;gap:4px;color:var(--ink);font-weight:700;font-size:14px}
-body #modal.contractDialog #dialogBody .houseGrid :is(input:not([type=radio]),select) {margin:0;width:100%;min-width:0;max-width:100%;box-sizing:border-box;height:42px;padding-inline:7px}
-body #modal.contractDialog #dialogBody .houseGrid input[type=date] {font-size:15px!important;padding-inline:4px}
-body #modal.contractDialog #dialogBody .houseGrid input[type=tel] {font-size:15px!important;padding-inline:5px}
-body #modal.contractDialog #dialogBody .houseGrid :disabled:not([type=radio]) {opacity:1;color:#56534e;background:#f6f6f5;-webkit-text-fill-color:#56534e}
-body #modal.contractDialog #dialogBody .houseGrid .leaseTitle {margin-top:3px}
-@media(max-width:359px){
- body #modal.contractDialog #dialogBody .houseGrid :is(.field-start_date,.field-end_date,.field-phone,.field-name) {grid-column:1/-1}
-}
+/* order 17 */
+.contractFields { display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px; }
+/* order 20 */
+.contractFields .customDays[hidden] { display: none; }
+/* order 23 */
+.contractFields label { display: block;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500; }
+/* order 26 */
+.contractFields .fullRow { grid-column: 1/-1; }
+/* order 29 */
+.leaseTitle { display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 4px;
+  font-size: 14px; }
+.leaseTitle::after { content: "";
+  flex: 1;
+  height: 1px;
+  background: #e3eaf3; }
+/* order 31 */
+.contractFields input[type="date"] { min-width: 0;
+  padding-inline: 5px;
+  font-size: 14px; }
+/* order 34 */
+.contractFields input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+/* order 36 */
+.leaseCycle { margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none; }
+.leaseCycle legend { font-size: 13px;
+  color: #4b5f7d;
+  padding: 0;
+  margin-bottom: 3px; }
+.leaseCycle > div { display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px; }
+.leaseCycle label { position: relative;
+  cursor: pointer; }
+.leaseCycle span { display: block;
+  line-height: 36px;
+  text-align: center;
+  border-radius: 8px;
+  background: #f1f4f9;
+  font-size: 14px; }
+.leaseCycle input { position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+  height: 100%; }
+.leaseCycle input:checked + span { background: #e7efff;
+  color: #1852cf;
+  box-shadow: inset 0 0 0 1px #5489f0;
+  font-weight: 650; }
+.leaseCycle input:focus-visible + span { outline: 2px solid #235fe4; }
+.rentPreview { display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #4b5f7d;
+  padding: 5px 2px 0; }
+.rentPreview b { color: #1852cf;
+  font-size: 17px;
+  overflow-wrap: anywhere; }
+/* order 70 */
+.contractFields { gap: 12px 12px; }
+/* order 73 */
+.rentPreview b { font-variant-numeric: tabular-nums; }
+/* order 87 */
+.entryDialog .contractFields { column-gap: 12px; row-gap: 13px; }
+/* order 89 */
+.entryDialog .contractFields > label, .entryDialog .contractFields > div > label { display: block; min-width: 0; }
+/* order 91 */
+.entryDialog .leaseTitle { margin: 7px 0 0;
+  padding-top: 6px;
+  font-size: 15px;
+  color: #334155; }
+.entryDialog .leaseCycle { margin-top: 2px; }
+.entryDialog .leaseCycle input { min-height: 0; margin: 0; }
+.entryDialog .leaseCycle span { line-height: 40px; }
+.entryDialog .rentPreview { background: #f0f5ff;
+  padding: 12px 14px;
+  border-radius: 10px; }
+.entryDialog .rentPreview b { font-variant-numeric: tabular-nums; }
+/* order 95 */
+@media (max-width: 410px) { .entryDialog .contractFields { column-gap: 10px; row-gap: 12px; } }
+/* order 124 */
+.leaseTitle { font-size:14px; line-height:22px; }
+/* order 134 */
+.rentPreview b { font-variant-numeric:tabular-nums; }
+/* order 141 */
+.contractFields { gap:8px 12px; }
+/* order 144 */
+.contractFields label { font-size:14px; line-height:22px; }
+/* order 147 */
+.leaseCycle span { background:#F1F3F6; color:var(--md-body); border:1px solid var(--md-line); border-radius:12px; line-height:44px; }
+.leaseCycle input:checked + span { background:var(--md-blue-soft); color:var(--md-blue); box-shadow:inset 0 0 0 1px var(--md-blue); font-weight:500; }
+.rentPreview { background:#F6F7F9; border-radius:12px; padding:12px; }
+.rentPreview b { color:var(--md-text); font-size:18px; font-weight:600; }
+/* order 153 */
+@media (max-width:380px) { .contractFields { gap:8px; } }
+/* order 175 */
+.entryDialog .contractFields { min-width: 0; max-width: 100%; }
+/* order 179 */
+@media (max-width: 360px) { .entryDialog .contractFields { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+/* order 191 */
+.entryDialog .leaseCycle { min-width: 0; }
+/* order 193 */
+@media (max-width: 360px) { .entryDialog .contractFields { grid-template-columns: minmax(0, 1fr); } }
+/* order 195 */
+@media (max-width: 360px) { .entryDialog .contractFields .fullRow { grid-column: 1; } }
+/* order 210 */
+#modal .contractFields { gap:8px 10px }
+/* order 213 */
+#modal .contractFields :is(input,select) { height:42px;padding:7px 9px;margin:0 }
+/* order 215 */
+#modal .leaseCycle > div { gap:4px }
+#modal .leaseCycle span { font-size:13px }
+/* order 224 */
+@media(max-width:370px) { #modal .contractFields { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+/* order 227 */
+@media(max-width:370px) { #modal .contractFields .fullRow { grid-column:1/-1 } }
+/* order 239 */
+#modal .leaseCycle input:checked+span { color:var(--accent-text) }
+/* order 243 */
+#modal #dialogBody .contractFields .fieldLabel { margin:0 }
+/* order 246 */
+#modal #dialogBody .contractFields input[type=date] { font-size:14px;padding-inline:4px }
+/* order 248 */
+#modal #dialogBody .leaseCycle { margin:2px 0 }
+/* order 257 */
+@media(max-width:359px) { #modal .contractFields :is(.field-start_date,.field-end_date,.field-next_due_date) { grid-column:1/-1 } }
+/* order 260 */
+@media(max-width:359px) { #modal .contractFields .fieldTitle { font-size:12px } }
+/* order 284 */
+body #modal .leaseCycle span { display:grid;place-items:center;font:var(--control-font);min-height:var(--control-height) }
+body #modal .leaseCycle input:checked+span { background:var(--action);color:var(--action-text);box-shadow:none }
+/* order 293 */
+body #modal .leaseTitle { color:var(--coffee) }
+/* order 296 */
+body #modal .leaseCycle input:checked+span { background:var(--action);color:var(--action-text) }
+/* order 311 */
+body #modal .contractFields > .moneyField.fullRow { grid-column:1 / -1;width:100% }
+/* order 327 */
+body #modal.contractDialog #dialogBody .contractFields { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 8px; }
+body #modal.contractDialog #dialogBody .contractFields > * { min-width:0;width:100%;margin:0 }
+body #modal.contractDialog #dialogBody .contractFields .fullRow { grid-column:1/-1 }
+body #modal.contractDialog #dialogBody .contractFields :is(.fieldLabel,label:not(.leaseCycle label)) { display:grid;gap:4px;color:var(--ink);font-weight:700;font-size:14px }
+body #modal.contractDialog #dialogBody .contractFields :is(input:not([type=radio]),select) { margin:0;width:100%;min-width:0;max-width:100%;box-sizing:border-box;height:42px;padding-inline:7px }
+body #modal.contractDialog #dialogBody .contractFields input[type=date] { font-size:15px!important;padding-inline:4px }
+body #modal.contractDialog #dialogBody .contractFields input[type=tel] { font-size:15px!important;padding-inline:5px }
+body #modal.contractDialog #dialogBody .contractFields :disabled:not([type=radio]) { opacity:1;color:#56534e;background:#f6f6f5;-webkit-text-fill-color:#56534e }
+body #modal.contractDialog #dialogBody .contractFields .leaseTitle { margin-top:3px }
+@media(max-width:359px) { body #modal.contractDialog #dialogBody .contractFields :is(.field-start_date,.field-end_date,.field-phone,.field-name) { grid-column:1/-1 } }

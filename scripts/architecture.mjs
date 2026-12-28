@@ -1,4 +1,5 @@
-import {readFileSync,readdirSync,existsSync,lstatSync} from "node:fs";
+import {orderedStyles} from "./scopes.mjs";
+import {readFileSync,readdirSync,lstatSync} from "node:fs";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
@@ -80,7 +81,8 @@ export function auditModule(name,source,ports){
 
 }
 export function compileModules(){
-  let js="",css="";
+  let js="";
+  const files=[["shared",readFileSync("packages/shared-ui/style.css","utf8")]];
   for(const name of readdirSync(root))assert(name==="registry.json"||Object.hasOwn(registry,name),"Unregistered module "+name);
   for(const [name,{factory,api,ports}] of Object.entries(registry)){
     const base=name+"/",file=base+"internal/module.js";
@@ -93,18 +95,9 @@ export function compileModules(){
     const args=ports.map(p=>p==="write"?"write:repositories."+name+"()":Object.hasOwn(bind,p)?p+":"+bind[p]:p).join(",");
     js+=src.replace(/^export /,"")+"\n";
     for(const fn of api)js+="function "+fn+"(...args){return "+factory+"({"+args+"})."+fn+"(...args)}\n";
-    if(existsSync(root+base+"internal/style.css")){
-      const rules=read(base+"internal/style.css");
-      const scope={contracts:"contractDialog",houses:"houseDialog"}[name];
-      assert(scope&&!/@(?!media)|url\s*\(/i.test(rules));
-      for(const m of rules.replace(/\/\*[\s\S]*?\*\//g,"").matchAll(/([^{}]+)\{/g)){
-        const selector=m[1].trim();
-        if(selector.startsWith("@media"))continue;
-        for(const item of selector.replace(/:(?:is|not)\([^{}]*\)/g,"").split(","))
-          assert(item.trim().startsWith("body #modal."+scope+" "),name+" unscoped CSS "+item);
-      }
-      css+="\n"+rules;
-    }
+    const style=base+"internal/style.css";
+    assert(!lstatSync(root+style).isSymbolicLink());
+    files.push([name,read(style)]);
   }
-  return {js,css};
+  return {js,css:orderedStyles(files)};
 }

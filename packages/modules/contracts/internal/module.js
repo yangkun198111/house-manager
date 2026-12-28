@@ -7,7 +7,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
     check(tenant, "未找到合同对应的租客资料");
     const hasPayments = live(read(), "rent_records").some((item) => item.contract_id === id);
     const fields =
-      '<div class="houseGrid">' +
+      '<div class="contractFields">' +
       '<div class="fullRow">' + select("house_id", "签约房源", houseOptions(), c.house_id) + "</div>" +
       '<strong class="fullRow leaseTitle">租客信息</strong>' +
       input("name", "租客姓名", tenant.name) +
@@ -56,7 +56,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
     const h = read().houses.find((h) => h.uuid === (id || options[0][0]));
     dialog(
       "新签合同",
-      '<div class="houseGrid">' +
+      '<div class="contractFields">' +
         '<div class="fullRow">' +
         select("house_id", "签约房源", options, id) +
         "</div>" +

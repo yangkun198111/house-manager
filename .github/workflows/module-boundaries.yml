@@ -16,3 +16,6 @@ jobs:
       - run: node scripts/check-local-sync.mjs
       - run: node scripts/review-27.mjs
       - run: node scripts/review-csv.mjs
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: node scripts/stress.mjs
+        timeout-minutes: 5

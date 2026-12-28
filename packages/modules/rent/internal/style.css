@@ -1,0 +1,170 @@
+/* order 12 */
+.dueItem::after { content: "";
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  flex: none; }
+/* order 14 */
+.dueGroup h3 { margin: 15px 0 4px;
+  color: #405575; }
+.dueItem { display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  color: #152541;
+  background: white;
+  border-radius: 0;
+  padding: 12px 4px;
+  border-bottom: 1px solid #edf1f7; }
+.dueItem + .dueItem { margin-left: 0; }
+.dueItem span { flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere; }
+.dueItem small { font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px; }
+.dueItem::after { color: #8294ad; }
+.dueItem .urgent { color: #bd2b39;
+  background: #ffedee; }
+/* order 50 */
+.refundChoice small { line-height: 1.5;
+  font-size: 13px; }
+/* order 53 */
+.refundChoice { display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid #edf1f7;
+  color: #152541;
+  font-weight: 600;
+  cursor: pointer; }
+/* order 56 */
+.refundChoice input { width: 19px;
+  height: 19px;
+  flex: none;
+  margin: 0;
+  accent-color: #235fe4; }
+/* order 59 */
+.refundChoice small { font-weight: 400;
+  margin: 1px 0 0; }
+/* order 97 */
+.leaseCard article.row { align-items: flex-start; gap: 12px; }
+.leaseCard article.row > div:first-child { flex: 1 1 0; min-width: 0; }
+.leaseCard article.row > div:last-child { display: flex; flex: 0 0 auto; max-width: none; width: 116px;
+  flex-wrap: wrap; justify-content: flex-end; align-content: flex-start;
+  gap: 6px; text-align: right; }
+.leaseCard article.row button { margin: 0; flex: 0 0 auto; min-width: 0;
+  white-space: nowrap; padding: 8px 10px;
+  line-height: 1.4; border-radius: 10px; }
+.leaseCard article.row button.primary { min-height: 38px; }
+.ledgerItem, .archivedLease { background: white; border-radius: 12px; margin: 10px 0;
+  box-shadow: 0 2px 6px #0b234807; overflow: hidden; }
+.ledgerItem summary, .archivedLease summary { display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 16px; cursor: pointer; list-style: none; }
+.ledgerItem summary::-webkit-details-marker, .archivedLease summary::-webkit-details-marker { display: none; }
+.ledgerItem summary > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.ledgerItem summary b { display: block; }
+.ledgerItem .expandLabel { flex: none; font-size: 13px; color: #235cd9; }
+.ledgerItem[open] .expandLabel { font-size: 0; }
+.ledgerItem[open] .expandLabel::after { content: "收起"; font-size: 13px; }
+.ledgerDetail, .archivedLease > div { padding: 12px 16px 16px; border-top: 1px solid #e3eaf3;
+  line-height: 1.9; font-size: 14px; overflow-wrap: anywhere; }
+.archivedLease summary { display: block; }
+.historyHint { font-size: 12px; color: #68778e; }
+/* order 99 */
+@media (max-width: 380px) { .leaseCard article.row > div:last-child { width: 104px; gap: 4px; } }
+@media (max-width: 380px) { .leaseCard article.row button { padding: 7px 8px; font-size: 12px; } }
+/* order 101 */
+.leaseCard { min-width: 0; }
+/* order 104 */
+.leaseCard article.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; }
+.leaseCard article.row > div:first-child { min-width: 0; }
+.leaseCard article.row > div:last-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 118px; max-width: 118px; gap: 6px; align-content: start; }
+.leaseCard article.row button { width: 100%; margin: 0; padding: 9px 5px; font-size: 13px; line-height: 1.35; white-space: nowrap; }
+.leaseCard article.row button.primary { grid-column: 1 / -1; min-height: 40px; }
+/* order 106 */
+.historyStack { display: grid; gap: 8px; }
+.historyStack .ledgerItem { margin: 0; }
+.historyArchive { border-radius: 12px; background: #eaf1ff; overflow: hidden; }
+.historyArchive > summary { list-style: none; cursor: pointer; padding: 13px 16px; color: #235cd9; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+.historyArchive > summary::-webkit-details-marker { display: none; }
+.archiveChevron { font-size: 20px; line-height: 1; transition: transform .2s; }
+.historyArchive[open] .archiveChevron { transform: rotate(180deg); }
+.historyArchiveItems { padding: 8px; background: #f5f7fa; display: grid; gap: 8px; }
+.ledgerItem summary { padding: 13px 14px; gap: 8px; }
+.ledgerItem .expandLabel { white-space: nowrap; }
+@media (max-width: 380px) { .leaseCard article.row { grid-template-columns: minmax(0, 1fr) 104px; gap: 7px; } }
+@media (max-width: 380px) { .leaseCard article.row > div:last-child { width: 104px; max-width: 104px; } }
+@media (max-width: 380px) { .leaseCard article.row button { font-size: 12px; padding: 8px 3px; } }
+/* order 112 */
+.leaseCard article, .ledgerItem, .historyArchive { border-radius: var(--card-radius); }
+/* order 116 */
+.leaseCard article.row { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.leaseCard article.row > div:first-child { width: 100%; min-width: 0; }
+.leaseCard article.row > div:last-child { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; max-width: none; gap: 8px; }
+.leaseCard article.row button, .leaseCard article.row button.primary { grid-column: auto; min-height: 40px; width: 100%; margin: 0; padding: 9px 4px; font-size: 13px; }
+.leaseCard article.row button.primary { order: 3; }
+.leaseDates, .leaseMeta { display: block; margin-top: 5px; }
+.leaseFacts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 7px; }
+.leaseFacts > span { white-space: nowrap; }
+.leaseFacts b { font-weight: 650; color: #243858; }
+/* order 118 */
+@media (max-width: 380px) { .leaseCard article.row { display: flex; } }
+@media (max-width: 380px) { .leaseCard article.row > div:last-child { width: 100%; max-width: none; } }
+@media (max-width: 380px) { .leaseCard article.row button { font-size: 12px; } }
+/* order 127 */
+.historyArchive, .ledgerItem { border-radius:16px; border-color:var(--md-line); }
+/* order 131 */
+.historyArchive { background:#fff; border:1px solid var(--md-line); }
+.historyArchive > summary { color:var(--md-body); }
+/* order 133 */
+.leaseFacts, .leaseMeta, .leaseDates, .ledgerItem b { font-variant-numeric:tabular-nums; }
+/* order 135 */
+.leaseCard article.row { gap:12px; }
+.leaseCard article.row > div:last-child { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.leaseCard article.row button { min-height:44px; background:#fff; border:1px solid var(--md-line); }
+.leaseCard article.row button.primary { background:var(--md-blue); border-color:var(--md-blue); }
+/* order 156 */
+@media (max-width:380px) { .leaseFacts { gap:4px 12px; } }
+/* order 158 */
+@media (prefers-reduced-motion:no-preference) { .historyArchiveItems { animation:historyEnter 200ms ease-in-out; } }
+/* order 199 */
+.appPage .leaseCard article.row, .appPage .ledgerItem, .appPage .historyArchive, .appPage .archivedLease { background:white;border:1px solid var(--line);box-shadow:none;border-radius:14px;margin:7px 0;padding:10px 12px }
+/* order 202 */
+.leaseTools { display:flex;gap:6px }
+.rentsPage > div.row .leaseTools button { font-size:13px;padding-inline:10px }
+.rentsPage .leaseCard article.row { display:flex;flex-direction:column;align-items:stretch }
+.rentsPage .leaseCard article.row > div:last-child { display:flex;gap:8px;width:100%;max-width:none;padding-top:6px;border-top:1px solid var(--line) }
+.rentsPage .leaseCard article.row > div:last-child:empty { display:none }
+.rentsPage .leaseCard article.row button { flex:1;margin:0;min-height:44px;border-radius:10px }
+.rentsPage .leaseCard article.row [data-a=close] { order:-1;color:#9a4140;border-color:transparent }
+.rentsPage .leaseCard article.row button.primary { flex:1.35 }
+.rentsPage .leaseCard .leaseFacts { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-block:2px;gap:6px }
+.rentsPage .leaseFacts span { white-space:normal;overflow-wrap:anywhere }
+.rentsPage .leaseFacts b { display:inline;font-size:15px }
+.rentsPage .leaseMeta { color:#38567c }
+/* order 221 */
+@media(max-width:370px) { .rentsPage > div.row .leaseTools { width:100% } }
+@media(max-width:370px) { .leaseTools button { flex:1 } }
+/* order 234 */
+.rentsPage .leaseCard article.row { gap:6px }
+.rentsPage .leaseCard article.row > div:first-child > b { font-size:16px }
+.rentsPage .leaseCard article.row small, .rentsPage .leaseDates, .rentsPage .leaseFacts, .rentsPage .leaseMeta { margin-top:3px }
+.rentsPage .leaseCard .leaseMeta { font-weight:550;color:#97400b }
+.rentsPage .historyStack { gap:6px }
+.rentsPage .historyStack :is(.ledgerItem,.historyArchive) { padding:0;margin:0 }
+.rentsPage .ledgerItem summary { padding:10px 12px }
+.rentsPage .ledgerItem small { margin-top:2px }
+.appPage .leaseTools button[data-a=depositManager] { color:var(--accent-text) }
+/* order 278 */
+body .appPage .leaseCard article.row button { flex:1 1 0;min-width:0;padding-inline:4px;white-space:normal }
+/* order 294 */
+.rentsPage .leaseCard .leaseMeta { color:var(--coffee) }
+/* order 313 */
+body .rentsPage .leaseCard .leaseFacts { grid-template-columns:1fr }
+/* order 315 */
+body .appPage .leaseDates, body .appPage .leaseMeta { color:var(--ink);font-size:14px; }

@@ -1,0 +1,223 @@
+/* order 2 */
+.stats { display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px; }
+/* order 7 */
+.hero { isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(115deg, #10244b, #214d9c 69%, #386be0);
+  padding: 23px 26px;
+  border-radius: 16px;
+  color: #d6e4ff;
+  box-shadow: 0 9px 20px #14356615;
+  margin-bottom: 10px; }
+.city { position: absolute;
+  width: 49%;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  max-height: 100%;
+  opacity: 0.72; }
+.heroTop { font-size: 14px;
+  margin-top: -6px; }
+.reportLink { padding: 6px 10px;
+  border-radius: 16px;
+  border: 1px solid #ffffff50;
+  color: white;
+  background: #ffffff1a;
+  font-size: 13px; }
+.reportLink::after { content: " ›"; }
+.stats span:last-child b { font-size: clamp(16px, 4.8vw, 21px); }
+/* order 9 */
+.hero strong { display: block;
+  font-size: 36px;
+  color: white;
+  letter-spacing: 0.6px;
+  margin: 3px 0 17px; }
+.hero h1 { color: white;
+  margin: 6px 0; }
+.stats { border-top: 1px solid #ffffff30;
+  padding-top: 14px;
+  font-size: 13px; }
+.stats span { flex: 1; }
+.stats b { display: block;
+  color: white;
+  font-size: 21px; }
+/* order 11 */
+.dueLink::after { content: "";
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  flex: none; }
+/* order 13 */
+.dueLink::after { float: right;
+  margin: 5px 3px 0 0; }
+/* order 41 */
+.login .hero { margin: 28px 0 16px; }
+/* order 65 */
+@media (max-width: 410px) { .hero { padding: 17px; } }
+/* order 74 */
+.stats b { font-variant-numeric: tabular-nums; }
+/* order 79 */
+.login .hero { margin: 24px 0 20px; }
+/* order 81 */
+.hero .city { width: 39%; right: -2%; opacity: .3; pointer-events: none; }
+.hero .stats { position: relative; z-index: 1; gap: 12px; }
+.hero .stats span { min-width: 0; }
+.hero .stats b { font-size: clamp(15px, 4vw, 20px); }
+.hero strong { position: relative; z-index: 1; }
+/* order 83 */
+@media (max-width: 410px) { .hero .city { width: 34%; opacity: .24; } }
+@media (max-width: 410px) { .hero .stats { gap: 6px; } }
+@media (max-width: 410px) { .hero .stats b { font-size: 15px; } }
+/* order 109 */
+.hero { border-radius: var(--card-radius); }
+/* order 114 */
+.hero .stats span { color: #fff; font-size: 12px; font-weight: 500; }
+.hero .stats b { color: #fff; font-weight: 750; }
+.dueLink { display: flex; align-items: center; gap: 10px; padding: 12px 16px; min-height: 62px; }
+.dueLink .dueSummary { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; line-height: 1.35; }
+.dueLink .dueSummary b { font-size: 14px; overflow-wrap: anywhere; }
+.dueLink .dueSummary small { font-size: 12px; color: #a33b45; }
+/* order 132 */
+.hero { padding:20px; }
+.hero strong { font-size:32px; line-height:40px; font-weight:600; font-variant-numeric:tabular-nums; }
+.hero .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.hero .stats span { color:#fff; font-size:12px; line-height:18px; }
+.hero .stats b { font-size:18px; line-height:26px; font-weight:600; }
+/* order 160 */
+.homePage .pageHeading { display:flex; flex-direction:row; justify-content:space-between;
+  align-items:center; gap:8px; margin:8px 0 12px; min-height:32px; }
+.homePage .pageHeading h1 { flex:0 0 auto; margin:0; font-size:20px; line-height:28px;
+  font-weight:600; color:#0F172A; }
+.homePage .pageHeading #status { display:inline-flex; align-items:center; flex:0 0 auto; gap:4px;
+  min-width:0; margin:0; padding:0; background:transparent; border:0;
+  min-height:28px; font-size:12px; line-height:18px;
+  color:#64748B; white-space:nowrap; font-weight:400; }
+.homePage .pageHeading #status::before { content:""; display:block; flex:none; width:6px; height:6px;
+  background:#24A580; border-radius:50%; }
+.homePage .hero { height:140px; min-height:140px; padding:16px; margin:0 0 12px;
+  border-radius:16px; display:flex; flex-direction:column;
+  justify-content:space-between; overflow:hidden; }
+.homePage .heroTop { margin:0; font-size:13px; line-height:18px; color:rgba(255,255,255,.85); }
+.homePage .hero strong { margin:0; font-size:28px; line-height:34px; font-weight:700;
+  color:#fff; font-variant-numeric:tabular-nums; white-space:nowrap;
+  position:relative; z-index:1; }
+.homePage .hero .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+  align-items:end; gap:4px; border-top:1px solid #ffffff30;
+  padding-top:8px; position:relative; z-index:1; }
+.homePage .hero .stats span { min-width:0; font-size:11px; line-height:16px;
+  color:rgba(255,255,255,.85); white-space:nowrap; }
+.homePage .hero .stats b { font-size:16px; line-height:22px; font-weight:600;
+  color:#fff; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.homePage .hero .city { opacity:.12; width:39%; max-height:100%; right:0; bottom:0;
+  pointer-events:none; clip-path:inset(0); }
+.homePage .hero .reportLink { min-height:28px; padding:4px 8px; font-size:12px; line-height:18px;
+  background:#ffffff1a; border-color:#ffffff50; color:#fff; }
+.homePage .hero + .row, .homePage .dueLink + .row { margin-top:20px; align-items:center; min-height:44px; }
+.homePage .hero + .row h2, .homePage .dueLink + .row h2 { font-size:16px; line-height:24px; font-weight:600; margin:0; }
+.homePage .hero + .row .primary, .homePage .dueLink + .row .primary { min-height:36px; height:36px; padding:6px 12px; border-radius:10px; }
+.homePage #search { height:44px; min-height:44px; margin:12px 0 10px;
+  border-radius:10px; padding:10px 12px; }
+.homePage .chips { display:flex; justify-content:flex-start; align-items:center;
+  gap:8px; margin:0 0 12px; }
+.homePage .chips button { min-height:34px; height:34px; padding:5px 12px; margin:0;
+  border-radius:10px; font-size:14px; }
+.homePage .chips button.selected { background:#2563EB; border-color:#2563EB; color:#fff; }
+/* order 162 */
+.homePage .houseCards .missingAddress { font-style:normal; color:#94A3B8; font-weight:400; }
+/* order 164 */
+@media(max-width:380px) { .homePage .hero .stats { gap:2px; } }
+@media(max-width:380px) { .homePage .hero .stats span { font-size:11px; } }
+/* order 197 */
+.appPage.homePage > div.row button.primary { height:auto;min-height:44px;margin:0;padding:9px 13px;border-radius:10px;white-space:nowrap }
+/* order 201 */
+.homePage .dueLink { min-height:48px;background:#fff8e6;color:#874604;border:0;padding:10px 12px }
+.homePage .dueLink .dueSummary small { color:#69451b }
+.homePage .houseCards { background:#fff;border-radius:14px;border:1px solid var(--line) }
+/* order 220 */
+@media(max-width:370px) { .homePage .houseTools { grid-template-columns:1fr } }
+/* order 230 */
+@media(min-width:700px) { .homePage #houses { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:8px } }
+@media(min-width:700px) { .homePage .houseCards .blank { grid-column:1/-1 } }
+/* order 232 */
+.homePage .dueLink { margin:8px 0;gap:7px;padding:7px 11px;min-height:44px }
+.homePage .dueLink .dueSummary { flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 8px }
+.homePage .dueSummary small { margin:0 }
+.homePage .dueLink i { animation:none;margin:0;background:#ce771b;flex:none }
+.homePage .propertySearch { display:flex;align-items:center;gap:8px;margin:9px 0 }
+.homePage .propertySearch #search { flex:1;min-width:0;height:44px;margin:0;padding:8px 11px;font-size:14px;background:white }
+.homePage .propertySearch button.primary { flex:none;min-height:44px;padding:8px 12px;border-radius:10px }
+.occupancy { display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid var(--line) }
+.occupancy button { flex:1;position:relative;background:none;color:#536779;border:0;min-height:44px;font-size:14px;padding:6px 3px;margin:0 }
+.occupancy b { font-size:13px;margin-left:5px;font-weight:600 }
+.occupancy button[aria-pressed=true] { color:var(--accent-text);font-weight:700 }
+.occupancy button[aria-pressed=true]::after { content:"";position:absolute;bottom:-1px;left:20%;right:20%;height:3px;border-radius:3px;background:var(--accent) }
+/* order 262 */
+@media(max-width:359px) { .homePage .propertySearch button.primary { padding-inline:9px } }
+/* order 270 */
+.occupancy button[aria-pressed=true]::after { background:var(--action) }
+/* order 276 */
+body .appPage .occupancy { gap:5px;padding:6px }
+body .appPage .occupancy button b { font:inherit;color:inherit }
+body .appPage .occupancy button::after { display:none }
+/* order 287 */
+.homePage .overview { background:var(--gold-card);border-radius:15px;color:#321a05;overflow:hidden }
+.balance { position:relative;padding:3px 15px 13px;isolation:isolate }
+.balanceHead { display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:550 }
+.balanceHead .reportLink { margin:0;padding-inline:6px 0;background:transparent !important;color:inherit !important }
+.balance strong { display:block;width:fit-content;max-width:100%;font-size:clamp(27px,7.9vw,36px);font-weight:750;line-height:1.28;letter-spacing:-.5px;overflow-wrap:anywhere;text-shadow:0 0 5px var(--gold-card) }
+.balance .city { position:absolute;right:3%;bottom:0;width:34%;height:auto;max-height:58%;color:#d9a33c;opacity:.58;z-index:-1;pointer-events:none }
+.stock { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;border-top:1px solid #efd9a3;padding:11px 0;font-size:14px }
+.stock span { display:flex;align-items:center;justify-content:center;gap:6px;line-height:18px }
+.stock span+span { border-left:1px solid #dfc58a }
+.stock b { font-size:17px;font-weight:700 }
+.homePage .dueLink { background:white;border:1px solid var(--line);color:var(--ink);display:flex;text-align:left !important;align-items:center }
+.homePage .dueLink .dueSummary { text-align:left;gap:2px 6px }
+.homePage .dueLink .dueSummary small { color:var(--muted) }
+.homePage .dueLink i { display:block;position:relative;background:none;border:2px solid #cd8b12;width:17px;height:17px;margin:0 3px 0 0 }
+.homePage .dueLink i::before { content:"";position:absolute;left:6px;top:2px;width:3px;height:5px;border-left:1.6px solid #b87a10;border-bottom:1.6px solid #b87a10 }
+.homePage .dueLink.overdue .dueSummary small { color:var(--danger) }
+.homePage .propertySearch { position:relative;margin:10px 0 4px }
+.homePage .propertySearch svg { position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--muted);width:18px;height:18px;pointer-events:none }
+.homePage .propertySearch #search { background:#f2f2f5;border:0;padding-left:35px;min-width:0;box-shadow:none }
+.homePage .propertySearch button.primary { white-space:nowrap;padding-inline:12px }
+.homePage .houseCards { border:none;box-shadow:none;border-radius:0 }
+body .homePage .occupancy { display:flex;justify-content:flex-start;gap:clamp(18px,8vw,42px);padding:0 2px;border-bottom:1px solid var(--line) }
+body .homePage .occupancy button { background:transparent !important;color:#494951 !important;padding-inline:0;flex:0 0 auto }
+body .homePage .occupancy button[aria-pressed=true] { color:var(--coffee) !important }
+body .homePage .occupancy button[aria-pressed=true]::after { display:block;content:"";position:absolute;inset:auto 0 -1px;height:3px;border-radius:2px;background:var(--coffee) }
+.homePage #houses .unitRow { padding:0;margin:0;box-shadow:none;border:0;border-bottom:1px solid var(--line);border-radius:0;background:white }
+.homePage #houses .unitLink { display:grid;grid-template-columns:minmax(0,1fr) auto 10px;align-items:center;gap:10px;width:100%;margin:0;padding:10px 5px 10px 2px !important;text-align:left !important;color:var(--ink) !important;background:white !important }
+.homePage .unitName { min-width:0;line-height:21px }
+.unitName b, .unitName small { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+.homePage .unitName b { font-size:16px;font-weight:650 }
+.homePage .unitName small { font-size:13px;color:var(--muted);font-weight:400;line-height:18px;margin:2px 0 0 }
+.homePage .unitPrice { font-size:16px;font-weight:700;text-align:right;overflow-wrap:anywhere;max-width:40vw }
+.homePage .unitPrice small { display:inline;font-size:12px;color:inherit;font-weight:450 }
+.unitLink .chevron { width:8px;height:8px;transform:rotate(45deg);border-top:1.7px solid #898991;border-right:1.7px solid #898991 }
+/* order 301 */
+@media(max-width:359px) { .homePage .propertySearch button.primary { padding-inline:8px } }
+@media(max-width:359px) { .homePage #houses .unitLink { gap:7px } }
+@media(max-width:359px) { .homePage .unitPrice, .homePage .unitName b { font-size:15px } }
+@media(max-width:359px) { .stock span { gap:4px } }
+/* order 304 */
+body .homePage .homeBooks { max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-bottom:10px }
+/* order 307 */
+body .homePage header .headerTools .avatarButton { background:radial-gradient(circle at center,#fff 0 15px,transparent 16px) !important; }
+/* order 309 */
+body .homePage header.balanceHead { display:flex;align-items:center;gap:2px;margin:0 -9px 4px 0;padding:0;min-height:44px;background:transparent;height:auto }
+body .homePage header.balanceHead h1 { margin:0 auto 0 0;flex:none;font-size:clamp(18px,5.25vw,21px);line-height:1.3;font-weight:700;color:inherit }
+body .homePage header.balanceHead .reportLink { font-size:13px;min-width:0;width:auto;white-space:nowrap;padding:0 4px }
+body .homePage .balance strong small { display:inline;font-size:13px;letter-spacing:0;font-weight:500;color:#785d3c }
+/* order 318 */
+body .homePage .propertySearch #search { height:auto;min-height:44px; }
+/* order 320 */
+body .unitName b { font-size:16px }
+/* order 322 */
+.balanceValue { display:flex;justify-content:space-between;align-items:center;gap:6px }
+body .balanceValue button.reportLink { margin:0;white-space:nowrap;padding:0 6px;background:#fff6dbea!important;flex:none }

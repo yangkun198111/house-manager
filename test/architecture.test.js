@@ -76,3 +76,14 @@ test("settlement rollback, duplicate delivery, miscalculation and concurrent che
   assert.equal(after.db.deposit_records.length,2);
   assert.equal(apply(empty(),setup,1).contracts.length,1);
 });
+
+import {auditStyles,orderedStyles} from "../scripts/scopes.mjs";
+test("module styles cannot claim other pages, global controls or adjacent roots",()=>{
+  for(const selector of ["body","button",".roomFields input",".contractFields, .alarmFields",":not(.contractFields)",".contractFields + button","[title='.contractFields']"]){
+    assert.throws(()=>auditStyles("contracts",selector+" {color:red}"),/unscoped CSS/);
+  }
+  assert.throws(()=>orderedStyles([["shared","/* order 1 */"],["contracts","/* order 1 */.contractFields {color:red}"]]),/Duplicate/);
+  const {css}=compileModules();
+  assert(!css.includes(".houseGrid"));
+  for(const name of ["roomFields","contractFields","alarmFields"])assert(css.includes("."+name));
+});

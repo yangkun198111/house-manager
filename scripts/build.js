@@ -33,9 +33,9 @@ writeFileSync(
 );
 const hash = createHash("sha256").update(src + origin);
 for (const name of ["index.html", "style.css"]) {
-  if(name==="style.css")writeFileSync("dist/"+name,readFileSync(ui+name,"utf8")+modules.css);
+  if(name==="style.css")writeFileSync("dist/"+name,modules.css);
   else copyFileSync(ui + name, "dist/" + name);
-  hash.update(readFileSync(ui + name));
+  hash.update(readFileSync("dist/" + name));
 }
 writeFileSync(
   "dist/sw.js",

@@ -1,0 +1,39 @@
+/* order 45 */
+.member { padding: 14px 0;
+  border-bottom: 1px solid #e6edf6;
+  overflow-wrap: anywhere; }
+/* order 47 */
+.member button { margin-top: 10px; }
+/* order 49 */
+.member small, .grant small { line-height: 1.5;
+  font-size: 13px; }
+/* order 52 */
+.grants { margin: 10px 0; }
+/* order 55 */
+.grant { display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid #edf1f7;
+  color: #152541;
+  font-weight: 600;
+  cursor: pointer; }
+/* order 58 */
+.grant input { width: 19px;
+  height: 19px;
+  flex: none;
+  margin: 0;
+  accent-color: #235fe4; }
+/* order 61 */
+.grant small { font-weight: 400;
+  margin: 1px 0 0; }
+/* order 206 */
+#modal .member button { margin:0;min-height:44px;padding:7px 10px;height:auto }
+/* order 217 */
+#modal .member { overflow-wrap:anywhere }
+/* order 219 */
+#modal .member button + button { margin-left:6px }
+/* order 252 */
+#modal .member { padding:10px;margin:6px 0 }
+/* order 254 */
+#modal .member button { font-size:13px }
