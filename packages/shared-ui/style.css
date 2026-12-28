@@ -647,3 +647,6 @@ body .appPage .headerTools button.privacy, body #modal button.privacy { backgrou
 body #modal #dialogBody .fieldTitle { font-size:14px;font-weight:700;color:#302a24;line-height:20px }
 /* order 325 */
 body #modal #dialogBody :is(input:not([type=checkbox],[type=radio]),select) { font:400 16px/1.35 system-ui,sans-serif!important;padding:7px 8px;min-height:40px;height:auto;min-width:0 }
+
+.login #auth label.rememberDevice {display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;margin:0 0 6px}
+body .login #auth .rememberDevice input[type=checkbox] {width:18px;height:18px;min-height:18px;margin:0;padding:0;accent-color:var(--coffee)}

@@ -111,7 +111,7 @@ try {
   await p.getByRole("heading", { name: "邮箱登录" }).waitFor();
   assert.equal(await p.getByLabel("邮箱地址").getAttribute("type"), "email");
   assert.equal(await p.getByText(/手机号|绑定邮箱/).count(), 0);
-  assert.equal(await p.locator("[name=trust]").count(), 0);
+  assert.equal(await p.locator("[name=trust]").isChecked(),false);
   await fill("account", "13800000000");
   assert.equal(
     await p
@@ -135,6 +135,7 @@ try {
   const password = crypto.randomUUID();
   await fill("password", password);
   await verify("register", username + "@example.org");
+  await p.locator("[name=trust]").check();
   await click("注册并登录");
   await idle();
   const accountButton = p.locator('header [data-a="account"]');
@@ -582,6 +583,7 @@ try {
   await fill("account", "second@example.org");
   await fill("password", password);
   await verify("register", "second@example.org");
+  await p.locator("[name=trust]").check();
   await click("注册并登录");
   await idle();
   assert.equal(await accountButton.innerText(), "S");

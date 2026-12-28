@@ -164,6 +164,100 @@ async function deviceKey(account) {
     Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("")
   );
 }
+// Pending revocations never use the current account's credentials. Only native
+// encrypted storage persists them. Web retries stay in this tab's memory.
+const revocationKeys="revocations_index";
+let revocationIO=Promise.resolve(),revoking=false,signingOut=false;
+const webRevocations=new Map();
+function revocationLock(fn){
+  const next=revocationIO.then(fn);
+  revocationIO=next.catch(()=>{});
+  return next;
+}
+async function pendingKeys(){
+  return native ? (await storage.get(revocationKeys)||[]) : Array.from(webRevocations.keys());
+}
+async function saveRevocation(item){
+  if(!native){webRevocations.set(item.key,item);return}
+  const keys=await pendingKeys();
+  await storage.set(item.key,item);
+  if(!keys.includes(item.key))await storage.set(revocationKeys,[...keys,item.key]);
+}
+async function clearRevocation(key){
+  if(!native){webRevocations.delete(key);return}
+  await storage.remove(key);
+  await storage.set(revocationKeys,(await pendingKeys()).filter(k=>k!==key));
+}
+async function revokeRequest(path,access,payload={}){
+  const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),10000);
+  try{
+    const r=await fetch(API+"/api/"+path,{
+      method:"POST",cache:"no-store",redirect:"error",signal:abort.signal,
+      headers:{"Content-Type":"application/json",...(access?{Authorization:"Bearer "+access}:{})},
+      body:JSON.stringify(payload)
+    });
+    if(r.status===401)return null;
+    if(!r.ok)throw Error("等待联网注销");
+    return await r.json();
+  }finally{clearTimeout(timeout)}
+}
+async function drainRevocations(){
+  if(revoking)return;
+  revoking=true;
+  try{
+    const keys=await revocationLock(pendingKeys);
+    for(const key of keys){
+      try{
+        if(!/^revoke[a-f0-9-]{36}_[a-f0-9-]{36}$/.test(key))continue;
+        const item=await revocationLock(()=>native?storage.get(key):webRevocations.get(key));
+        if(!item){await revocationLock(()=>clearRevocation(key));continue}
+        if(item.key!==key||key!=="revoke"+item.owner+"_"+item.id)continue;
+        if(item.until>Date.now()){
+          const send=async()=>{
+            if(item.device&&!await revokeRequest("forget-device",item.access,{device_token:item.device}))return false;
+            return !!await revokeRequest("logout",item.access);
+          };
+          if(!await send()){
+            // Expired access: rotate only the old session, never switch the UI.
+            const fresh=await revokeRequest("refresh",null,{refresh_token:item.refresh});
+            if(fresh){
+              if(fresh.account_id!==item.owner||!fresh.access_token||!fresh.refresh_token)continue;
+              item.access=fresh.access_token;
+              item.refresh=fresh.refresh_token;
+              await revocationLock(()=>saveRevocation(item));
+              if(!await send())continue;
+            }
+          }
+        }
+        await revocationLock(()=>clearRevocation(key));
+      }catch{ /* retry this account independently */ }
+    }
+  }catch{ /* native keystore may be temporarily unavailable */ }
+  finally{revoking=false}
+}
+async function signOut(forget){
+  if(signingOut||!session)return;
+  signingOut=true;
+  const old=session,turn=epoch;
+  try{
+    const trustKey=old.email?await deviceKey(old.email):null;
+    const device=forget&&trustKey?await storage.get(trustKey):null;
+    if(turn!==epoch||old!==session)return;
+    const id=uid(),owner=old.account_id;
+    const item={owner,id,key:"revoke"+owner+"_"+id,access:old.access_token,
+      refresh:old.refresh_token,device,until:Date.now()+30*86400000};
+    if(forget&&trustKey)await storage.remove(trustKey);
+    if(turn!==epoch||old!==session)return;
+    await revocationLock(()=>saveRevocation(item));
+    if(turn!==epoch||old!==session)return;
+    sessionStorage.removeItem("draft");
+    await switchTo(null);
+    void drainRevocations();
+  }finally{signingOut=false}
+}
+window.addEventListener("online",drainRevocations);
+setInterval(drainRevocations,60000);
+
 async function updateTrust() {
   const form = document.querySelector("#auth");
   if (
@@ -178,6 +272,7 @@ async function updateTrust() {
   const trusted =
     account.validity.valid && (await storage.get(await deviceKey(email)));
   if (!form.isConnected || account.value !== email) return;
+  if(form.elements.trust && !form.elements.trust.dataset.chosen)form.elements.trust.checked=!!trusted;
   otp.disabled = form.querySelector("#otpFields").hidden = !!trusted;
 }
 function pendingInvites() {
@@ -397,7 +492,7 @@ function accountPanel() {
       "<p>" +
       description +
       "</p>" +
-      primary("logout", "使用其他账号登录"),
+      primary("logout", "使用其他账号登录") + button("forgetLogout","退出并忘记此设备"),
   );
 }
 function renameProfile(origin) {
@@ -894,15 +989,9 @@ async function act(a, id) {
       }
       return;
     }
-    case "logout": {
-      const token = session.access_token;
-      sessionStorage.removeItem("draft");
-      await switchTo(null);
-      fetch(API + "/api/logout", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + token },
-      }).catch(() => {});
-    }
+    case "logout":return signOut(false);
+    case "forgetLogout":return signOut(true);
+
   }
 }
 document.addEventListener("click", (e) => {
@@ -910,8 +999,12 @@ document.addEventListener("click", (e) => {
   if (el) act(el.dataset.a, el.dataset.id || "").catch(showError);
 });
 document.addEventListener("input", (e) => {
-  if (e.target.form?.id === "auth" && e.target.name === "account")
+  if(e.target.form?.id==="auth"&&e.target.name==="trust")e.target.dataset.chosen="1";
+  if (e.target.form?.id === "auth" && e.target.name === "account"){
+    const trust=e.target.form.elements.trust;
+    if(trust){delete trust.dataset.chosen;trust.checked=false}
     updateTrust().catch(showError);
+  }
   if (e.target.name === "account" && e.target.form?.id === "auth") {
     e.target.form.elements.otp.value = "";
     updateSendButton();
@@ -952,7 +1045,8 @@ document.addEventListener("submit", async (e) => {
       return;
     }
     const key = await deviceKey(v.account);
-    v.trust_device = true;
+    v.trust_device = v.trust === "on";
+    delete v.trust;
     if (!register && !v.otp) v.device_token = await storage.get(key);
     const result = await post(register ? "register" : "login", v, false);
 
@@ -984,4 +1078,5 @@ window.addEventListener("hashchange", () => {
 storage
   .get("session")
   .then((s) => switchTo(s))
+  .then(drainRevocations)
   .catch(showError);

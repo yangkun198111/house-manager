@@ -108,6 +108,7 @@ function authView(register = false) {
  <div id="otpFields"><label for="otp">邮箱验证码</label>
  <div class="otp"><input id="otp" name="otp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required placeholder="6 位验证码">
  ${button("sendCode", "发送验证码")}</div></div>
+ ${migrate||reset?"":'<label class="rememberDevice"><input type="checkbox" name="trust">信任此设备，下次免邮箱验证</label>'}
  <button class="primary">${reset ? "确认重置密码" : migrate ? "确认迁移" : register ? "注册并登录" : "登录"}</button>
  <div class="authLinks">${button(register || migrate || reset ? "login" : "register", register || migrate || reset ? "返回登录" : "注册新账号")}
  ${!register && !migrate && !reset ? button("resetPassword", "忘记密码？") : ""}</div></form></section>`;

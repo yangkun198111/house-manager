@@ -45,6 +45,9 @@ try {
     const [otp]=await message;
     assert.equal(otp.address,account);
     await p.fill("[name=otp]",otp.code);
+    const trust=p.locator("[name=trust]");
+    assert.equal(await trust.isChecked(),false);
+    if(register)await trust.check();
     await click(register?"注册并登录":"登录");
     await p.waitForFunction(()=>!!state&&!busy&&!warning&&state.last);
     pages.push(p);
@@ -89,6 +92,28 @@ try {
   assert.deepEqual(await both(p=>p.evaluate(()=>[!!blocked,state.queue.length])),[[false,0],[true,1]]);
   assert.ok(await pages[1].evaluate(()=>!!state.conflict));
   console.log("Conflicting edit retained for review");
+  const [first,second]=pages;
+  const hasTrust=p=>p.evaluate(async()=>!!await storage.get(await deviceKey(session.email)));
+  assert.equal(await hasTrust(first),true);
+  assert.equal(await hasTrust(second),false);
+  await first.context().setOffline(true);
+  await first.evaluate(async()=>{
+    session.access_token="expired-test-token";
+    await act("forgetLogout");
+  });
+  await first.waitForFunction(()=>!revoking);
+  assert.equal(await first.evaluate(async email=>!!await storage.get(await deviceKey(email)),account),false);
+  assert.equal(await first.evaluate(()=>webRevocations.size),1);
+  assert.equal(await first.evaluate(()=>session),null);
+  const responses=[];
+  first.on("response",r=>{if(/\/(refresh|logout|forget-device)$/.test(r.url()))responses.push([r.url().split("/").pop(),r.status()])});
+  await first.context().setOffline(false);
+  await first.evaluate(()=>drainRevocations());
+  await first.waitForFunction(()=>!revoking&&!webRevocations.size);
+  assert.ok(responses.some(([path,status])=>path==="forget-device"&&status===200));
+  assert.ok(responses.some(([path,status])=>path==="logout"&&status===200));
+  assert.ok(await second.evaluate(()=>!!session&&state.queue.length===1));
+  console.log("Offline forget, expired access renewal and isolated logout passed");
 } finally {
   await browser.close();
   server.kill();
