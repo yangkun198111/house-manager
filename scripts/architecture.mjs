@@ -14,7 +14,7 @@ function parser(){
 const acorn=parser(),root="packages/modules/",read=p=>readFileSync(root+p,"utf8");
 const registry=JSON.parse(read("registry.json"));
 const restricted={
-  write:["houses","repairs","contracts","deposits"],settle:["rent"],memberRequest:["members"],
+  write:["houses","repairs","contracts","deposits"],settle:["rent"],memberRequest:["members"],setAgreement:["deposits"],
   vaultRecord:["houses"],vaultConflict:["houses"],utilityCipher:["houses","backup"]
 };
 const bind={
@@ -25,9 +25,9 @@ const bind={
   onVisibility:'f=>document.addEventListener("visibilitychange",f)',
   offVisibility:'f=>document.removeEventListener("visibilitychange",f)',
   vaultRecord:"id=>privateView(state.utilities?.[id])",vaultConflict:"id=>!!state.utilityConflicts?.[id]",
-  settle:"settlementPort()",memberRequest:"memberPort()"
+  setAgreement:"agreementPort()",settle:"settlementPort()",memberRequest:"memberPort()"
 };
-const allowed=new Set(("active alarmSettings allows allowed assertScope bindUtilities blank bookTitle button canCollectRent cents check city day depositLabels depositSummary dialog dueGroups dueSummary esc eyeGlyph filter focusContract firstLoad fullBackup group headerBar houseLabel houseOptions input live localDay masked memberName modal nameOf nextDue permissionKeys permissionLabels permissionSummary primary privacyButton profileCard propertyStats query repairHouse rightsFor row select sum uid utilityPanel utilityTypes validDate visibleLedger warning yuan").split(" "));
+const allowed=new Set(("leasePhase rentQuote active alarmSettings allows allowed assertScope bindUtilities blank bookTitle button canCollectRent cents check city day depositLabels depositSummary dialog dueGroups dueSummary esc eyeGlyph filter focusContract firstLoad fullBackup group headerBar houseLabel houseOptions input live localDay masked memberName modal nameOf nextDue permissionKeys permissionLabels permissionSummary primary privacyButton profileCard propertyStats query repairHouse rightsFor row select sum uid utilityPanel utilityTypes validDate visibleLedger warning yuan").split(" "));
 const banned=/^(?:session|scope|state|storage|commit|commitLocal|post|save|bridge|fetch|localStorage|indexedDB|sessionStorage|XMLHttpRequest|globalThis|window|document|navigator|HouseBridge|require|process|Function|eval|repository|repositories|readLedger|importLocal|transact|sync|constructor|__proto__)$/;
 export function auditModule(name,source,ports){
   const ast=acorn.parse(source,{ecmaVersion:"latest",sourceType:"module"});

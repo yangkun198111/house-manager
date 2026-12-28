@@ -1,4 +1,4 @@
-export function createRent({read, visibleLedger, live, focusContract, group, button, primary, row, nameOf, esc, yuan, canCollectRent, localDay, active, check, allowed, depositSummary, dialog, input, cents, settle, blank}) {
+export function createRent({read, visibleLedger, live, focusContract, group, button, primary, row, nameOf, esc, yuan, canCollectRent, localDay, active, check, allowed, depositSummary, dialog, input, cents, settle, blank, rentQuote}) {
   function rents() {
     const db = visibleLedger();
     const cs = live(db, "contracts").filter(
@@ -65,10 +65,11 @@ export function createRent({read, visibleLedger, live, focusContract, group, but
   function collectDialog(id,close){
     const c=active(read()).find(r=>r.uuid===id);
     check(c,"合同已更新，请重新打开");
+    const quote=close?null:rentQuote(c);
     const available=close&&allowed("bonds")&&allowed("checkout")?depositSummary(read(),id,localDay()).balance:0;
     dialog(close?"结清退租":"是否确定收租？",nameOf("houses",c.house_id)+
       (close?input("amount","实收尾款（元）","","number",false):
-        " · 本期 "+c.next_due_date+" 起，实收 ¥ "+yuan(c.rent_cents*c.pay_cycle))+
+        " · 本期 "+c.next_due_date+" 至 "+quote.end+(quote.partial?"（按计租月天数折算）":"")+"，实收 ¥ "+yuan(quote.amount))+
       (available?'<label class="refundChoice"><input type="checkbox" name="refundAll">同时退还剩余押金 ¥ '+yuan(available)+'</label>':""),
       v=>settle(c,close?cents(v.amount||"0"):null,v.refundAll?available:0),
       close?"结清并释放房源":"确定收租");

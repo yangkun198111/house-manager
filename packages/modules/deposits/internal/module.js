@@ -1,4 +1,4 @@
-export function createDeposits({read, allowed, blank, visibleLedger, localDay, depositSummary, live, group, row, nameOf, esc, yuan, button, check, dialog, primary, input, cents, validDate, uid, write, depositLabels}) {
+export function createDeposits({read, allowed, blank, visibleLedger, localDay, depositSummary, live, group, row, nameOf, esc, yuan, button, check, dialog, primary, input, cents, validDate, uid, write, depositLabels, setAgreement}) {
   function depositHeader(d){
     return '<section class="bondTotal"><span>金额</span><b>¥ '+yuan(d.balance)+'</b><div>'+
       [["实收",d.received],["退还",d.refunded],["扣除",d.deducted]].map(([label,n])=>
@@ -50,11 +50,21 @@ export function createDeposits({read, allowed, blank, visibleLedger, localDay, d
       },"确认"+depositLabels[kind]);
   }
 
+  function editAgreement(id){
+    const c=live(read(),"contracts").find(r=>r.uuid===id);
+    check(c&&allowed("import"),"请核对合同或权限");
+    return dialog(c.deposit_cents?"修改押金":"设置押金",nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+
+      input("amount","金额（元）",c.deposit_cents?c.deposit_cents/100:"","number"),v=>{
+        const amount=cents(v.amount);
+        check(amount>=depositSummary(read(),id).received,"金额不能低于累计实收");
+        return setAgreement(id,amount);
+      });
+  }
   function makeRefund(contractId,paidAt,balance){
     check(allowed("checkout")&&allowed("bonds")&&balance>0,"没有退押权限或押金已结清");
     check(depositSummary(read(),contractId,paidAt).balance===balance,"押金余额已变化");
     return ["deposit_records",{uuid:uid(),contract_id:contractId,kind:"refund",paid_at:paidAt,amount_cents:balance,remark:"退租退押"}];
   }
 
-  return Object.freeze({deposits, depositDetail, depositEntry, makeRefund});
+  return Object.freeze({deposits, depositDetail, depositEntry, editAgreement, makeRefund});
 }

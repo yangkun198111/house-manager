@@ -1,11 +1,12 @@
-export function createDashboard({read, active, live, localDay, masked, dueGroups, filter, booksCount, button, esc, bookName, firstLoad, last, warning, headerBar, blank, city, yuan, sum, dueSummary, query, primary, houseLabel}) {
+export function createDashboard({read, active, live, localDay, masked, dueGroups, filter, booksCount, button, esc, bookName, firstLoad, last, warning, headerBar, blank, city, yuan, sum, dueSummary, query, primary, houseLabel, leasePhase}) {
   function home() {
     const db = read(),
-      cs = active(db),
+      open = active(db),
       hs = live(db, "houses"),
       today = localDay();
+    const cs=open.filter(c=>c.start_date<=today);
     const privateHome=masked()||hs.some(h=>masked(h.uuid));
-    const alerts = dueGroups(cs, today);
+    const alerts = dueGroups(open, today);
     const counts=[hs.length,cs.length,hs.length-cs.length];
     const filters=["","已租","空置"].map((key,i)=>
       `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
@@ -13,7 +14,7 @@ export function createDashboard({read, active, live, localDay, masked, dueGroups
     if(firstLoad && !hs.length && !last)return picker+headerBar(true)+blank(warning||"正在加载房源…");
     return picker+`<section class="overview">
       <div class="balance">${headerBar(true)}
-        ${city()}<div class="balanceValue"><strong>¥ ${privateHome?"••••":yuan(sum(cs,"rent_cents"))}<small> / 月</small></strong>${privateHome?"":button("reports","数据统计","","reportLink")}</div></div>
+        ${city()}<div class="balanceValue"><strong>¥ ${privateHome?"••••":yuan(sum(cs.filter(c=>leasePhase(c,today)==="在租"),"rent_cents"))}<small> / 月</small></strong>${privateHome?"":button("reports","数据统计","","reportLink")}</div></div>
       <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>
       </section>
       ${alerts.length && !privateHome ? button("due",dueSummary(alerts,today),"",alerts.some(g=>g.items.some(c=>c[g.field]<today))?"alert dueLink overdue":"alert dueLink") : ""}
@@ -28,7 +29,8 @@ export function createDashboard({read, active, live, localDay, masked, dueGroups
       live(read(), "houses")
         .map((h) => {
           const c = leases.get(h.uuid),
-            status = c ? "已租" : "空置";
+            phase=c?leasePhase(c,localDay()):"空置",
+            status = c && phase!=="待起租" ? "已租" : "空置";
           if (
             (filter && filter !== status) ||
             (term&&masked(h.uuid)) || ![h.name,h.room_no,h.management_phone,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
@@ -37,7 +39,7 @@ export function createDashboard({read, active, live, localDay, masked, dueGroups
           const tenant=masked(h.uuid)?"••••":c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
           const amount=masked(h.uuid)?"••••":yuan(c?.rent_cents ?? h.base_rent_cents);
           return `<article class="unitRow"><button type="button" data-a="house" data-id="${esc(h.uuid)}" class="unitLink">
-            <span class="unitName"><b>${masked(h.uuid)?"••••":esc(houseLabel(h))}</b><small>${status} · ${esc(tenant)}</small></span>
+            <span class="unitName"><b>${masked(h.uuid)?"••••":esc(houseLabel(h))}</b><small>${phase==="在租"?status:phase} · ${esc(tenant)}</small></span>
             <span class="unitPrice">¥ ${amount}<small>/月</small></span><span class="chevron" aria-hidden="true"></span>
           </button></article>`;
         })

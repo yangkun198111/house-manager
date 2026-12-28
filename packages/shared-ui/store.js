@@ -236,7 +236,7 @@ function checkWebAlarm(now = new Date()) {
   const key = "hm:alarm:" + partition(scope);
   if (
     localStorage.getItem(key) === today ||
-    !dueGroups(active(state.db), today).length
+    !dueGroups(active(visibleLedger()), today).length
   )
     return;
   localStorage.setItem(key, today);

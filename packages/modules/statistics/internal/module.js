@@ -1,4 +1,4 @@
-export function createStatistics({read, allowed, dialog, button, select, houseOptions, modal, propertyStats, localDay, blank, row, esc, houseLabel, active, depositSummary, yuan}) {
+export function createStatistics({read, allowed, dialog, button, select, houseOptions, modal, propertyStats, localDay, blank, row, esc, houseLabel, active, depositSummary, yuan, leasePhase}) {
   function vacancyRate(count, total) {
     return total
       ? ((count * 100) / total).toLocaleString("zh-CN", {
@@ -61,7 +61,7 @@ export function createStatistics({read, allowed, dialog, button, select, houseOp
       if(mode==="deposit") {
         if(!allowed("bonds")){body.innerHTML=blank("没有查看押金流水的权限");return;}
         const {receive,refund,deduct}=stats.deposit;
-        const leases=active(read()).filter(c=>!picker.value||c.house_id===picker.value);
+        const leases=active(read()).filter(c=>leasePhase(c,localDay())==="在租"&&(!picker.value||c.house_id===picker.value));
         const agreed=leases.reduce((n,c)=>n+c.deposit_cents,0);
         const missing=leases.reduce((n,c)=>n+Math.max(0,c.deposit_cents-depositSummary(read(),c.uuid,localDay()).received),0);
         body.innerHTML='<section class="reportSummary"><span>在租合同约定押金</span><b>¥ '+yuan(agreed)+'</b><small>尚未登记实收 ¥ '+yuan(missing)+'</small></section>'+

@@ -164,27 +164,35 @@ async function deviceKey(account) {
     Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("")
   );
 }
-// Pending revocations never use the current account's credentials. Only native
-// encrypted storage persists them. Web retries stay in this tab's memory.
+// Native secure storage or a per-account encrypted envelope. No plaintext web token queue.
 const revocationKeys="revocations_index";
 let revocationIO=Promise.resolve(),revoking=false,signingOut=false;
-const webRevocations=new Map();
+const revocationOwner=key=>({account_id:key.slice(6,42),workspace_id:"logout"});
+async function readRevocation(key){
+  const box=await storage.get(key);
+  if(native||!box)return box;
+  return utilityCipher(revocationOwner(key),key,box,false);
+}
 function revocationLock(fn){
   const next=revocationIO.then(fn);
   revocationIO=next.catch(()=>{});
   return next;
 }
 async function pendingKeys(){
-  return native ? (await storage.get(revocationKeys)||[]) : Array.from(webRevocations.keys());
+  return native ? (await storage.get(revocationKeys)||[]) : Object.keys(localStorage).filter(k=>k.startsWith("hm:revoke")).map(k=>k.slice(3));
 }
 async function saveRevocation(item){
-  if(!native){webRevocations.set(item.key,item);return}
+  if(!native){
+    const box=await utilityCipher(revocationOwner(item.key),item.key,item,true);
+    await storage.set(item.key,box);
+    return;
+  }
   const keys=await pendingKeys();
   await storage.set(item.key,item);
   if(!keys.includes(item.key))await storage.set(revocationKeys,[...keys,item.key]);
 }
 async function clearRevocation(key){
-  if(!native){webRevocations.delete(key);return}
+  if(!native)return storage.remove(key);
   await storage.remove(key);
   await storage.set(revocationKeys,(await pendingKeys()).filter(k=>k!==key));
 }
@@ -209,7 +217,7 @@ async function drainRevocations(){
     for(const key of keys){
       try{
         if(!/^revoke[a-f0-9-]{36}_[a-f0-9-]{36}$/.test(key))continue;
-        const item=await revocationLock(()=>native?storage.get(key):webRevocations.get(key));
+        const item=await revocationLock(()=>readRevocation(key));
         if(!item){await revocationLock(()=>clearRevocation(key));continue}
         if(item.key!==key||key!=="revoke"+item.owner+"_"+item.id)continue;
         if(item.until>Date.now()){
@@ -246,9 +254,8 @@ async function signOut(forget){
     const id=uid(),owner=old.account_id;
     const item={owner,id,key:"revoke"+owner+"_"+id,access:old.access_token,
       refresh:old.refresh_token,device,until:Date.now()+30*86400000};
-    if(forget&&trustKey)await storage.remove(trustKey);
-    if(turn!==epoch||old!==session)return;
     await revocationLock(()=>saveRevocation(item));
+    if(forget&&trustKey)await storage.remove(trustKey);
     if(turn!==epoch||old!==session)return;
     sessionStorage.removeItem("draft");
     await switchTo(null);
@@ -769,17 +776,7 @@ async function act(a, id) {
       return depositDetail(id);
     case "depositReceive":
       return depositEntry(id,"receive");
-    case "setBond": {
-      const c=live(db,"contracts").find(r=>r.uuid===id);
-      check(c&&allowed("import"),"请核对合同或权限");
-      return dialog(c.deposit_cents?"修改押金":"设置押金",nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+
-        input("amount","金额（元）",c.deposit_cents?c.deposit_cents/100:"","number"),v=>{
-          const deposit_cents=cents(v.amount);
-          check(deposit_cents>=depositSummary(state.db,id).received,"金额不能低于累计实收");
-          if(deposit_cents===c.deposit_cents)return modal.close();
-          return commit([["contracts",{...c,deposit_cents}]]);
-        });
-    }
+    case "setBond":return editAgreement(id);
     case "depositDeduct":return depositEntry(id,"deduct");
     case "depositRefund":
       return depositEntry(id,"refund");
@@ -1077,6 +1074,16 @@ window.addEventListener("hashchange", () => {
 });
 storage
   .get("session")
-  .then((s) => switchTo(s))
+  .then(async s=>{
+    if(s)for(const key of await pendingKeys()){
+      if(!key.startsWith("revoke"+s.account_id+"_"))continue;
+      const item=await readRevocation(key);
+      if(item&&item.refresh===s.refresh_token){
+        if(item.device&&s.email)await storage.remove(await deviceKey(s.email));
+        return switchTo(null);
+      }
+    }
+    return switchTo(s);
+  })
   .then(drainRevocations)
   .catch(showError);

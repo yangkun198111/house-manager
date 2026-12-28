@@ -1,11 +1,12 @@
-export function createContracts({read, allowed, check, live, select, houseOptions, input, dialog, cents, active, validDate, modal, uid, localDay, day, nextDue, yuan, write}) {
+export function createContracts({read, allowed, check, live, select, houseOptions, input, dialog, cents, active, validDate, modal, uid, localDay, day, nextDue, yuan, write, rentQuote}) {
   function editContract(id) {
-    check(allowed("lease"), "没有合同编辑权限");
+    check(allowed("import"), "没有合同编辑权限");
     const c = read().contracts.find((item) => item.uuid === id && !item.is_deleted);
     check(c && c.status === "active", "只能编辑有效合同");
     const tenant = read().tenants.find((item) => item.uuid === c.tenant_id);
     check(tenant, "未找到合同对应的租客资料");
     const hasPayments = live(read(), "rent_records").some((item) => item.contract_id === id);
+    const lockHouse=hasPayments||[...read().deposit_records,...read().rent_records].some(x=>x.contract_id===id);
     const fields =
       '<div class="contractFields">' +
       '<div class="fullRow">' + select("house_id", "签约房源", houseOptions(), c.house_id) + "</div>" +
@@ -23,11 +24,12 @@ export function createContracts({read, allowed, check, live, select, houseOption
         .join("") +
       '</div></fieldset></div>';
     dialog("编辑合同", fields, (v) => {
-      check(allowed("lease"), "没有合同编辑权限");
+      check(allowed("import"), "没有合同编辑权限");
       check(v.name.trim(), "请填写租客姓名");
       const tenantUpdate = ["tenants", { ...tenant, name: v.name.trim(), phone: v.phone, id_card: v.id_card }];
       if (hasPayments) return write([tenantUpdate]);
       check(validDate(v.start_date) && validDate(v.end_date) && v.end_date >= v.start_date, "请检查合同日期");
+      if(lockHouse)v.house_id=c.house_id;
       check(!active(read()).some((item) => item.uuid !== id && item.house_id === v.house_id), "该房源已有有效合同");
       const rent_cents = cents(v.rent);
       const pay_cycle = Number(v.cycle);
@@ -36,11 +38,12 @@ export function createContracts({read, allowed, check, live, select, houseOption
         tenantUpdate,
         ["contracts", {
           ...c, house_id: v.house_id, start_date: v.start_date, end_date: v.end_date,
-          rent_cents, pay_cycle, next_due_date: v.start_date,
+          rent_cents, pay_cycle, next_due_date: c.start_date===v.start_date?c.next_due_date:v.start_date,
         }],
       ]);
     }, "保存修改");
     modal.classList.add("entryDialog");
+    if(lockHouse)modal.querySelector("form").elements.house_id.disabled=true;
     if (hasPayments) {
       const form = modal.querySelector("form");
       for (const key of ["house_id", "start_date", "end_date", "rent"]) form.elements[key].disabled = true;
@@ -87,7 +90,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
               `<label><input type="radio" name="cycle" value="${value}" ${value === 1 ? "checked" : ""}><span>${label}</span></label>`,
           )
           .join("") +
-        '</div></fieldset><div class="fullRow rentPreview" aria-live="polite"><span>每期租金</span><b></b></div></div>',
+        '</div></fieldset><div class="fullRow rentPreview" aria-live="polite"><span>首期租金</span><b></b></div></div>',
       (v) => {
         const tenant_id = uid();
         return write([
@@ -115,7 +118,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
       const preview = form.querySelector(".rentPreview b");
       try {
         preview.textContent =
-          "¥ " + yuan(cents(rent.value) * Number(cycle.value));
+          "¥ " + yuan(rentQuote({rent_cents:cents(rent.value),pay_cycle:Number(cycle.value),start_date:start_date.value,next_due_date:start_date.value,end_date:end_date.value}).amount);
       } catch {
         preview.textContent = "—";
       }
@@ -131,12 +134,14 @@ export function createContracts({read, allowed, check, live, select, houseOption
     cycle.forEach((el) => (el.onchange = updateRent));
     end_date.oninput = () => {
       autoEnd = false;
+      updateRent();
     };
     start_date.onchange = () => {
       const start = start_date.value;
       end_date.min = start;
       if (autoEnd && validDate(start) && start < "9999-01-01")
         end_date.value = day(nextDue(start, start, 12), -1);
+      updateRent();
     };
     end_date.min = start_date.value;
     updateRent();

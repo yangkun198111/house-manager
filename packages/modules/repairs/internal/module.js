@@ -4,6 +4,7 @@ export function createRepairs({read, visibleLedger, live, repairHouse, localDay,
     const list = live(db, "repairs")
       .filter((r) => !repairHouse || r.house_id === repairHouse)
       .sort((a, b) => b.repair_date.localeCompare(a.repair_date));
+    const incurred=list.filter(r=>r.repair_date<=localDay());
     const months = Array.from({ length: 6 }, (_, i) => {
       const d = new Date();
       d.setMonth(d.getMonth() + i - 5, 1);
@@ -11,7 +12,7 @@ export function createRepairs({read, visibleLedger, live, repairHouse, localDay,
     });
     const total = months.map((m) =>
       sum(
-        list.filter((r) => r.repair_date.startsWith(m)),
+        incurred.filter((r) => r.repair_date.startsWith(m)),
         "cost_cents",
       ),
     );
@@ -22,9 +23,9 @@ export function createRepairs({read, visibleLedger, live, repairHouse, localDay,
         [["", "全部房源"], ...houseOptions()],
         repairHouse,
       ) +
-      `<section class="card"><div class="repairTotals"><span>累计维修<b>¥ ${yuan(sum(list, "cost_cents"))}</b></span><span>房东承担<b>¥ ${yuan(
+      `<section class="card"><div class="repairTotals"><span>累计维修<b>¥ ${yuan(sum(incurred, "cost_cents"))}</b></span><span>房东承担<b>¥ ${yuan(
         sum(
-          list.filter((r) => r.payer === "房东"),
+          incurred.filter((r) => r.payer === "房东"),
           "cost_cents",
         ),
       )}</b></span></div><h3>近 6 个月</h3><div class="chart">${months.map((m, i) => `<div>${yuan(total[i])}<meter min="0" max="${Math.max(1, ...total)}" value="${total[i]}"></meter>${m.slice(5)} 月</div>`).join("")}</div></section>` +
@@ -47,7 +48,7 @@ export function createRepairs({read, visibleLedger, live, repairHouse, localDay,
     const body =
       select("house_id", "房屋", houseOptions(), r?.house_id || repairHouse) +
       input("item", "维修项目", r?.item) +
-      input("repair_date", "维修日期", r?.repair_date || localDay(), "date") +
+      input("repair_date", "维修日期", r?.repair_date || localDay(), "date").replace('type="date"','type="date" max="'+localDay()+'"') +
       '<div class="moneyField">' + input("cost", "金额（元）", r ? r.cost_cents / 100 : "", "number") + "</div>" +
       select(
         "payer",
@@ -73,8 +74,9 @@ export function createRepairs({read, visibleLedger, live, repairHouse, localDay,
       body +
         input("remark", "备注", r?.remark, "text", false) +
         (r ? button("delete", "移入回收站", kind + ":" + id, "danger") : ""),
-      (v) =>
-        write([
+      (v) => {
+        check(v.repair_date<=localDay(),"维修日期不能晚于今天");
+        return write([
           [
             kind,
             {
@@ -83,7 +85,8 @@ export function createRepairs({read, visibleLedger, live, repairHouse, localDay,
               cost_cents: cents(v.cost),
             },
           ],
-        ]),
+        ]);
+      },
     );
   }
 

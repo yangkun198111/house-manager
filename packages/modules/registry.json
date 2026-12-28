@@ -23,7 +23,8 @@
       "day",
       "nextDue",
       "yuan",
-      "write"
+      "write",
+      "rentQuote"
     ]
   },
   "repairs": {
@@ -81,7 +82,8 @@
       "houseLabel",
       "active",
       "depositSummary",
-      "yuan"
+      "yuan",
+      "leasePhase"
     ]
   },
   "dashboard": {
@@ -113,7 +115,8 @@
       "dueSummary",
       "query",
       "primary",
-      "houseLabel"
+      "houseLabel",
+      "leasePhase"
     ]
   },
   "utilities": {
@@ -206,7 +209,8 @@
       "deposits",
       "depositDetail",
       "depositEntry",
-      "makeRefund"
+      "makeRefund",
+      "editAgreement"
     ],
     "ports": [
       "read",
@@ -230,7 +234,8 @@
       "validDate",
       "uid",
       "write",
-      "depositLabels"
+      "depositLabels",
+      "setAgreement"
     ]
   },
   "rent": {
@@ -261,7 +266,8 @@
       "input",
       "cents",
       "settle",
-      "blank"
+      "blank",
+      "rentQuote"
     ]
   },
   "backup": {

@@ -30,6 +30,16 @@ const repositories=Object.freeze({
   deposits:repository(["deposit_records"],"deposit"),
   repairs:repository(["repairs"],"edit")
 });
+function agreementPort(){
+  const turn=epoch;
+  return (id,amount)=>{
+    sameTurn(turn);
+    const c=live(readLedger(),"contracts").find(r=>r.uuid===id);
+    check(c&&allowed("import")&&Number.isSafeInteger(amount)&&amount>=depositSummary(readLedger(),id).received,"押金金额或权限已变化");
+    if(amount===c.deposit_cents)return modal.close();
+    return commit([["contracts",{...c,deposit_cents:amount}]]);
+  };
+}
 function settlementPort(){
   const turn=epoch;
   return (lease,amount,refund)=>{

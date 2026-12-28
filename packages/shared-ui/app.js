@@ -29,7 +29,7 @@ function allowed(key) {
 function button(a, label, id = "", cls = "") {
   const key = {
     contract: "lease",
-    editContract: "lease",
+    editContract: "import",
     pay: "collect",
     close: "checkout",
     delete: "trash",
@@ -216,7 +216,7 @@ function dueGroups(contracts, today) {
 }
 function dueDialog() {
   const today = localDay();
-  const sections = dueGroups(active(state.db), today)
+  const sections = dueGroups(active(visibleLedger()), today)
     .map(({ label, field, items }) => {
       const rent = field === "next_due_date";
       return (
@@ -245,7 +245,7 @@ function dueDialog() {
                 "</b><small>" +
                 date +
                 (rent
-                  ? " 应收 ¥ " + yuan(c.rent_cents * c.pay_cycle)
+                  ? " 应收 ¥ " + yuan(rentQuote(c).amount)
                   : " 到期") +
                 '</small></span><em class="' +
                 (days <= 0 ? "urgent" : "") +

@@ -35,6 +35,32 @@ export function nextDue(start, from, cycle) {
 export const live = (db, k) => (db[k] || []).filter((r) => !r.is_deleted);
 export const active = (db) =>
   live(db, "contracts").filter((c) => c.status === "active");
+// An open lease reserves its room even before move-in and after expiry.
+export function leasePhase(c,today){
+  if(c.status!=="active"||c.is_deleted)return "已退租";
+  if(c.start_date>today)return "待起租";
+  return c.end_date<today?"到期未退":"在租";
+}
+export function rentQuote(c){
+  const start=c.next_due_date;
+  check(validDate(c.end_date)&&start<=c.end_date&&Number.isSafeInteger(c.rent_cents)&&c.rent_cents>0,"请核对租期和租金");
+  const next=nextDue(c.start_date,start,c.pay_cycle);
+  let month=start,amount=0,partial=false;
+  for(let i=0;i<c.pay_cycle&&month<=c.end_date;i++){
+    const until=nextDue(c.start_date,month,1);
+    if(until<=c.end_date)amount+=c.rent_cents;
+    else{
+      const days=(Date.parse(c.end_date)-Date.parse(month))/86400000+1;
+      const length=(Date.parse(until)-Date.parse(month))/86400000;
+      check(Number.isSafeInteger(c.rent_cents*days),"租金超出范围");
+      amount+=Math.round(c.rent_cents*days/length);
+      partial=days<length;
+    }
+    month=until;
+  }
+  check(Number.isSafeInteger(amount),"租金超出范围");
+  return {amount,next,end:next>c.end_date?c.end_date:day(next,-1),partial};
+}
 export function depositSummary(db, contractId, today = "9999-12-31") {
   let received=0, refunded=0, deducted=0;
   for(const row of live(db,"deposit_records")) {
@@ -101,7 +127,7 @@ export function propertyStats(db, today, houseId = "") {
   const ids = new Set(houses.map((h) => h.uuid));
   const contracts = live(db, "contracts").filter((c) => ids.has(c.house_id));
   const occupied = new Set(
-    contracts.filter((c) => c.status === "active").map((c) => c.house_id),
+    contracts.filter((c) => c.status === "active" && c.start_date<=today).map((c) => c.house_id),
   );
   const vacant = houses.filter((h) => !occupied.has(h.uuid));
   const leases = new Set(contracts.map((c) => c.uuid));
@@ -246,17 +272,18 @@ export function canCollectRent(c, today) {
 export function payment(c, uuid, today, settle = null) {
   check(c.status === "active" && !c.is_deleted);
   const start = c.next_due_date;
-  const next = nextDue(c.start_date, start, c.pay_cycle);
+
   const close = settle !== null;
   check(close || start <= c.end_date, "租金已收齐");
   check(close || canCollectRent(c, today), "交租日前 7 天才可收租");
-  const end = next > c.end_date ? c.end_date : day(next, -1);
+  const {end,next,amount}=close?{end:today,next:start,amount:settle}:rentQuote(c);
+  check(close||amount>0,"本期金额不足一分，请人工核对");
   const row = {
     uuid,
     contract_id: c.uuid,
     period_start: close ? today : start,
     period_end: close ? today : end,
-    amount_cents: close ? settle : c.rent_cents * c.pay_cycle,
+    amount_cents: amount,
     paid_at: today,
     remark: close ? "退租结清" : "周期收租",
   };
@@ -305,6 +332,13 @@ export function apply(db, changes, now) {
     };
     if (i < 0) out[k].push(row);
     else out[k][i] = row;
+  }
+  for(const [kind,row] of changes){
+    if(kind!=="contracts")continue;
+    const old=db.contracts.find(c=>c.uuid===row.uuid);
+    if(!old||old.house_id===row.house_id)continue;
+    check(![...db.rent_records,...db.deposit_records,...out.rent_records,...out.deposit_records]
+      .some(r=>r.contract_id===row.uuid),"已有收租或押金流水，不能更换房源");
   }
   validate(out);
   guardRooms(db,out,changes);
@@ -375,6 +409,15 @@ export function reconcile(db) {
   }
 }
 export function auditCommand(db,changes,command) {
+  // Recognize older two-row payments even if sent as general edits.
+  if((!command||command==="edit")&&changes.length===2){
+    const pair=changes.find(([k])=>k==="contracts");
+    const receipt=changes.find(([k,r])=>k==="rent_records"&&!r.is_deleted&&r.remark==="周期收租");
+    if(pair&&receipt&&active(db).some(c=>c.uuid===pair[1].uuid)){
+      changes=[pair,receipt];
+      command="collect";
+    }
+  }
   if(!command)return;
   check(["collect","checkout","settle","deposit","edit","restore"].includes(command),"不支持的操作版本");
   if(command==="edit"||command==="restore")return;
