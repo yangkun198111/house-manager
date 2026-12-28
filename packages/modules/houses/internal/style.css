@@ -1,0 +1,16 @@
+body #modal.houseDialog .houseGrid {display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,22%) minmax(82px,28%);gap:9px 7px}
+body #modal.houseDialog .houseGrid>* {min-width:0}
+body #modal.houseDialog .houseContact {grid-column:1/-1;display:grid;gap:8px;grid-template-columns:85px minmax(0,1fr)}
+body #modal.houseDialog #dialogBody .field-remark {display:grid;grid-column:1/-1;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:6px}
+body #modal.houseDialog #dialogBody .utilities {padding:6px 0 0;background:transparent;border:none;border-top:1px solid #eee;border-radius:0;margin:12px 0 0}
+body #modal.houseDialog #dialogBody .utilities .utilityLine {display:grid;grid-template-columns:34px minmax(0,1fr) 44px;gap:6px;align-items:center;margin:6px 0}
+body #modal.houseDialog #dialogBody .utilities .utilityLine b {padding:0;align-self:center}
+body #modal.houseDialog #dialogBody .utilities .secretBox {grid-column:2/-1;grid-template-columns:minmax(0,1fr) 44px;gap:6px}
+body #modal.houseDialog #dialogBody .utilities .secretBox[hidden] {display:none}
+body #modal.houseDialog #dialogBody .utilities button {padding:0;width:44px;margin:0;display:grid;place-items:center;background:var(--soft)!important;font-size:20px!important}
+body #modal.houseDialog #dialogBody .utilities button[aria-expanded=true] {background:#f4f3ee!important}
+body #modal.houseDialog footer {display:flex;gap:8px}
+body #modal.houseDialog footer button {flex:1;min-width:0;width:auto;margin:0}
+body #modal.houseDialog #dialogBody .utilities .utilityLine input {min-height:44px}
+body #modal.houseDialog #dialogBody .houseGrid input[type=number] {appearance:textfield;padding-inline:5px}
+body #modal.houseDialog #dialogBody .houseGrid input::-webkit-inner-spin-button {appearance:none;margin:0}

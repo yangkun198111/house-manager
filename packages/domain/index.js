@@ -221,6 +221,7 @@ export function validate(db) {
         "存在关联记录，请先处理关联单据",
       );
   }
+  reconcile(db);
   for (const c of live(db,"contracts")) {
     const movements=live(db,"deposit_records").filter(r=>r.contract_id===c.uuid)
       .sort((a,b)=>a.paid_at.localeCompare(b.paid_at)||Number(b.kind==="receive")-Number(a.kind==="receive"));
@@ -346,4 +347,56 @@ export function permissionSummary(book) {
   const items = rightsFor(book).map((k) => permissionLabels[k]);
   if (allows(book, "import")) items.push("导入与恢复备份");
   return items.length ? "查看 · " + items.join(" · ") : "仅查看";
+}
+
+// V3 business commands are replayable. Import and legacy snapshots use full ledger validation.
+export function reconcile(db) {
+  const totals=new Map();
+  const periods=new Set();
+  for(const r of live(db,"rent_records")){
+    const n=(totals.get(r.contract_id)||0)+r.amount_cents;
+    check(Number.isSafeInteger(n),"租金合计超出范围");
+    totals.set(r.contract_id,n);
+    if(r.remark==="周期收租"){
+      const key=r.contract_id+"/"+r.period_start;
+      check(!periods.has(key),"同一合同同一期租金不能重复入账");
+      periods.add(key);
+    }
+  }
+  const movements=new Map();
+  for(const r of live(db,"deposit_records")){
+    const m=movements.get(r.contract_id)||{receive:0,refund:0,deduct:0,balance:0};
+    m[r.kind]+=r.amount_cents;
+    m.balance+=r.kind==="receive"?r.amount_cents:-r.amount_cents;
+    movements.set(r.contract_id,m);
+  }
+  for(const m of movements.values()){
+    check(Number.isSafeInteger(m.balance)&&m.balance>=0&&m.balance===m.receive-m.refund-m.deduct,"押金流水对账失败");
+  }
+}
+export function auditCommand(db,changes,command) {
+  if(!command)return;
+  check(["collect","checkout","settle","deposit","edit","restore"].includes(command),"不支持的操作版本");
+  if(command==="edit"||command==="restore")return;
+  const isDeposit=command==="deposit",settle=command==="settle";
+  check(changes.length===(isDeposit?1:settle?3:2),"交易不完整");
+  const [kind,r]=changes[0],id=isDeposit?r.contract_id:r.uuid;
+  const c=live(db,"contracts").find(x=>x.uuid===id);
+  check(c,"合同不存在");
+  if(!isDeposit){
+    const [type,receipt]=changes[1];
+    check(kind==="contracts"&&type==="rent_records"&&!receipt.is_deleted&&!db.rent_records.some(x=>x.uuid===receipt.uuid),"租金流水重复或缺失");
+    const expected=payment(c,receipt.uuid,receipt.paid_at,command==="collect"?null:receipt.amount_cents);
+    for(const [i,fields] of [[0,["uuid","house_id","tenant_id","start_date","end_date","rent_cents","deposit_cents","next_due_date","pay_cycle","status","is_deleted"]],[1,["contract_id","period_start","period_end","amount_cents","remark"]]]){
+      for(const key of fields)check(changes[Number(i)][1][key]===expected[Number(i)][1][key],"收租金额、期间或合同状态不一致");
+    }
+  }
+  if(isDeposit||settle){
+    const [type,d]=changes[changes.length-1];
+    check(type==="deposit_records"&&d.contract_id===id&&!d.is_deleted&&!db.deposit_records.some(x=>x.uuid===d.uuid),"押金流水重复或合同不符");
+    const before=depositSummary(db,id,d.paid_at);
+    if(settle)check(d.kind==="refund"&&d.paid_at===changes[1][1].paid_at&&d.amount_cents===before.balance&&d.amount_cents===depositSummary(db,id).balance,"押金余额已变化，请重新核对");
+    const closing=before.balance+(d.kind==="receive"?d.amount_cents:-d.amount_cents);
+    check(Number.isSafeInteger(closing)&&closing>=0&&closing<=c.deposit_cents,"押金金额与余额不符");
+  }
 }

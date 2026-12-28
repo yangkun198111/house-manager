@@ -2053,37 +2053,6 @@ body .appPage .headerTools button.privacy,body #modal button.privacy {background
 body .balanceValue button.reportLink {margin:0;white-space:nowrap;padding:0 6px;background:#fff6dbea!important;flex:none}
 body #modal #dialogBody .fieldTitle,body #modal .utilities b {font-size:14px;font-weight:700;color:#302a24;line-height:20px}
 body #modal #dialogBody :is(input:not([type=checkbox],[type=radio]),select) {font:400 16px/1.35 system-ui,sans-serif!important;padding:7px 8px;min-height:40px;height:auto;min-width:0}
-body #modal.houseDialog .houseGrid {display:grid;grid-template-columns:minmax(0,1fr) minmax(64px,22%) minmax(82px,28%);gap:9px 7px}
-body #modal.houseDialog .houseGrid>* {min-width:0}
-body #modal.houseDialog .houseContact {grid-column:1/-1;display:grid;gap:8px;grid-template-columns:85px minmax(0,1fr)}
-body #modal.houseDialog #dialogBody .field-remark {display:grid;grid-column:1/-1;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:6px}
-body #modal.houseDialog #dialogBody .utilities {padding:6px 0 0;background:transparent;border:none;border-top:1px solid #eee;border-radius:0;margin:12px 0 0}
-body #modal.houseDialog #dialogBody .utilities .utilityLine {display:grid;grid-template-columns:34px minmax(0,1fr) 44px;gap:6px;align-items:center;margin:6px 0}
-body #modal.houseDialog #dialogBody .utilities .utilityLine b {padding:0;align-self:center}
-body #modal.houseDialog #dialogBody .utilities .secretBox {grid-column:2/-1;grid-template-columns:minmax(0,1fr) 44px;gap:6px}
-body #modal.houseDialog #dialogBody .utilities .secretBox[hidden] {display:none}
-body #modal.houseDialog #dialogBody .utilities button {padding:0;width:44px;margin:0;display:grid;place-items:center;background:var(--soft)!important;font-size:20px!important}
-body #modal.houseDialog #dialogBody .utilities button[aria-expanded=true] {background:#f4f3ee!important}
-body #modal.houseDialog footer {display:flex;gap:8px}
-body #modal.houseDialog footer button {flex:1;min-width:0;width:auto;margin:0}
 body #modal.concealed :is(form,footer) {display:none!important}
 body #modal.concealed:after {content:"房源信息已隐藏";display:block;padding:24px;text-align:center}
-body #modal.houseDialog #dialogBody .utilities .utilityLine input {min-height:44px}
-body #modal.houseDialog #dialogBody .houseGrid input[type=number] {appearance:textfield;padding-inline:5px}
-body #modal.houseDialog #dialogBody .houseGrid input::-webkit-inner-spin-button {appearance:none;margin:0}
 
-/* Contract and alarm grids must never inherit the three-column room editor. */
-body #modal.contractDialog #dialogBody .houseGrid {
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 8px;
-}
-body #modal.contractDialog #dialogBody .houseGrid > * {min-width:0;width:100%;margin:0}
-body #modal.contractDialog #dialogBody .houseGrid .fullRow {grid-column:1/-1}
-body #modal.contractDialog #dialogBody .houseGrid :is(.fieldLabel,label:not(.leaseCycle label)) {display:grid;gap:4px;color:var(--ink);font-weight:700;font-size:14px}
-body #modal.contractDialog #dialogBody .houseGrid :is(input:not([type=radio]),select) {margin:0;width:100%;min-width:0;max-width:100%;box-sizing:border-box;height:42px;padding-inline:7px}
-body #modal.contractDialog #dialogBody .houseGrid input[type=date] {font-size:15px!important;padding-inline:4px}
-body #modal.contractDialog #dialogBody .houseGrid input[type=tel] {font-size:15px!important;padding-inline:5px}
-body #modal.contractDialog #dialogBody .houseGrid :disabled:not([type=radio]) {opacity:1;color:#56534e;background:#f6f6f5;-webkit-text-fill-color:#56534e}
-body #modal.contractDialog #dialogBody .houseGrid .leaseTitle {margin-top:3px}
-@media(max-width:359px){
- body #modal.contractDialog #dialogBody .houseGrid :is(.field-start_date,.field-end_date,.field-phone,.field-name) {grid-column:1/-1}
-}

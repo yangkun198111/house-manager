@@ -83,44 +83,6 @@ async function importTable(text,name){
     },turn),"确认导入");
 }
 // Keep the recovery password and decrypted utility values out of app storage.
-async function recoveryKey(password,salt){
-  const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveKey"]);
-  return crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt,iterations:600000},base,
-    {name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-}
-function packBytes(bytes){
-  const chunks=[];
-  for(let n=0;n<bytes.length;n+=24576)chunks.push(btoa(String.fromCharCode(...bytes.subarray(n,n+24576))));
-  return chunks.join("");
-}
-function unpackBytes(text){
-  const raw=atob(text),buf=new Uint8Array(raw.length);
-  for(let i=0;i<raw.length;i++)buf[i]=raw.charCodeAt(i);
-  return buf;
-}
-async function protectLedger(owner,snapshot,password){
-  check(password.length>=12,"备份密码至少 12 位");
-  check(!Object.keys(snapshot.utilityConflicts||{}).length,"请先解决水电煤冲突");
-  const file=JSON.parse(fullBackup(owner,snapshot.db,Date.now(),snapshot));
-  const secrets=[];
-  for(const [id,encrypted] of Object.entries(snapshot.utilities||{})){
-    if(encrypted)secrets.push([id,await utilityCipher(owner,id,encrypted,false)]);
-  }
-  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-  const plaintext=new TextEncoder().encode(JSON.stringify({file,secrets}));
-  const data=await crypto.subtle.encrypt({name:"AES-GCM",iv},await recoveryKey(password,salt),plaintext);
-  return JSON.stringify({hmEncrypted:1,salt:packBytes(salt),iv:packBytes(iv),data:packBytes(new Uint8Array(data))});
-}
-async function unlockLedger(owner,box,password){
-  let contents;
-  try{
-    const key=await recoveryKey(password,unpackBytes(box.salt));
-    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unpackBytes(box.iv)},key,unpackBytes(box.data));
-    contents=JSON.parse(new TextDecoder().decode(plain));
-  }catch{throw Error("密码错误或备份已损坏")}
-  assertScope(owner,contents.file);
-  return contents;
-}
 function secureDialog(box){
   const turn=epoch,owner=scope;
   check(currentBook().role==="owner","仅物业所有者可以操作完整备份");
@@ -144,21 +106,6 @@ function secureDialog(box){
       modal.close();
     },box?"核对备份":"加密导出");
 }
-async function restoreSecrets(owner,original,merged,secrets){
-  const utilities={...original.utilities},utilityDirty={...original.utilityDirty};
-  const ids=new Set(merged.houses.map(h=>h.uuid));
-  let added=0,kept=0;
-  for(const [id,value] of secrets){
-    check(ids.has(id),"水电煤所属房源不存在");
-    // Never overwrite an existing or previously cleared vault entry.
-    if(utilities[id]||original.utilityVersions?.[id]||utilityDirty[id]||original.utilityConflicts?.[id]){kept++;continue}
-    utilities[id]=await utilityCipher(owner,id,value,true);
-    utilityDirty[id]=true;
-    added++;
-  }
-  return {utilities,utilityDirty,added,kept};
-}
-
 async function importData(text,name="",secrets=null) {
   if(text.trimStart().startsWith("{")){
     const box=JSON.parse(text);
@@ -207,132 +154,6 @@ async function importData(text,name="",secrets=null) {
       return importLocal(changes,patch||{});
     },turn),
     "确认导入",
-  );
-}
-function memberEditor(m) {
-  const existing = !!m;
-  const preset =
-    m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
-  const identity = existing
-    ? "<b>" + esc(memberName(m)) + "</b><small>" + esc(m.account) + "</small>"
-    : input("account", "受邀人邮箱", "", "email");
-  const options = permissionKeys
-    .map(
-      (k) =>
-        `<label class="grant"><input type="checkbox" name="${k}" ${allows(m, k) ? "checked" : ""}><span>${permissionLabels[k]}</span></label>`,
-    )
-    .join("");
-  dialog(
-    existing ? "编辑权限" : "添加成员",
-    identity +
-      select(
-        "preset",
-        "权限方案",
-        [
-          ["view", "仅查看"],
-          ["custom", "自定义权限"],
-          ["admin", "管理员 · 全部业务和成员管理"],
-        ],
-        preset,
-      ) +
-      '<div class="grants">' +
-      options +
-      '</div>' +
-      button("members", "返回成员列表"),
-    async (v) => {
-      const admin = v.preset === "admin";
-      const rights = admin
-        ? permissionKeys
-        : permissionKeys.filter((k) => v[k] === "on");
-      check(
-        !rights.includes("trash") ||
-          rights.includes("houses") ||
-          rights.includes("repairs"),
-        "删除与恢复需同时勾选房源维护或维修登记",
-      );
-      await post(scope.workspace_id + "/members", {
-        account: m?.account || v.account.trim(),
-        role: admin ? "admin" : "member",
-        status: m?.status ?? 1,
-        rights,
-        createOnly: !existing,
-      });
-      await members();
-    },
-    existing ? "保存权限" : "发送邀请",
-  );
-  const form = modal.querySelector("form"),
-    presetInput = form.elements.preset;
-  function refresh(reset) {
-    const admin = presetInput.value === "admin";
-    for (const key of permissionKeys) {
-      const box = form.elements[key];
-      if (admin || presetInput.value === "view") box.checked = admin;
-      else if (reset) box.checked = false;
-      box.disabled = admin;
-    }
-  }
-  presetInput.onchange = () => refresh(true);
-  for (const k of permissionKeys)
-    form.elements[k].onchange = () => {
-      presetInput.value = permissionKeys.some(
-        (key) => form.elements[key].checked,
-      )
-        ? "custom"
-        : "view";
-      refresh(false);
-    };
-  refresh(false);
-}
-async function members() {
-  const { members: list, pending = [] } = await post(
-    scope.workspace_id + "/members",
-  );
-  dialog(
-    "成员管理",
-    primary("addMember", "添加成员") +
-      pending
-        .map(
-          (i) =>
-            '<section class="member"><b>' +
-            esc(i.email) +
-            "</b><small>待对方确认 · " +
-            permissionSummary(i) +
-            "</small><small>" +
-            new Date(i.expires_at).toLocaleString() +
-            " 到期</small>" +
-            button("cancelInvite", "撤回邀请", i.id) +
-            "</section>",
-        )
-        .join("") +
-      list
-        .map((m) => {
-          const own = m.user_id === scope.account_id;
-          const locked = own || m.role === "owner";
-          const detail = (m.status ? "" : "已停用 · ") + permissionSummary(m);
-          return (
-            '<section class="member"><b>' +
-            esc(memberName(m)) +
-            (own ? "（我）" : "") +
-            "</b><small>" +
-            esc(m.account) +
-            "</small><small>" +
-            detail +
-            "</small>" +
-            (own
-              ? button("rename", "修改昵称", "members")
-              : locked
-                ? ""
-                : button("editMember", "编辑权限", JSON.stringify(m)) +
-                  button(
-                    "toggle",
-                    m.status ? "停用" : "启用",
-                    JSON.stringify(m),
-                  )) +
-            "</section>"
-          );
-        })
-        .join(""),
   );
 }
 async function deviceKey(account) {
@@ -606,56 +427,6 @@ function depositManager(){
   page=3;render();window.scrollTo(0,0);
 }
 const depositLabels={receive:"实收押金",refund:"退还押金",deduct:"扣除押金"};
-function depositHeader(d){
-  return '<section class="bondTotal"><span>金额</span><b>¥ '+yuan(d.balance)+'</b><div>'+
-    [["实收",d.received],["退还",d.refunded],["扣除",d.deducted]].map(([label,n])=>
-      '<span>'+label+'<strong>¥ '+yuan(n)+'</strong></span>').join("")+'</div></section>';
-}
-function deposits(){
-  if(!allowed("bonds"))return blank("没有查看押金流水的权限");
-  const db=visibleLedger(),today=localDay();
-  const list=live(db,"contracts").map(c=>({c,d:depositSummary(db,c.uuid,today)}));
-  const section=(title,rows)=>!rows.length?"":group(title+" · "+rows.length)+rows.map(({c,d})=>
-    row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
-      esc(c.start_date)+" 起 · 约定 ¥ "+yuan(c.deposit_cents)+"<br>实收 ¥ "+yuan(d.received)+" · 余额 ¥ "+yuan(d.balance),
-      button("depositDetail","管理",c.uuid))).join("");
-  return (db===state.db?"":blank("仅统计可见房源"))+depositHeader(depositSummary(db,null,today))+
-    section("在租",list.filter(x=>x.c.status==="active"))+
-    section("退租待结清",list.filter(x=>x.c.status==="closed"&&x.d.balance))+
-    section("历史租约",list.filter(x=>x.c.status==="closed"&&!x.d.balance))+
-    (list.length?"":blank("暂无租约"));
-}
-function depositDetail(id) {
-  const c=live(state.db,"contracts").find(r=>r.uuid===id);
-  check(c,"合同不存在");
-  const d=depositSummary(state.db,id,localDay());
-  const records=live(state.db,"deposit_records").filter(r=>r.contract_id===id).sort((a,b)=>b.paid_at.localeCompare(a.paid_at));
-  dialog("押金详情",'<b>'+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+'</b>'+
-    depositHeader(d)+'<small>'+esc(c.start_date)+' 起 · 约定 ¥ '+yuan(c.deposit_cents)+'</small>'+
-    (allowed("import")?button("setBond",c.deposit_cents?"修改押金":"设置押金",id):"")+
-    (allowed("collect")&&d.received<c.deposit_cents?primary("depositReceive",c.status==="closed"?"补录已收押金":"收取押金",id):"")+
-    (allowed("checkout")&&d.balance>0?'<div class="bondActions">'+primary("depositRefund","退还押金",id)+button("depositDeduct","扣除押金",id)+'</div>':"")+
-    '<h3>押金流水</h3>'+(records.map(r=>row(depositLabels[r.kind]+" ¥ "+yuan(r.amount_cents),esc(r.paid_at+" · "+(r.remark||"无备注")))).join("")||blank("暂无押金流水"))+
-    button("depositManager","返回押金管理"));
-}
-function depositEntry(id,kind) {
-  const c=live(state.db,"contracts").find(r=>r.uuid===id);
-  check(c && allowed(kind==="receive"?"collect":"checkout"),"没有此项操作权限");
-  const d=depositSummary(state.db,id,localDay());
-  const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
-  check(max>0,"当前无可登记金额");
-  dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):depositLabels[kind],
-    "<b>"+nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id)+"</b>"+
-    input("amount","金额（元）",kind==="deduct"?"":(max/100).toFixed(2),"number").replace('min="0"','inputmode="decimal" min="0.01" max="'+(max/100).toFixed(2)+'"')+
-    input("paid_at","发生日期",localDay(),"date")+
-    input("remark","备注（选填）","","text",false),
-    v=>{
-      const amount=cents(v.amount);
-      check(amount>0&&amount<=max,"押金金额超出可登记范围");
-      check(validDate(v.paid_at)&&v.paid_at<=localDay(),"发生日期不能晚于今天");
-      return commit([["deposit_records",{uuid:uid(),contract_id:id,kind,amount_cents:amount,paid_at:v.paid_at,remark:v.remark}]]);
-    },"确认"+depositLabels[kind]);
-}
 function conflictSummary() {
   const data=state.conflict;
   if(!data)return "";
@@ -936,20 +707,7 @@ async function act(a, id) {
     case "editContract":
       return editContract(id);
     case "pay":
-    case "close": {
-      const c = active(db).find((r) => r.uuid === id),
-        close = a === "close";
-      return dialog(
-        close ? "结清退租" : "是否确定收租？",
-        nameOf("houses", c.house_id) +
-          (close
-            ? input("amount", "实收尾款（元）", "", "number", false)
-            : ` · 本期 ${c.next_due_date} 起，实收 ¥ ${yuan(c.rent_cents * c.pay_cycle)}`),
-        (v) =>
-          commit(payment(c, uid(), localDay(), close ? cents(v.amount || "0") : null)),
-        close ? "结清并释放房源" : "确定收租",
-      );
-    }
+    case "close":return collectDialog(id,a==="close");
     case "delete": {
       const [kind,key]=id.split(":");
       return archiveDialog(kind,key);

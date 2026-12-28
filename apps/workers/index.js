@@ -4,6 +4,7 @@ import { validEmail } from "./delivery.js";
 import { sendCode, verifyCode, digest } from "./otp.js";
 import {
   types,
+  auditCommand,
   allows,
   linkedRecords,
   inTrash,
@@ -756,6 +757,10 @@ async function route(request, env) {
       code: "WRITE_DENIED",
       membership,
     });
+  if(op.command){
+    check(op.protocol===3,"同步协议版本不匹配");
+    auditCommand(db,changes,op.command);
+  }
   const next = changes.length ? apply(db, changes, now) : db;
   const entries=[];
   if(op.history!==undefined){

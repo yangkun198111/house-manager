@@ -6,11 +6,8 @@ android {
   applicationId 'cn.house.manager'
   minSdk 26
   targetSdk 35
-  versionCode (System.getenv('CI_VERSION_CODE') ? 20001 + System.getenv('CI_VERSION_CODE').toInteger() : 20001)
-  // Keep the visible versionName in the APK manifest (not just the filename).
-  def buildRun = (System.getenv('CI_VERSION_CODE') ?: '0').toInteger()
-  def patchBase = (System.getenv('CI_VERSION_PATCH_BASE') ?: '0').toInteger()
-  versionName "2.0.${Math.max(0, buildRun - patchBase)}"
+  versionCode (30000 + (System.getenv('CI_VERSION_CODE') ?: '0').toInteger())
+  versionName "3.0.0"
  }
  sourceSets.main.assets.srcDirs = ['../../../dist']
  compileOptions {

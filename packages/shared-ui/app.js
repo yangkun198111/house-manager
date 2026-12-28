@@ -166,6 +166,13 @@ function positionIslands(nav, target) {
 
 // Keep at most one entry per tab, scoped to the current login and workspace.
 let tabTrail = [], trailEpoch = -1;
+function renderPage(){
+  try{return [home,rents,repairs,deposits,settings][page]()}
+  catch(error){
+    console.error("Page render failed",page,error?.name);
+    return blank("页面暂时无法显示，其他功能仍可使用")+button("tab","重新加载",page);
+  }
+}
 function render() {
   if (!session || trailEpoch!==epoch) { tabTrail=[]; trailEpoch=epoch; }
   if (session) {
@@ -178,7 +185,7 @@ function render() {
 
 
  ${blocked ? button("resolve", "同步暂停 · " + esc(warning || "核对版本冲突"), "", "alert") : ""}
- ${masked()&&page>0&&page<4?blank("房源信息已隐藏"):[home, rents, repairs, deposits, settings][page]()}
+ ${masked()&&page>0&&page<4?blank("房源信息已隐藏"):renderPage()}
  <nav aria-label="主导航" class="islandNav">
    <div class="islandTrack" aria-hidden="true"><span class="islandOrb"></span></div>
    ${labels.map((l,i)=>button("tab", '<span class="islandLabel">'+icon(i)+l+'</span>', i, page===i?"selected":"")).join("")}
@@ -266,147 +273,8 @@ function dueSummary(alerts, today) {
     '</b><small>' + esc(when) + " · " + esc(first.c[first.field]) +
     (items.length > 1 ? " · 另有 " + (items.length - 1) + " 项提醒" : "") + '</small></span>';
 }
-function home() {
-  const db = state.db,
-    cs = active(db),
-    hs = live(db, "houses"),
-    today = localDay();
-  const privateHome=masked()||hs.some(h=>masked(h.uuid));
-  const alerts = dueGroups(cs, today);
-  const counts=[hs.length,cs.length,hs.length-cs.length];
-  const filters=["","已租","空置"].map((key,i)=>
-    `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
-  const picker=session.books?.length>1?button("books",esc(bookTitle(currentBook()))+" · 切换物业","","homeBooks"):"";
-  if(firstLoad && !hs.length && !state.last)return picker+headerBar(true)+blank(warning||"正在加载房源…");
-  return picker+`<section class="overview">
-    <div class="balance">${headerBar(true)}
-      ${city()}<div class="balanceValue"><strong>¥ ${privateHome?"••••":yuan(sum(cs,"rent_cents"))}<small> / 月</small></strong>${privateHome?"":button("reports","数据统计","","reportLink")}</div></div>
-    <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>
-    </section>
-    ${alerts.length && !privateHome ? button("due",dueSummary(alerts,today),"",alerts.some(g=>g.items.some(c=>c[g.field]<today))?"alert dueLink overdue":"alert dueLink") : ""}
-    <div class="propertySearch"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" aria-label="搜索房源、地址或租客" placeholder="搜索房源或租客" value="${esc(query)}">${primary("house","＋ 新增房源")}</div>
-    <div class="houseCards"><div class="occupancy" role="group" aria-label="房源筛选">${filters}</div><div id="houses">${houseList()}</div></div>`;
-}
-function vacancyRate(count, total) {
-  return total
-    ? ((count * 100) / total).toLocaleString("zh-CN", {
-        maximumFractionDigits: 1,
-      }) + "%"
-    : "—";
-}
-function reportDialog() {
-  dialog(
-    "数据统计",
-    '<div class="reportTabs">' +
-      [
-        ["rent", "租金"],
-        ["vacancy", "空置率"],
-        ["repair", "维修"],
-        ["deposit", "押金"],
-      ]
-        .map(
-          ([key, label]) =>
-            `<button type="button" data-report="${key}">${label}</button>`,
-        )
-        .join("") +
-      "</div>" +
-      select(
-        "reportHouse",
-        "统计范围",
-        [["", "全部房源"], ...houseOptions()],
-        "",
-      ) +
-      '<div class="reportBody" aria-live="polite"></div>',
-  );
-  const picker = modal.querySelector("[name=reportHouse]"),
-    body = modal.querySelector(".reportBody"),
-    tabs = modal.querySelectorAll("[data-report]");
-  let mode = "rent";
-  function draw() {
-    for (const tab of tabs)
-      tab.setAttribute("aria-pressed", String(tab.dataset.report === mode));
-    const stats = propertyStats(state.db, localDay(), picker.value);
-    if (!stats.total) {
-      body.innerHTML = blank("暂无房源");
-      return;
-    }
-    if (mode === "vacancy") {
-      const { total, vacant, occupied } = stats;
-      const percent = (vacant.length * 100) / total;
-      body.innerHTML =
-        `<section class="vacancyPanel"><div class="vacancyRing"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" stroke="#efe4cf"/><circle cx="50" cy="50" r="43" stroke="#e9b43b" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 50 50)"/></svg><b>${vacancyRate(vacant.length, total)}</b></div><div>当前空置率<small>空置 ${vacant.length} 套 / 共 ${total} 套</small><small>已租 ${occupied} 套</small></div></section><h3>空置房源</h3>` +
-        (vacant
-          .map((h) =>
-            row(
-              esc(houseLabel(h)),
-              esc(h.management_phone||""),
-              button("house", "详情", h.uuid),
-            ),
-          )
-          .join("") || blank("房源已全部出租"));
-      return;
-    }
-    if(mode==="deposit") {
-      if(!allowed("bonds")){body.innerHTML=blank("没有查看押金流水的权限");return;}
-      const {receive,refund,deduct}=stats.deposit;
-      const leases=active(state.db).filter(c=>!picker.value||c.house_id===picker.value);
-      const agreed=leases.reduce((n,c)=>n+c.deposit_cents,0);
-      const missing=leases.reduce((n,c)=>n+Math.max(0,c.deposit_cents-depositSummary(state.db,c.uuid,localDay()).received),0);
-      body.innerHTML='<section class="reportSummary"><span>在租合同约定押金</span><b>¥ '+yuan(agreed)+'</b><small>尚未登记实收 ¥ '+yuan(missing)+'</small></section>'+
-        '<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(receive.all-refund.all-deduct.all)+'</b><div><span>累计实收<br>¥ '+yuan(receive.all)+'</span><span>累计退还<br>¥ '+yuan(refund.all)+'</span><span>累计扣除<br>¥ '+yuan(deduct.all)+'</span></div></section>'+
-        '<h3>本月实收 ¥ '+yuan(receive.month)+' · 退还 ¥ '+yuan(refund.month)+' · 扣除 ¥ '+yuan(deduct.month)+'</h3>'+
-        '<h3>今年实收 ¥ '+yuan(receive.year)+' · 退还 ¥ '+yuan(refund.year)+' · 扣除 ¥ '+yuan(deduct.year)+'</h3>'+button('depositManager','打开押金管理');
-      return;
-    }
-    const rent = mode === "rent",
-      series = stats[mode],
-      max = Math.max(...series.values, 1);
-    body.innerHTML =
-      `<section class="reportSummary"><span>本月${rent ? "实收租金" : "维修支出"}</span><b>¥ ${yuan(series.month)}</b><div><span>今年累计<br>¥ ${yuan(series.year)}</span><span>全部累计<br>¥ ${yuan(series.all)}</span></div></section>
- <small>${rent ? "" : "累计房东承担 ¥ " + yuan(series.landlord) + " · 租客承担 ¥ " + yuan(series.all - series.landlord)}</small>
- <h3>近 6 个月（元）</h3>` +
-      stats.months
-        .map(
-          (month, index) =>
-            `<div class="reportBar"><span>${month}</span><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="${(series.values[index] * 100) / max}" height="10" fill="${rent ? "#edb431" : "#98856b"}"/></svg><b>${yuan(series.values[index])}</b></div>`,
-        )
-        .join("");
-  }
-  picker.onchange = draw;
-  for (const tab of tabs)
-    tab.onclick = () => {
-      mode = tab.dataset.report;
-      draw();
-    };
-  draw();
-}
-function houseList() {
-  const leases=new Map(active(state.db).map(c=>[c.house_id,c]));
-  const tenants=new Map(live(state.db,"tenants").map(t=>[t.uuid,t.name]));
-  const term=query.trim().toLowerCase();
-  return (
-    live(state.db, "houses")
-      .map((h) => {
-        const c = leases.get(h.uuid),
-          status = c ? "已租" : "空置";
-        if (
-          (filter && filter !== status) ||
-          (term&&masked(h.uuid)) || ![h.name,h.room_no,h.management_phone,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
-        )
-          return "";
-        const tenant=masked(h.uuid)?"••••":c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
-        const amount=masked(h.uuid)?"••••":yuan(c?.rent_cents ?? h.base_rent_cents);
-        return `<article class="unitRow"><button type="button" data-a="house" data-id="${esc(h.uuid)}" class="unitLink">
-          <span class="unitName"><b>${masked(h.uuid)?"••••":esc(houseLabel(h))}</b><small>${status} · ${esc(tenant)}</small></span>
-          <span class="unitPrice">¥ ${amount}<small>/月</small></span><span class="chevron" aria-hidden="true"></span>
-        </button></article>`;
-      })
-      .join("") || blank(query||filter?"暂无匹配房源":"暂无房源")
-  );
-}
-// A view-only projection. Never use it for exports, validation or writes.
 function visibleLedger(){
-  const db=state.db;
+  const db=readLedger();
   const hidden=new Set(live(db,"houses").filter(h=>masked(h.uuid)).map(h=>h.uuid));
   if(!hidden.size)return db;
   const contracts=db.contracts.filter(c=>!hidden.has(c.house_id));
@@ -414,131 +282,6 @@ function visibleLedger(){
   return {...db,contracts,repairs:db.repairs.filter(r=>!hidden.has(r.house_id)),
     rent_records:db.rent_records.filter(r=>visible.has(r.contract_id)),
     deposit_records:db.deposit_records.filter(r=>visible.has(r.contract_id))};
-}
-function rents() {
-  const db = visibleLedger();
-  const cs = live(db, "contracts").filter(
-    (c) => c.status === "active" && (!focusContract || c.uuid === focusContract),
-  );
-  const payments = live(db, "rent_records")
-    .filter((r) => !focusContract || r.contract_id === focusContract)
-    .reverse();
-  return (
-    group(
-      focusContract ? "合同详情" : "租赁合同",
-      focusContract
-        ? '<div class="leaseTools">'+button("focus", "全部合同")+'</div>'
-        : '<div class="leaseTools">'+primary("contract", "＋ 新签合同")+'</div>',
-    ) +
-
-    (cs.map((c) =>
-      '<div class="leaseCard">' +
-      row(
-        nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id),
-        `<span class="leaseDates">${esc(c.start_date)} 至 ${esc(c.end_date)}</span><span class="leaseFacts"><span>月租 <b>¥ ${yuan(c.rent_cents)}</b></span></span><span class="leaseMeta">${c.pay_cycle} 个月一付 · ${c.next_due_date > c.end_date ? "已收齐" : "下次应收 " + esc(c.next_due_date)}</span>`,
-        button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
-          (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
-      ) + "</div>"
-    ).join("") || blank("暂无在租合同")) +
-    (live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract)).length
-      ? group("已退租历史") +
-        live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract))
-          .map((c) => '<details class="archivedLease"><summary><b>' +
-            nameOf("houses", c.house_id) + " · " + nameOf("tenants", c.tenant_id) +
-            '</b></summary><div>' +
-            esc(c.start_date) + " 至 " + esc(c.end_date) +
-            "<br>月租 ¥ " + yuan(c.rent_cents) +
-            '</div></details>').join("")
-      : "") +
-
-    group("历史记录") +
-    (payments.length ? (() => {
-      const recordCard = (r) => {
-        const c = db.contracts.find((item) => item.uuid === r.contract_id);
-        const house = c ? nameOf("houses", c.house_id) : "原合同";
-        return '<details class="ledgerItem"><summary><span><b>¥ ' +
-          yuan(r.amount_cents) + ' · ' + esc(r.remark || "收租") +
-          '</b><small>' + esc(r.paid_at) + ' · ' + esc(house) +
-          '</small></span><span class="expandLabel">详情</span></summary>' +
-          '<div class="ledgerDetail">所属房源：' + esc(house) +
-          '<br>租客：' + esc(c ? nameOf("tenants", c.tenant_id) : "原合同") +
-          '<br>入账日期：' + esc(r.paid_at) +
-          '<br>收租期间：' + esc(r.period_start) + ' 至 ' + esc(r.period_end) +
-          '<br>金额：¥ ' + yuan(r.amount_cents) +
-          '<br>备注：' + esc(r.remark || "无") + '</div></details>';
-      };
-      return '<section class="historyStack">' + recordCard(payments[0]) +
-        (payments.length > 1
-          ? '<details class="historyArchive"><summary>查看更早的 ' +
-            (payments.length - 1) + ' 笔记录<span class="archiveChevron">⌄</span></summary>' +
-            '<div class="historyArchiveItems">' + payments.slice(1).map(recordCard).join("") +
-            '</div></details>'
-          : '') + '</section>';
-    })() : blank("暂无历史记录"))
-  );
-}
-function repairs() {
-  const db=visibleLedger();
-  const list = live(db, "repairs")
-    .filter((r) => !repairHouse || r.house_id === repairHouse)
-    .sort((a, b) => b.repair_date.localeCompare(a.repair_date));
-  const months = Array.from({ length: 6 }, (_, i) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + i - 5, 1);
-    return localDay(d).slice(0, 7);
-  });
-  const total = months.map((m) =>
-    sum(
-      list.filter((r) => r.repair_date.startsWith(m)),
-      "cost_cents",
-    ),
-  );
-  return (
-    (db===state.db?"":blank("仅统计可见房源"))+select(
-      "repairHouse",
-      "",
-      [["", "全部房源"], ...houseOptions()],
-      repairHouse,
-    ) +
-    `<section class="card"><div class="repairTotals"><span>累计维修<b>¥ ${yuan(sum(list, "cost_cents"))}</b></span><span>房东承担<b>¥ ${yuan(
-      sum(
-        list.filter((r) => r.payer === "房东"),
-        "cost_cents",
-      ),
-    )}</b></span></div><h3>近 6 个月</h3><div class="chart">${months.map((m, i) => `<div>${yuan(total[i])}<meter min="0" max="${Math.max(1, ...total)}" value="${total[i]}"></meter>${m.slice(5)} 月</div>`).join("")}</div></section>` +
-    group("维修明细", primary("repair", "添加维修")) +
-    (list
-      .map((r) =>
-        row(
-          esc(r.item) + " · " + nameOf("houses", r.house_id),
-          r.repair_date + " · " + r.payer + "承担",
-          button("repair", "¥ " + yuan(r.cost_cents) + " ›", r.uuid),
-        ),
-      )
-      .join("") || blank("暂无维修记录"))
-  );
-}
-function settings() {
-  const book = currentBook();
-  return (
-    profileCard("settings") +
-    '<section class="settingList">' +
-    row("我的物业", esc(bookTitle(book)), button("books", "管理物业")) +
-    (book.role === "member"
-      ? ""
-      : row("成员管理", "", button("members", "管理"))) +
-    row("回收站", "", button("trash", "查看")) +
-    row("数据与备份", "", button("dataTools", "打开")) +
-    row(
-      "闹钟",
-      alarmSettings().enabled
-        ? "已开启 · " + esc(alarmSettings().time)
-        : "已关闭",
-      button("alarmSettings", "设置"),
-    ) +
-    "</section>" +
-    button("account", "切换账号", "", "switchAccount")
-  );
 }
 function editAlarm() {
   const alarm = alarmSettings(),
@@ -693,9 +436,12 @@ function dialog(title, body, submit, label = "保存", cancelAction = "") {
   errorNode.setAttribute("role", "alert");
   errorNode.setAttribute("aria-live", "assertive");
   formNode.addEventListener("input", () => { if (errorNode.textContent) errorNode.textContent = ""; });
+  const formTurn=epoch;
+  let submitting=false;
   formNode.onsubmit = async (e) => {
     e.preventDefault();
-    if (!submit) return;
+    if (!submit||submitting||formTurn!==epoch||!formNode.isConnected) return;
+    submitting=true;
     const btn = modal.querySelector("footer button[type=submit]");
     if (btn) btn.disabled = true;
     try {
@@ -703,10 +449,12 @@ function dialog(title, body, submit, label = "保存", cancelAction = "") {
         check(sameRecords(openedDb,state.db), "云端资料已变更，请重新核对删除或恢复范围");
       await submit(Object.fromEntries(new FormData(e.target)));
     } catch (err) {
+      if(formTurn!==epoch)return;
       showError(err);
       if(errorNode.isConnected) errorNode.scrollIntoView({block:"nearest"});
       if (!confirmation && btn && modal.open) { btn.disabled = true; btn.dataset.blocked = "true"; }
     } finally {
+      submitting=false;
       if (btn && btn.dataset.blocked !== "true") btn.disabled = false;
     }
   };
@@ -720,353 +468,10 @@ const utilityTypes = [
   ["power", "电费"],
   ["gas", "燃气"],
 ];
-function utilityPanel() {
-  return `<section class="utilities" data-mode="full">
- ${utilityTypes
-   .map(
-     ([id, label]) => `<div class="utilityLine">
- <b>${label}</b>
- <input autocomplete="off" aria-label="${label}账号" id="${id}Account" maxlength="128" placeholder="账号 / 户号" autocapitalize="none" spellcheck="false">
- <button class="addSecret" type="button" aria-expanded="false" aria-label="展开${label}密码">＋</button>
- <div class="secretBox" hidden><input autocomplete="new-password" type="password" aria-label="${label}密码" id="${id}Secret" maxlength="128" placeholder="密码" spellcheck="false" autocapitalize="none">
- <button type="button" aria-label="显示${label}密码">${eyeGlyph(true)}</button></div></div>`,
-   )
-   .join("")}
- </section>`;
+function edit(kind,id){
+  check(kind==="houses"||kind==="repairs","类型错误");
+  return kind==="houses"?editHouse(id):editRepair(id);
 }
-function bindUtilities(panel, values) {
-  if(!panel.querySelector(".addSecret")?.setAttribute)return;
-  const hide = () => {
-    for (const [id, label] of utilityTypes) {
-      const input = panel.querySelector("#" + id + "Secret");
-      input.type = "password";
-      const btn = input.nextElementSibling;
-      btn.innerHTML = eyeGlyph(true);
-      btn.setAttribute("aria-label", "显示" + label + "密码");
-    }
-  };
-  for (const [id, label] of utilityTypes) {
-    const input = panel.querySelector("#" + id + "Secret"),
-      btn = input.nextElementSibling;
-    const box=input.parentElement,toggle=box.previousElementSibling;
-    toggle.onclick=()=>{
-      hide();
-      box.hidden=!box.hidden;
-      toggle.textContent=box.hidden?"＋":"−";
-      toggle.setAttribute("aria-expanded",String(!box.hidden));
-      toggle.setAttribute("aria-label",(box.hidden?"展开":"收起")+label+"密码");
-    };
-    input.value = values[id]?.password || "";
-    panel.querySelector("#" + id + "Account").value = values[id]?.account || "";
-    btn.onclick = () => {
-      const reveal = input.type === "password";
-      hide();
-      if (reveal) {
-        input.type = "text";
-        btn.innerHTML = eyeGlyph(false);
-        btn.setAttribute("aria-label", "隐藏" + label + "密码");
-      }
-    };
-  }
-  const reset = () => {
-    hide();
-    if (!modal.open || !panel.isConnected) {
-      panel.querySelectorAll("input").forEach((el) => (el.value = ""));
-      document.removeEventListener("visibilitychange", hide);
-      modal.removeEventListener("close", reset);
-    }
-  };
-  document.addEventListener("visibilitychange", hide);
-  modal.addEventListener("close", reset);
-}
-async function editHouse(id) {
-  const owner = scope,
-    turn = epoch,
-    r = state.db.houses.find((h) => h.uuid === id),
-    house = id || uid(),
-    canEdit = allowed("houses");
-  if(id&&masked(id))return dialog("房源详情"+privacyButton(masked()?"":id),blank("房源信息已隐藏"));
-  const saved = state.utilities?.[house];
-  if(canEdit && state.utilityConflicts?.[house]){
-    return dialog("水电煤资料冲突",esc(r.name)+" · 两台设备的资料不同，请选择保留的版本。"+
-      button("cloudUtilities","使用云端版本",house)+button("localUtilities","保留本机并上传",house));
-  }
-  let values = {},
-    failed = false;
-  if (saved && canEdit) {
-    try {
-      values = await utilityCipher(owner, house, saved, false);
-    } catch {
-      failed = true;
-    }
-  }
-  if (turn !== epoch || canEdit !== allowed("houses")) return;
-  const lease=r && active(state.db).find(c=>c.house_id===r.uuid);
-  const action=!r ? "" : lease ? button("focus","查看合同",lease.uuid) : button("contract","签约",r.uuid);
-  const body =
-    '<div class="houseGrid">' +
-    input("name","小区名",r?.name)+
-    input("room_no","房号",r?.room_no,"text",false)+
-    input("base","月租（元）",r?r.base_rent_cents/100:"","number")+
-    '<div class="fullRow houseContact">'+
-    input("area","面积（㎡）",r?.area,"number",false)+
-    input("management_phone","管理处电话",r?.management_phone,"tel",false)+"</div>"+
-    input("remark","备注",r?.remark,"text",false)+"</div>";
-  if (!canEdit) {
-    dialog("房源详情 · 只读", action + body);
-    modal.querySelectorAll("input").forEach((el) => (el.disabled = true));
-    return;
-  }
-  dialog(
-    r ? "房源详情"+privacyButton(id) : "新增房源",
-    action + body +
-      (failed
-        ? "<small>本机账号密码暂时无法解密，保存房源将保留原加密记录。</small>"
-        : utilityPanel()) +
-      (r ? button("delete", "删除", "houses:" + id, "danger") : ""),
-    async (v) => {
-      const form = modal.querySelector("form"),
-        panel = form.querySelector(".utilities");
-      let local;
-      if (panel) {
-        check(saved===state.utilities?.[house] && !state.utilityConflicts?.[house],"水电煤资料已更新，请重新打开房源");
-        const data = { mode: panel.dataset.mode };
-        let filled = false;
-        for (const [key] of utilityTypes) {
-          const account = panel
-              .querySelector("#" + key + "Account")
-              .value.trim(),
-            password = panel.querySelector("#" + key + "Secret").value;
-          data[key] = { account, password };
-          if (account || password) filled = true;
-        }
-        try {
-          local = JSON.stringify(values)===JSON.stringify(data) || (!saved&&!filled&&data.mode==="full") ? undefined :
-            filled || data.mode !== "full"
-              ? await utilityCipher(owner, house, data, true)
-              : null;
-        } catch {
-          throw Error("无法加密保存，请检查本机存储权限");
-        }
-      }
-      if (turn !== epoch || !modal.open || !form.isConnected) return;
-      if(panel)check(saved===state.utilities?.[house]&&!state.utilityConflicts?.[house],"水电煤资料已更新，请重新打开房源");
-      await commit(
-        [
-          [
-            "houses",
-            {
-              address:r?.address??"",meter_info:r?.meter_info??"",
-              ...v,
-              uuid: house,
-              base_rent_cents: cents(v.base),
-              deposit_cents: r?.deposit_cents ?? 0, // Preserve legacy data on edits only.
-            },
-          ],
-        ],
-        local,
-      );
-    },
-  );
-  const link=modal.querySelector('[data-a="contract"],[data-a="focus"]');
-  if(link&&modal.querySelector("footer")?.prepend)modal.querySelector("footer").prepend(link);
-  if(link) modal.querySelector("form").addEventListener("input",()=>{
-    link.disabled=true;
-    link.textContent="请先保存房源修改";
-  },{once:true});
-  const panel = modal.querySelector(".utilities");
-  if (panel) bindUtilities(panel, values);
-}
-function edit(kind, id) {
-  if (kind === "houses") return editHouse(id);
-  const r = state.db.repairs.find((v) => v.uuid === id);
-  check(houseOptions().length, "请先新增房源");
-  const body =
-    select("house_id", "房屋", houseOptions(), r?.house_id || repairHouse) +
-    input("item", "维修项目", r?.item) +
-    input("repair_date", "维修日期", r?.repair_date || localDay(), "date") +
-    '<div class="moneyField">' + input("cost", "金额（元）", r ? r.cost_cents / 100 : "", "number") + "</div>" +
-    select(
-      "payer",
-      "承担方",
-      [
-        ["房东", "房东"],
-        ["租客", "租客"],
-      ],
-      r?.payer,
-    );
-  if (!allowed(kind)) {
-    dialog(
-      "维修记录 · 只读",
-      body + input("remark", "备注", r?.remark, "text", false),
-    );
-    modal
-      .querySelectorAll("input, select")
-      .forEach((el) => (el.disabled = true));
-    return;
-  }
-  dialog(
-    r ? "维修记录" : "添加维修",
-    body +
-      input("remark", "备注", r?.remark, "text", false) +
-      (r ? button("delete", "移入回收站", kind + ":" + id, "danger") : ""),
-    (v) =>
-      commit([
-        [
-          kind,
-          {
-            ...v,
-            uuid: id || uid(),
-            cost_cents: cents(v.cost),
-          },
-        ],
-      ]),
-  );
-}
-
-function editContract(id) {
-  check(allowed("lease"), "没有合同编辑权限");
-  const c = state.db.contracts.find((item) => item.uuid === id && !item.is_deleted);
-  check(c && c.status === "active", "只能编辑有效合同");
-  const tenant = state.db.tenants.find((item) => item.uuid === c.tenant_id);
-  check(tenant, "未找到合同对应的租客资料");
-  const hasPayments = live(state.db, "rent_records").some((item) => item.contract_id === id);
-  const fields =
-    '<div class="houseGrid">' +
-    '<div class="fullRow">' + select("house_id", "签约房源", houseOptions(), c.house_id) + "</div>" +
-    '<strong class="fullRow leaseTitle">租客信息</strong>' +
-    input("name", "租客姓名", tenant.name) +
-    input("phone", "手机（选填）", tenant.phone, "tel", false) +
-    '<div class="fullRow">' + input("id_card", "证件号码（选填）", tenant.id_card, "text", false) + "</div>" +
-    '<strong class="fullRow leaseTitle">租期与租金</strong>' +
-    input("start_date", "起租日", c.start_date, "date") +
-    input("end_date", "到期日", c.end_date, "date") +
-    '<div class="moneyField fullRow">' + input("rent", "月租金（元）", c.rent_cents / 100, "number") + "</div>" +
-    '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
-    [[1, "月付"], [3, "季付"], [6, "半年付"], [12, "年付"]]
-      .map(([n, label]) => `<label><input type="radio" name="cycle" value="${n}" ${c.pay_cycle === n ? "checked" : ""}><span>${label}</span></label>`)
-      .join("") +
-    '</div></fieldset></div>';
-  dialog("编辑合同", fields, (v) => {
-    check(allowed("lease"), "没有合同编辑权限");
-    check(v.name.trim(), "请填写租客姓名");
-    const tenantUpdate = ["tenants", { ...tenant, name: v.name.trim(), phone: v.phone, id_card: v.id_card }];
-    if (hasPayments) return commit([tenantUpdate]);
-    check(validDate(v.start_date) && validDate(v.end_date) && v.end_date >= v.start_date, "请检查合同日期");
-    check(!active(state.db).some((item) => item.uuid !== id && item.house_id === v.house_id), "该房源已有有效合同");
-    const rent_cents = cents(v.rent);
-    const pay_cycle = Number(v.cycle);
-    check([1, 3, 6, 12].includes(pay_cycle), "付款周期无效");
-    return commit([
-      tenantUpdate,
-      ["contracts", {
-        ...c, house_id: v.house_id, start_date: v.start_date, end_date: v.end_date,
-        rent_cents, pay_cycle, next_due_date: v.start_date,
-      }],
-    ]);
-  }, "保存修改");
-  modal.classList.add("entryDialog");
-  if (hasPayments) {
-    const form = modal.querySelector("form");
-    for (const key of ["house_id", "start_date", "end_date", "rent"]) form.elements[key].disabled = true;
-    for (const radio of form.querySelectorAll('input[name="cycle"]')) radio.disabled = true;
-  }
-}
-
-function sign(id) {
-  const options = houseOptions().filter(
-    ([h]) => !active(state.db).some((c) => c.house_id === h),
-  );
-  check(options.length, "请先新增空置房源");
-  const h = state.db.houses.find((h) => h.uuid === (id || options[0][0]));
-  dialog(
-    "新签合同",
-    '<div class="houseGrid">' +
-      '<div class="fullRow">' +
-      select("house_id", "签约房源", options, id) +
-      "</div>" +
-      '<strong class="fullRow leaseTitle">租客信息</strong>' +
-      input("name", "租客姓名") +
-      input("phone", "手机（选填）", "", "tel", false) +
-      '<div class="fullRow">' +
-      input("id_card", "证件号码（选填）", "", "text", false) +
-      "</div>" +
-      '<strong class="fullRow leaseTitle">租期与租金</strong>' +
-      input("start_date", "起租日", localDay(), "date") +
-      input(
-        "end_date",
-        "到期日",
-        day(nextDue(localDay(), localDay(), 12), -1),
-        "date",
-      ) +
-      '<div class="moneyField fullRow">' + input("rent", "月租金（元）", h.base_rent_cents ? h.base_rent_cents / 100 : "", "number") + "</div>" +
-      '<fieldset class="fullRow leaseCycle"><legend>付款周期</legend><div>' +
-      [
-        [1, "月付"],
-        [3, "季付"],
-        [6, "半年付"],
-        [12, "年付"],
-      ]
-        .map(
-          ([value, label]) =>
-            `<label><input type="radio" name="cycle" value="${value}" ${value === 1 ? "checked" : ""}><span>${label}</span></label>`,
-        )
-        .join("") +
-      '</div></fieldset><div class="fullRow rentPreview" aria-live="polite"><span>每期租金</span><b></b></div></div>',
-    (v) => {
-      const tenant_id = uid();
-      return commit([
-        ["tenants", { ...v, uuid: tenant_id, remark: "" }],
-        [
-          "contracts",
-          {
-            ...v,
-            tenant_id,
-            uuid: uid(),
-            pay_cycle: +v.cycle,
-            rent_cents: cents(v.rent),
-            deposit_cents: 0,
-            next_due_date: v.start_date,
-            status: "active",
-          },
-        ],
-      ]);
-    },
-  );
-  const form = modal.querySelector("form"),
-    { house_id, start_date, end_date, rent, cycle } = form.elements;
-  let autoEnd = true;
-  const updateRent = () => {
-    const preview = form.querySelector(".rentPreview b");
-    try {
-      preview.textContent =
-        "¥ " + yuan(cents(rent.value) * Number(cycle.value));
-    } catch {
-      preview.textContent = "—";
-    }
-  };
-  house_id.onchange = () => {
-    const house = state.db.houses.find((x) => x.uuid === house_id.value);
-    rent.value = house.base_rent_cents ? house.base_rent_cents / 100 : "";
-    updateRent();
-  };
-  rent.min = "0";
-  rent.inputMode = "decimal";
-  rent.oninput = updateRent;
-  cycle.forEach((el) => (el.onchange = updateRent));
-  end_date.oninput = () => {
-    autoEnd = false;
-  };
-  start_date.onchange = () => {
-    const start = start_date.value;
-    end_date.min = start;
-    if (autoEnd && validDate(start) && start < "9999-01-01")
-      end_date.value = day(nextDue(start, start, 12), -1);
-  };
-  end_date.min = start_date.value;
-  updateRent();
-}
-
 function headerBar(homePage=false){
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;

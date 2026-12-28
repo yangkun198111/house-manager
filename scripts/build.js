@@ -1,3 +1,5 @@
+import {compileModules} from "./architecture.mjs";
+const modules=compileModules();
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 const origin = process.env.API_ORIGIN || "";
@@ -16,10 +18,11 @@ const src = "/*"+license+"*/\nconst XLSX=(function(exports,module,require,define
   "shared-ui/workbook",
   "shared-ui/store",
   "shared-ui/app",
+  "shared-ui/ports",
   "shared-ui/actions",
 ]
   .map((f) =>
-    readFileSync("packages/" + f + ".js", "utf8")
+    (f==="shared-ui/ports"?readFileSync("packages/"+f+".js","utf8")+"\n"+modules.js:readFileSync("packages/" + f + ".js", "utf8"))
       .replace(/^import [^;]+;/gm, "")
       .replace(/^export /gm, ""),
   )
@@ -30,7 +33,8 @@ writeFileSync(
 );
 const hash = createHash("sha256").update(src + origin);
 for (const name of ["index.html", "style.css"]) {
-  copyFileSync(ui + name, "dist/" + name);
+  if(name==="style.css")writeFileSync("dist/"+name,readFileSync(ui+name,"utf8")+modules.css);
+  else copyFileSync(ui + name, "dist/" + name);
   hash.update(readFileSync(ui + name));
 }
 writeFileSync(

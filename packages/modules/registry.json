@@ -1,0 +1,282 @@
+{
+  "contracts": {
+    "factory": "createContracts",
+    "api": [
+      "editContract",
+      "sign"
+    ],
+    "ports": [
+      "read",
+      "allowed",
+      "check",
+      "live",
+      "select",
+      "houseOptions",
+      "input",
+      "dialog",
+      "cents",
+      "active",
+      "validDate",
+      "modal",
+      "uid",
+      "localDay",
+      "day",
+      "nextDue",
+      "yuan",
+      "write"
+    ]
+  },
+  "repairs": {
+    "factory": "createRepairs",
+    "api": [
+      "repairs",
+      "editRepair"
+    ],
+    "ports": [
+      "read",
+      "visibleLedger",
+      "live",
+      "repairHouse",
+      "localDay",
+      "sum",
+      "blank",
+      "select",
+      "houseOptions",
+      "yuan",
+      "group",
+      "primary",
+      "row",
+      "esc",
+      "nameOf",
+      "button",
+      "input",
+      "allowed",
+      "dialog",
+      "modal",
+      "write",
+      "uid",
+      "cents",
+      "check"
+    ]
+  },
+  "statistics": {
+    "factory": "createStatistics",
+    "api": [
+      "reportDialog",
+      "vacancyRate"
+    ],
+    "ports": [
+      "read",
+      "allowed",
+      "dialog",
+      "button",
+      "select",
+      "houseOptions",
+      "modal",
+      "propertyStats",
+      "localDay",
+      "blank",
+      "row",
+      "esc",
+      "houseLabel",
+      "active",
+      "depositSummary",
+      "yuan"
+    ]
+  },
+  "dashboard": {
+    "factory": "createDashboard",
+    "api": [
+      "home",
+      "houseList"
+    ],
+    "ports": [
+      "read",
+      "active",
+      "live",
+      "localDay",
+      "masked",
+      "dueGroups",
+      "filter",
+      "booksCount",
+      "button",
+      "esc",
+      "bookName",
+      "firstLoad",
+      "last",
+      "warning",
+      "headerBar",
+      "blank",
+      "city",
+      "yuan",
+      "sum",
+      "dueSummary",
+      "query",
+      "primary",
+      "houseLabel"
+    ]
+  },
+  "utilities": {
+    "factory": "createUtilities",
+    "api": [
+      "utilityPanel",
+      "bindUtilities"
+    ],
+    "ports": [
+      "eyeGlyph",
+      "modal",
+      "onVisibility",
+      "offVisibility"
+    ]
+  },
+  "houses": {
+    "factory": "createHouses",
+    "api": [
+      "editHouse"
+    ],
+    "ports": [
+      "read",
+      "currentTurn",
+      "ownerScope",
+      "uid",
+      "allowed",
+      "masked",
+      "dialog",
+      "privacyButton",
+      "blank",
+      "vaultRecord",
+      "vaultConflict",
+      "esc",
+      "button",
+      "utilityCipher",
+      "active",
+      "input",
+      "utilityPanel",
+      "modal",
+      "check",
+      "utilityTypes",
+      "write",
+      "cents",
+      "bindUtilities"
+    ]
+  },
+  "members": {
+    "factory": "createMembers",
+    "api": [
+      "memberEditor",
+      "members"
+    ],
+    "ports": [
+      "rightsFor",
+      "memberName",
+      "esc",
+      "input",
+      "permissionKeys",
+      "allows",
+      "permissionLabels",
+      "dialog",
+      "select",
+      "button",
+      "check",
+      "memberRequest",
+      "modal",
+      "primary",
+      "permissionSummary",
+      "accountId"
+    ]
+  },
+  "settings": {
+    "factory": "createSettings",
+    "api": [
+      "settings"
+    ],
+    "ports": [
+      "currentBook",
+      "profileCard",
+      "row",
+      "esc",
+      "bookTitle",
+      "button",
+      "alarmSettings"
+    ]
+  },
+  "deposits": {
+    "factory": "createDeposits",
+    "api": [
+      "deposits",
+      "depositDetail",
+      "depositEntry",
+      "makeRefund"
+    ],
+    "ports": [
+      "read",
+      "allowed",
+      "blank",
+      "visibleLedger",
+      "localDay",
+      "depositSummary",
+      "live",
+      "group",
+      "row",
+      "nameOf",
+      "esc",
+      "yuan",
+      "button",
+      "check",
+      "dialog",
+      "primary",
+      "input",
+      "cents",
+      "validDate",
+      "uid",
+      "write",
+      "depositLabels"
+    ]
+  },
+  "rent": {
+    "factory": "createRent",
+    "api": [
+      "rents",
+      "collectDialog"
+    ],
+    "ports": [
+      "read",
+      "visibleLedger",
+      "live",
+      "focusContract",
+      "group",
+      "button",
+      "primary",
+      "row",
+      "nameOf",
+      "esc",
+      "yuan",
+      "canCollectRent",
+      "localDay",
+      "active",
+      "check",
+      "allowed",
+      "depositSummary",
+      "dialog",
+      "input",
+      "cents",
+      "settle",
+      "blank"
+    ]
+  },
+  "backup": {
+    "factory": "createBackup",
+    "api": [
+      "protectLedger",
+      "unlockLedger",
+      "restoreSecrets"
+    ],
+    "ports": [
+      "check",
+      "fullBackup",
+      "utilityCipher",
+      "assertScope",
+      "depositSummary"
+    ]
+  }
+}

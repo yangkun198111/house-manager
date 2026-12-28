@@ -7,6 +7,7 @@ import {
   validDate,
   canCollectRent,
   payment,
+  auditCommand,
   apply,
 } from "../domain/index.js";
 export const fields = {
@@ -334,6 +335,7 @@ export function rebaseOperations(remote, queue, book, now) {
       return {ok:false,reason:"同一记录在其他设备已有修改，请核对",details:differences};
     try {
       check(mayWrite(book,next,op.changes),"操作权限已变更");
+      auditCommand(next,op.changes,op.command);
       next=apply(next,op.changes,now);
     } catch(e) {
       return {ok:false,reason:"无法安全合并："+e.message,details:[]};
@@ -365,6 +367,9 @@ export function mayWrite(book, db, changes) {
         same(k, row, { ...prev, is_deleted: row.is_deleted })
       );
     return !row.is_deleted;
+  }
+  if(changes.length===3&&can("checkout")&&can("bonds")){
+    try{auditCommand(db,changes,"settle");return true}catch{return false}
   }
   if (changes.length !== 2) return false;
   const contract = changes.find(([k]) => k === "contracts")?.[1];

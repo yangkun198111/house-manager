@@ -1,0 +1,15 @@
+/* Contract and alarm grids must never inherit the three-column room editor. */
+body #modal.contractDialog #dialogBody .houseGrid {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 8px;
+}
+body #modal.contractDialog #dialogBody .houseGrid > * {min-width:0;width:100%;margin:0}
+body #modal.contractDialog #dialogBody .houseGrid .fullRow {grid-column:1/-1}
+body #modal.contractDialog #dialogBody .houseGrid :is(.fieldLabel,label:not(.leaseCycle label)) {display:grid;gap:4px;color:var(--ink);font-weight:700;font-size:14px}
+body #modal.contractDialog #dialogBody .houseGrid :is(input:not([type=radio]),select) {margin:0;width:100%;min-width:0;max-width:100%;box-sizing:border-box;height:42px;padding-inline:7px}
+body #modal.contractDialog #dialogBody .houseGrid input[type=date] {font-size:15px!important;padding-inline:4px}
+body #modal.contractDialog #dialogBody .houseGrid input[type=tel] {font-size:15px!important;padding-inline:5px}
+body #modal.contractDialog #dialogBody .houseGrid :disabled:not([type=radio]) {opacity:1;color:#56534e;background:#f6f6f5;-webkit-text-fill-color:#56534e}
+body #modal.contractDialog #dialogBody .houseGrid .leaseTitle {margin-top:3px}
+@media(max-width:359px){
+ body #modal.contractDialog #dialogBody .houseGrid :is(.field-start_date,.field-end_date,.field-phone,.field-name) {grid-column:1/-1}
+}

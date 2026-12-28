@@ -24,7 +24,9 @@ const partition = (s) => s.account_id + "_" + s.workspace_id;
 // Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
 // only after every new part has been written. Keep older single-row ledgers readable.
 const nativeParts=new Map();
-const partKey=(part,i)=>"hmPart"+part.id+"_"+i;
+// The native bridge splits at "_". Encode owner without that delimiter.
+const partOwner=key=>Array.from(new TextEncoder().encode(key),n=>n.toString(16).padStart(2,"0")).join("");
+const partKey=(part,i)=>"hmPart"+(part.owner?part.owner+"-":"")+part.id+"_"+i;
 async function discardParts(part){
   if(!part)return;
   for(let i=0;i<part.count;i++)await bridge("remove",partKey(part,i)).catch(()=>{});
@@ -35,6 +37,7 @@ async function androidRead(key){
   const value=JSON.parse(raw||"null");
   if(value?.hmParts!==1){nativeParts.delete(key);return value}
   check(/^[a-f0-9-]{36}$/.test(value.id)&&Number.isSafeInteger(value.count)&&value.count>0,"存储分片索引错误");
+  if(value.owner!==undefined)check(value.owner===partOwner(key),"缓存分片归属不匹配");
   const chunks=[];
   for(let i=0;i<value.count;i++){
     const piece=await bridge("get",partKey(value,i));
@@ -48,7 +51,7 @@ async function androidRead(key){
 }
 async function androidWrite(key,text){
   const old=nativeParts.get(key);
-  const part={hmParts:1,id:uid(),count:0,length:text.length};
+  const part={hmParts:1,owner:partOwner(key),id:uid(),count:0,length:text.length};
   const put=async(k,v)=>check(await bridge("set",k,v)==="ok","本机保存失败，请检查可用空间");
   try{
     if(text.length>180000){
@@ -90,6 +93,11 @@ const storage = {
 };
 async function post(path, body = {}, authRequired = true, retry = true) {
   const current = epoch;
+  if(authRequired&&/\/(sync|vault|purge|trash)$/.test(path)){
+    check(scope&&session?.account_id===scope.account_id&&path.split("/")[0]===scope.workspace_id,"会话归属不匹配");
+    if(body.account_id!==undefined)assertScope(scope,body);
+    if(body.op)assertScope(scope,body.op);
+  }
   const res = await fetch(API + "/api/" + path, {
     method: "POST",
     signal: controller?.signal,
@@ -126,6 +134,11 @@ async function post(path, body = {}, authRequired = true, retry = true) {
     });
   return data;
 }
+function assertPartition(owner,cache){
+  check(owner?.account_id&&owner.workspace_id,"缺少账号或物业");
+  if(cache?.owner)assertScope(owner,cache.owner);
+  if(cache)for(const op of cache.queue||[])assertScope(owner,op);
+}
 async function switchTo(next, book) {
   const turn = ++epoch;
   firstLoad=fullRequested=false;
@@ -139,6 +152,7 @@ async function switchTo(next, book) {
   filter = query = focusContract = repairHouse = "";
   toast.hidden = true;
   await writes;
+  if(turn!==epoch)return;
   trashPending = busy = blocked = false;
   warning = "";
   if (native && (!next || book)) await bridge("schedule", "", "[]");
@@ -154,6 +168,15 @@ async function switchTo(next, book) {
     scope = { account_id: next.account_id, workspace_id: session.current };
     const saved = await storage.get(partition(scope));
     if (turn !== epoch) return;
+    try{
+      assertPartition(scope,saved);
+      check(!saved?.cacheVersion||saved.cacheVersion<=3,"缓存版本过高");
+    }catch{
+      // Quarantine in place. Never publish a foreign ledger, even offline.
+      await switchTo(null);
+      notify("缓存归属异常，已隔离并保留原始资料");
+      return;
+    }
     firstLoad=!saved;
     state = saved || { db: empty(), queue: [], cursor: 0 };
     if(state.conflict){blocked=true;warning=state.conflict.reason;}
@@ -234,6 +257,16 @@ function unsentHistory(s){
   return (s.csvPending||[]).filter(r=>pending.has(tableKey(r.volume,r.cells[0])));
 }
 function save(next) {
+  assertPartition(scope,next);
+  if(session?.account_id)check(session.account_id===scope.account_id,"账号已切换");
+  next={...next,owner:{...scope},cacheVersion:3};
+  if(next.queue!==state.queue&&next.queue.length>state.queue.length){
+    const entries=next.queue.slice(state.queue.length).map(op=>({
+      time:op.created_at,operation:op.op_id,command:op.command,operator:scope.account_id,
+      records:op.changes.map(([table,r])=>[table,r.uuid])
+    }));
+    next.activity=[...(state.activity||[]),...entries].slice(-100);
+  }
   if(next.csvVerified===false && next.csvPending && next.csvPending!==state.csvPending){
     const previous=new Set((state.csvPending||[]).map(r=>tableKey(r.volume,r.cells[0])));
     const added=next.csvPending.filter(r=>!previous.has(tableKey(r.volume,r.cells[0])));
@@ -248,6 +281,13 @@ function save(next) {
       next.utilities = Object.fromEntries(
         Object.entries(next.utilities).filter(([id]) => ids.has(id)),
       );
+    }
+    // Owner-only rollback point, encrypted by Android Keystore. Keep sync queue intact.
+    if(window.HouseBridge&&currentBook()?.role==="owner"&&state.db.houses.length&&
+       (!state.cacheVersion||(!state.verifyImport&&next.verifyImport))){
+      const backup="backup_"+key;
+      await storage.set(backup,{...state,owner:{...scope},checkpointAt:Date.now()});
+      if(turn!==epoch)return;
     }
     await storage.set(key, next);
     if (turn === epoch) state = next;
@@ -434,16 +474,16 @@ function transact(fn, turn = epoch) {
   transactions = task.catch(() => {});
   return task;
 }
-function commit(changes, localUtility) {
+function commit(changes, localUtility,command="edit") {
   const source = modal.open && modal.recordSource || state.db;
   const original=state.utilities?.[changes[0]?.[1]?.uuid];
   return transact(() => {
     if(localUtility!==undefined)check(original===state.utilities?.[changes[0][1].uuid],"水电煤资料已更新，请重新打开房源");
     ensureUnchanged(source,changes);
-    return commitLocal(changes,localUtility);
+    return commitLocal(changes,localUtility,command);
   });
 }
-async function commitLocal(changes, localUtility) {
+async function commitLocal(changes, localUtility,command="edit") {
   const turn = epoch;
   check(!trashPending && !blocked, "请先处理同步冲突或等待回收站操作完成");
   check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
@@ -466,10 +506,17 @@ async function commitLocal(changes, localUtility) {
       return;
     }
   }
-  const db = apply(state.db, changes, Date.now());
+  let db;
+  try{
+    auditCommand(state.db,changes,command);
+    db=apply(state.db, changes, Date.now());
+  }catch(error){
+    await recordFailure(command,changes);
+    throw error;
+  }
   const op = {
     ...scope,
-    op_id: uid(),
+    op_id: uid(),protocol:3,command,
     created_at: Date.now(),
     attempt_count: 0,
     last_error: "",
@@ -516,7 +563,9 @@ async function importLocal(changes,patch={}) {
   check(!trashPending && !blocked, "请先处理同步冲突或等待回收站操作完成");
   check(allows(currentBook(), "import"), "没有导入权限");
   const now = Date.now();
-  const plan = planImport(state.db, changes, now);
+  let plan;
+  try{plan=planImport(state.db, changes, now)}
+  catch(error){await recordFailure("restore",changes.slice(0,80));throw error}
   if (!plan.batches.length) {
     showImported(changes);
     notify("与本机一致，未重复添加 · 有效房源 "+live(state.db,"houses").length+" 套");
@@ -524,7 +573,7 @@ async function importLocal(changes,patch={}) {
   }
   let before = state.db;
   const ops = plan.batches.map(batch => {
-    const op = {...scope, op_id:uid(), created_at:now,
+    const op = {...scope, protocol:3,command:"restore",op_id:uid(), created_at:now,
       attempt_count:0,last_error:"",changes:batch,base:operationBase(before,batch)};
     before = apply(before,batch,now);
     return op;
@@ -537,6 +586,15 @@ async function importLocal(changes,patch={}) {
   timer = setTimeout(sync, 350);
   showImported(changes);
   notify("本机已合并 "+plan.batches.flat().length+" 条 · 有效房源 "+live(state.db,"houses").length+" 套，等待云端核对");
+}
+// Latest rejected transaction only. Never log names, phone numbers or credentials.
+async function recordFailure(command,changes){
+  if(!scope||!state)return;
+  const diagnostic={command,time:Date.now(),cursor:state.cursor,attempt:changes.map(([kind,r])=>({
+    kind,id:r.uuid,amount:r.amount_cents,contract:r.contract_id,
+    before:r.contract_id?depositSummary(state.db,r.contract_id):undefined
+  }))};
+  try{await save({...state,diagnostic})}catch{ /* keep the original business error */ }
 }
 function wireOperation(op) {
   if (!op) return undefined;
@@ -632,6 +690,7 @@ async function sync() {
     while (state.queue.length) {
       const op = state.queue[0];
       try {
+        assertPartition(scope,state);
         assertScope(scope, op);
       } catch (e) {
         blocked = true;
