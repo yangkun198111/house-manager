@@ -1,0 +1,18 @@
+name: Module boundaries
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run lint
+      - run: node --test test/architecture.test.js
+      - run: npm run build
+      - run: node scripts/check-local-sync.mjs
+      - run: node scripts/review-27.mjs
+      - run: node scripts/review-csv.mjs
