@@ -267,7 +267,8 @@
       "cents",
       "settle",
       "blank",
-      "rentQuote"
+      "rentQuote",
+      "handoverDay"
     ]
   },
   "backup": {

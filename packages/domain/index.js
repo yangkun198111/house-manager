@@ -264,8 +264,14 @@ export function validate(db) {
 // A repeat anniversary can denote the handover date. Never assume another
 // charge for this ambiguous day. Explicit checkout still supports settlement.
 export function handoverDay(c) {
-  return c.next_due_date===c.end_date && c.start_date<c.end_date &&
-    c.start_date.slice(8)===c.end_date.slice(8);
+  if(c.next_due_date!==c.end_date || c.start_date>=c.end_date ||
+     !validDate(c.start_date)||!validDate(c.end_date)||![1,3,6,12].includes(c.pay_cycle))return false;
+  const start=new Date(c.start_date),end=new Date(c.end_date);
+  const months=(end.getUTCFullYear()-start.getUTCFullYear())*12+end.getUTCMonth()-start.getUTCMonth();
+  const monthEnd=new Date(c.end_date);
+  monthEnd.setUTCMonth(monthEnd.getUTCMonth()+1,0);
+  return months>0 && months%c.pay_cycle===0 &&
+    end.getUTCDate()===Math.min(start.getUTCDate(),monthEnd.getUTCDate());
 }
 export function canCollectRent(c, today) {
   return (

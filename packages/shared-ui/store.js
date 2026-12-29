@@ -705,7 +705,7 @@ function sharesRecords(a,b){
   return [...recordRefs(b)].some(id=>ids.has(id));
 }
 async function drainIndependent(url,turn){
-  if(state.queue.length<2 || state.verifyImport)return;
+  if(!state.queue.length || state.verifyImport)return;
   assertPartition(scope,state);
   const [head,...tail]=state.queue;
   const held=state.conflict?.scanAll?new Set():recordRefs(head.changes);
@@ -736,10 +736,24 @@ async function drainIndependent(url,turn){
       await save({...state,queue:state.queue.filter(item=>item!==op)});
     },turn);
   }
-  if(turn===epoch && !state.queue.length){
-    await transact(()=>save({...state,conflict:null,depositV2:false}),turn);
-    if(turn===epoch){blocked=false;warning="";fullRequested=true}
-  }
+  if(turn!==epoch)return;
+  await transact(async()=>{
+    // Preserve pending local rows and their linked records. Everything else can
+    // refresh from the latest cloud snapshot, even when a conflict remains.
+    const current=state.queue;
+    const linked=new Set(current.flatMap(op=>[...recordRefs(op.changes)]));
+    const merged=empty();
+    for(const k of types){
+      const related=r=>[r.uuid,r.contract_id,r.house_id,r.tenant_id].some(id=>id&&linked.has(id));
+      const map=new Map(remote.db[k].filter(r=>!related(r)).map(r=>[r.uuid,r]));
+      for(const r of state.db[k])if(related(r))map.set(r.uuid,r);
+      merged[k]=[...map.values()];
+    }
+    let db=merged;
+    try{validate(db)}catch{db=state.db}
+    await save({...state,db,...(!current.length?{conflict:null,depositV2:false}:{} )});
+    if(turn===epoch && !current.length){blocked=false;warning="";fullRequested=true}
+  },turn);
 }
 async function sync() {
   if (!session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
@@ -795,7 +809,12 @@ async function sync() {
         if(turn!==epoch)return;
         const remote = await post(url,{...scope,cursor:0,clock:Date.now()});
         if (turn !== epoch) return;
-        if (remote.rev === state.cursor) throw e;
+        if (remote.rev === state.cursor){
+          await transact(()=>save({...state,conflict:{reason:e.message,details:[],rev:remote.rev,scanAll:true,isolated:!state.verifyImport}}),turn);
+          if(turn!==epoch)return;
+          blocked=true;warning=e.message;
+          await drainIndependent(url,turn);return;
+        }
         await updateMembership(remote.membership);
         if (turn !== epoch) return;
         await transact(async()=>{
@@ -985,6 +1004,9 @@ async function sync() {
     if (turn === epoch) {
       busy = false;
       if(state?.last)firstLoad=false;
+      if(blocked && state?.conflict?.isolated && !trashPending){
+        clearTimeout(timer);timer=setTimeout(sync,30000);
+      }
       if(fullRequested&&!blocked&&!warning&&!trashPending){
         clearTimeout(timer);timer=setTimeout(sync,250);
       }
