@@ -1,4 +1,15 @@
 export function createContracts({read, allowed, check, live, select, houseOptions, input, dialog, cents, active, validDate, modal, uid, localDay, day, nextDue, yuan, write, rentQuote}) {
+  function checkTerm(v){
+    const cycle=Number(v.cycle);
+    check([1,3,6,12].includes(cycle),"付款周期无效");
+    check(validDate(v.start_date)&&validDate(v.end_date)&&v.end_date>=v.start_date,"请检查合同日期");
+    if(cycle===1)return;
+    let due=v.start_date;
+    while(due<v.end_date && due.slice(0,4)<"9999")due=nextDue(v.start_date,due,cycle);
+    if(due===v.start_date||due<v.end_date||!validDate(due)||
+      (v.end_date!==day(due,-1)&&v.end_date!==due))
+      check(false,"租期须符合每 "+cycle+" 个月的付款周期，请核对到期日");
+  }
   function editContract(id) {
     check(allowed("import"), "没有合同编辑权限");
     const c = read().contracts.find((item) => item.uuid === id && !item.is_deleted);
@@ -33,6 +44,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
       check(!active(read()).some((item) => item.uuid !== id && item.house_id === v.house_id), "该房源已有有效合同");
       const rent_cents = cents(v.rent);
       const pay_cycle = Number(v.cycle);
+      if(c.start_date!==v.start_date||c.end_date!==v.end_date||pay_cycle!==c.pay_cycle)checkTerm(v);
       check([1, 3, 6, 12].includes(pay_cycle), "付款周期无效");
       return write([
         tenantUpdate,
@@ -92,6 +104,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
           .join("") +
         '</div></fieldset><div class="fullRow rentPreview" aria-live="polite"><span>首期租金</span><b></b></div></div>',
       (v) => {
+        checkTerm(v);
         const tenant_id = uid();
         return write([
           ["tenants", { ...v, uuid: tenant_id, remark: "" }],

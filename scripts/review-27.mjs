@@ -119,6 +119,15 @@ if(process.env.XLSX_TEST)writeFileSync(process.env.XLSX_TEST,bytes);
 assert.throws(()=>workbookPlan(bytes,"bad",state),/不匹配/);
 const parsed=workbookPlan(bytes,stamp,state);
 assert.deepEqual(parsed.counts,[1,1,2]);assert.equal(parsed.changes.length,0);
+for(const pay_cycle of [1,3,6,12]){
+  const source={...state,db:{...state.db,contracts:state.db.contracts.map(c=>({...c,pay_cycle}))}};
+  const book=makeWorkbook(source,stamp).book;
+  const data=XLSX.write(book,{type:"buffer",bookType:"xlsx"});
+  assert.equal(workbookPlan(data,stamp,{db:empty()}).changes.find(([k])=>k==="contracts")[1].pay_cycle,pay_cycle);
+  assert.equal(workbookPlan(data,stamp,source).changes.length,0);
+  book.Sheets["在租"].N2.v="无效";
+  assert.throws(()=>workbookPlan(XLSX.write(book,{type:"buffer",bookType:"xlsx"}),stamp,source),/付款方式/);
+}
 const target=workbookPlan(bytes,stamp,{db:empty()});
 assert.equal(target.changes.length,3);assert.equal(target.patch.csvPending.length,3);
 const x=makeWorkbook(state,stamp).book,write=()=>XLSX.write(x,{type:"buffer",bookType:"xlsx"});

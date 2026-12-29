@@ -166,7 +166,29 @@ async function switchTo(next, book) {
     session.current=next.books.some(b=>b.id===preferred)?preferred:next.books[0].id;
     check(next.books.some((b) => b.id === session.current));
     scope = { account_id: next.account_id, workspace_id: session.current };
-    const saved = await storage.get(partition(scope));
+    const key=partition(scope);
+    const saved = await storage.get(key);
+    if(turn!==epoch)return;
+    // A revoked partition cannot be opened offline, even after an app restart.
+    if(saved?.quarantined){
+      try{
+        const remote=await post(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now()});
+        if(turn!==epoch)return;
+        check(remote.membership,"请联网验证物业权限");
+        const previous=saved.quarantined;
+        check(remote.membership.role==="owner" || (previous.role===remote.membership.role &&
+          JSON.stringify(remote.membership.rights)===JSON.stringify(previous.rights)),
+          "原物业权限尚未恢复");
+        await updateMembership(remote.membership);
+        if(turn!==epoch)return;
+        delete saved.quarantined;
+      }catch{
+        if(turn!==epoch)return;
+        await switchTo(null);
+        notify("物业缓存已隔离，请联网验证权限");
+        return;
+      }
+    }
     if (turn !== epoch) return;
     try{
       assertPartition(scope,saved);
@@ -206,7 +228,7 @@ function reminders(reportFailure = false) {
     today = localDay();
   if (alarm.enabled)
     for (const c of active(state.db)) {
-      if (c.next_due_date <= c.end_date)
+      if (c.next_due_date <= c.end_date && !handoverDay(c))
         dates.add(day(c.next_due_date, -alarm.rentDays));
       dates.add(day(c.end_date, -alarm.endDays));
     }
@@ -485,7 +507,8 @@ function commit(changes, localUtility,command="edit") {
 }
 async function commitLocal(changes, localUtility,command="edit") {
   const turn = epoch;
-  check(!trashPending && !blocked, "请先处理同步冲突或等待回收站操作完成");
+  check(!trashPending && (!blocked || (state.conflict?.isolated && !state.denied &&
+    !state.queue.some(op=>sharesRecords(op.changes,changes)))), "请先处理相关记录的同步冲突");
   check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
   changes = changes.map(([k, r]) => [k, clean(k, r)]);
   check(mayWrite(currentBook(), state.db, changes), "没有此项操作权限");
@@ -672,8 +695,54 @@ function pendingAfterSnapshot(remote,queue){
   }
   return queue.slice(i);
 }
+// Retain the local snapshot and its original cursor until conflicts are resolved.
+// Send only independent, replay-validated operations against a fresh remote revision.
+function recordRefs(changes){
+  return new Set(changes.flatMap(([,r])=>[r.uuid,r.contract_id,r.house_id,r.tenant_id]).filter(Boolean));
+}
+function sharesRecords(a,b){
+  const ids=recordRefs(a);
+  return [...recordRefs(b)].some(id=>ids.has(id));
+}
+async function drainIndependent(url,turn){
+  if(state.queue.length<2 || state.verifyImport)return;
+  assertPartition(scope,state);
+  const [head,...tail]=state.queue;
+  const held=state.conflict?.scanAll?new Set():recordRefs(head.changes);
+  if(state.conflict?.scanAll)tail.unshift(head);
+  let remote=await post(url,{...scope,cursor:0,clock:Date.now()});
+  if(turn!==epoch)return;
+  await updateMembership(remote.membership);
+  for(const op of tail){
+    if(turn!==epoch)return;
+    const ids=recordRefs(op.changes);
+    const hold=()=>ids.forEach(id=>held.add(id));
+    if(op.command==="restore"||[...ids].some(id=>held.has(id))){hold();continue}
+    if(pendingAfterSnapshot(remote.db,[op]).length){
+      const plan=rebaseOperations(remote.db,[op],remote.membership,Date.now());
+      if(!plan.ok){hold();continue}
+      try{
+        const result=await post(url,{...scope,cursor:remote.rev,clock:Date.now(),op:wireOperation(op)});
+        if(turn!==epoch)return;
+        if(result.rev!==remote.rev+1)return;
+        remote={...remote,db:plan.db,rev:result.rev};
+      }catch(err){
+        if(err.status===400){hold();continue}
+        throw err;
+      }
+    }
+    await transact(async()=>{
+      check(state.queue.includes(op),"待同步操作已变化");
+      await save({...state,queue:state.queue.filter(item=>item!==op)});
+    },turn);
+  }
+  if(turn===epoch && !state.queue.length){
+    await transact(()=>save({...state,conflict:null,depositV2:false}),turn);
+    if(turn===epoch){blocked=false;warning="";fullRequested=true}
+  }
+}
 async function sync() {
-  if (!session || !state || busy || (blocked && !state?.denied)) return;
+  if (!session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
   const turn = epoch;
   const initialHistory=state.csvPending, loading=firstLoad;
   let full=false;
@@ -686,6 +755,10 @@ async function sync() {
     const url = scope.workspace_id + "/sync";
     const send = (op) =>
       post(url, { ...scope, cursor: state.cursor, op:wireOperation(op), clock: Date.now() });
+    if(blocked && state.conflict?.isolated && !state.denied){
+      await drainIndependent(url,turn);
+      return;
+    }
     let rebases=0;
     while (state.queue.length) {
       const op = state.queue[0];
@@ -698,8 +771,24 @@ async function sync() {
       }
       let rev;
       try {
+        // An older offline receipt may contain an entire cycle for a partial term.
+        // Never change an amount that may already have been collected.
+        const receipt=op.changes.find(([k,r])=>k==="rent_records" && !r.is_deleted && r.remark==="周期收租")?.[1];
+        const prior=receipt && op.base?.find(b=>b.kind==="contracts"&&b.uuid===receipt.contract_id)?.before;
+        if(prior && op.command!=="restore" &&
+           (handoverDay(prior)||rentQuote(prior).amount!==receipt.amount_cents))
+          throw Object.assign(Error("旧版收款金额待核对"),{status:400});
         ({rev} = await send(op));
       } catch(e) {
+        if(e.status===400 && !e.message.includes("时间") && !state.verifyImport){
+          const reason=op.changes.some(([k])=>k==="rent_records")?
+            "旧账单与当前规则不一致，请导出核对实收金额":e.message;
+          await transact(()=>save({...state,conflict:{reason,isolated:true,details:[]}}),turn);
+          if(turn!==epoch)return;
+          blocked=true;warning=reason;
+          await drainIndependent(url,turn);
+          return;
+        }
         if (e.status !== 409) throw e;
         // Let another device drain its queue before reading the latest snapshot.
         await new Promise(resolve=>setTimeout(resolve,Math.min(1000,100*2**rebases)+Math.random()*120));
@@ -713,12 +802,14 @@ async function sync() {
           const queue=pendingAfterSnapshot(remote.db,state.queue);
           const merged=rebaseOperations(remote.db,queue,remote.membership,Date.now());
           if(!merged.ok) {
-            await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev}});
-            throw Object.assign(Error(merged.reason),{status:409});
+            await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev,scanAll:true,isolated:!state.verifyImport}});
+            blocked=true;warning=merged.reason;return;
           }
           await save({...state,db:merged.db,queue,cursor:remote.rev,conflict:null});
         },turn);
         if(turn!==epoch)return;
+        if(turn!==epoch)return;
+        if(blocked){await drainIndependent(url,turn);return}
         // A successful merge is contention, not a record conflict. Keep the
         // pending edit durable and yield instead of blocking the workspace.
         if(++rebases>=5 && state.queue.length){
@@ -857,12 +948,15 @@ async function sync() {
       return;
     }
     if (e.status === 403) {
-      const key = partition(scope);
-      await storage.remove(key);
-      await storage.remove("backup_" + key);
-      if (turn !== epoch) return;
-      await switchTo(null);
-      notify("权限失效，已清除此物业的本机数据");
+      // Keep the encrypted outbox and rollback point. Never publish it offline.
+      try{
+        await transact(()=>save({...state,quarantined:{role:currentBook()?.role,rights:currentBook()?.rights}}),turn);
+      }finally{
+        if(turn===epoch){
+          await switchTo(null);
+          notify("权限失效，已隔离本机资料和未同步操作");
+        }
+      }
       return;
     }
     if (e.status === 401) {
@@ -883,7 +977,7 @@ async function sync() {
         return save({...state, queue:[{...op,attempt_count:op.attempt_count+1,last_error:warning},...state.queue.slice(1)]});
       },turn);
     }
-    if (!blocked && turn === epoch && (!e.status || e.status >= 500)) {
+    if ((!blocked || state.conflict?.isolated) && turn === epoch && (!e.status || e.status >= 500 || e.status===409)) {
       clearTimeout(timer);
       timer = setTimeout(sync, 30000);
     }
@@ -926,7 +1020,7 @@ function refreshRentAtMidnight() {
 refreshRentAtMidnight();
 window.addEventListener("online", requestFullSync);
 window.setInterval?.(()=>{
-  if(!document.hidden && state && !busy && !blocked && !trashPending)sync();
+  if(!document.hidden && state && !busy && (!blocked||state.conflict?.isolated) && !trashPending)sync();
 },60000);
 window.addEventListener("storage", (e) => {
   if (

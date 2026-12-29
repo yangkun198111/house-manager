@@ -204,7 +204,7 @@ function dueGroups(contracts, today) {
       label: "应收租金",
       field: "next_due_date",
       items: contracts.filter(
-        (c) => c.next_due_date <= rentLimit && c.next_due_date <= c.end_date,
+        (c) => c.next_due_date <= rentLimit && c.next_due_date <= c.end_date && !handoverDay(c),
       ),
     },
     {

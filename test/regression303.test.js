@@ -54,3 +54,15 @@ test("单套隐藏时到期弹窗不呈现受保护租客与金额",()=>{
   const run=Function(...Object.keys(params),body+";dueDialog()");
   run(...Object.values(params));
 });
+test("整期收齐后交接日不再自动收费，仍可明确结清",()=>{
+  for(const pay_cycle of [1,3,6,12]){
+    let lease={...c,pay_cycle,start_date:"2026-01-15",next_due_date:"2026-01-15",end_date:"2027-01-15"};
+    for(let i=0;i<12/pay_cycle;i++){
+      const rows=payment(lease,uid(),lease.next_due_date);
+      assert.equal(rows[1][1].amount_cents,100000*pay_cycle);
+      lease=rows[0][1];
+    }
+    assert.throws(()=>payment(lease,uid(),lease.end_date),/交接日/);
+    assert.equal(payment(lease,uid(),lease.end_date,123)[1][1].amount_cents,123);
+  }
+});

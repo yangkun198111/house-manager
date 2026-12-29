@@ -901,11 +901,14 @@ async function act(a, id) {
       return members();
     }
     case "resolve":
+      check(!busy,"正在同步，请稍后核对");
+      const reviewed=state.queue;
       return dialog(
         "同步已暂停",
         `<p>本机有 ${state.queue.length} 条操作未同步。${allowed("export") ? "请先导出本机副本。" : "可联系管理员调整权限。"}放弃后无法恢复。</p>` +
           conflictSummary() + button("json", "导出本机副本"),
         async () => {
+          check(!busy && reviewed===state.queue,"操作已变化，请重新核对");
           const { db, rev, membership } = await post(
             scope.workspace_id + "/sync",
             {
@@ -916,7 +919,9 @@ async function act(a, id) {
           );
           validate(db);
           await updateMembership(membership);
-          await save({
+          await transact(()=>{
+            check(!busy && reviewed===state.queue,"操作已变化，请重新核对");
+            return save({
             ...state,
             queue: [],
             verifyImport:false,
@@ -925,6 +930,7 @@ async function act(a, id) {
             cursor: rev,
             db,
             last: Date.now(),
+          });
           });
           modal.close();
           blocked = false;

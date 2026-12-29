@@ -261,11 +261,17 @@ export function validate(db) {
   }
 
 }
+// A repeat anniversary can denote the handover date. Never assume another
+// charge for this ambiguous day. Explicit checkout still supports settlement.
+export function handoverDay(c) {
+  return c.next_due_date===c.end_date && c.start_date<c.end_date &&
+    c.start_date.slice(8)===c.end_date.slice(8);
+}
 export function canCollectRent(c, today) {
   return (
     c.status === "active" &&
     !c.is_deleted &&
-    c.next_due_date <= c.end_date &&
+    c.next_due_date <= c.end_date && !handoverDay(c) &&
     (c.next_due_date === c.start_date || c.next_due_date <= day(today, 7))
   );
 }
@@ -275,6 +281,7 @@ export function payment(c, uuid, today, settle = null) {
 
   const close = settle !== null;
   check(close || start <= c.end_date, "租金已收齐");
+  check(close || !handoverDay(c),"到期交接日请在退租时核对结清金额");
   check(close || canCollectRent(c, today), "交租日前 7 天才可收租");
   const {end,next,amount}=close?{end:today,next:start,amount:settle}:rentQuote(c);
   check(close||amount>0,"本期金额不足一分，请人工核对");
