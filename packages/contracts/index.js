@@ -344,6 +344,95 @@ export function rebaseOperations(remote, queue, book, now) {
   return {ok:true,db:next};
 }
 
+// Conflict review groups include old and new references. Transactions and their
+// dependent operations are never split; unrelated groups remain in the outbox.
+export function conflictRefs(op) {
+  return new Set([...op.changes.map(([,r])=>r),...(op.base||[]).map(b=>b.before)]
+    .filter(Boolean).flatMap(r=>[r.uuid,r.house_id,r.tenant_id,r.contract_id]).filter(Boolean));
+}
+export function conflictGroups(queue) {
+  const groups=[];
+  for(const op of queue){
+    const refs=conflictRefs(op);
+    const linked=groups.filter(g=>[...refs].some(id=>g.refs.has(id)));
+    const ids=new Set([op.op_id,...linked.flatMap(g=>g.ops.map(x=>x.op_id))]);
+    for(const g of linked)for(const ref of g.refs)refs.add(ref);
+    for(const g of linked)groups.splice(groups.indexOf(g),1);
+    const ops=queue.filter(x=>ids.has(x.op_id));
+    groups.push({id:ops[0].op_id,ops,refs});
+  }
+  return groups.sort((a,b)=>queue.indexOf(a.ops[0])-queue.indexOf(b.ops[0]));
+}
+const conflictEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+export function conflictRows(remote,group) {
+  const rows=new Map();
+  for(const op of group.ops)for(let i=0;i<op.changes.length;i++){
+    const [kind,r]=op.changes[i], key=kind+"/"+r.uuid, original=op.base?.[i];
+    const base=original?.kind===kind&&original.uuid===r.uuid?original.before:undefined;
+    const cloud=remote[kind].find(x=>x.uuid===r.uuid);
+    const prev=rows.get(key);
+    rows.set(key,{kind,uuid:r.uuid,base:prev?prev.base:base,local:clean(kind,r),
+      cloud:cloud?clean(kind,cloud):null});
+  }
+  return [...rows.values()].map((r,i)=>({...r,fields:[...new Set([...Object.keys(r.base||{}),
+    ...Object.keys(r.local||{}),...Object.keys(r.cloud||{})])].filter(k=>k!=="uuid")
+    .filter(k=>!conflictEqual(r.local?.[k],r.cloud?.[k])).map((key,j)=>({key,id:"field_"+i+"_"+j,
+      local:r.local?.[key],cloud:r.cloud?.[key],base:r.base?.[key],
+      localChanged:!conflictEqual(r.local?.[key],r.base?.[key]),
+      cloudChanged:!conflictEqual(r.cloud?.[key],r.base?.[key])}))}));
+}
+export function canResolveEdits(group,rows,book) {
+  return group.ops.every(op=>op.command==="edit"&&Array.isArray(op.base)&&op.base.length===op.changes.length)
+    && rows.every(r=>["houses","tenants","contracts","repairs"].includes(r.kind)&&r.base&&r.cloud&&r.local
+      && !r.base.is_deleted&&!r.cloud.is_deleted&&!r.local.is_deleted
+      && (r.kind!=="contracts"||(r.base.status==="active"&&r.cloud.status==="active"&&r.local.status==="active")))
+    && allows(book,"import");
+}
+export function resolutionChanges(remote,group,mode,choices,book,now) {
+  check(["local","cloud","merge"].includes(mode),"请选择处理方式");
+  if(mode==="cloud")return {changes:[],db:remote};
+  const rows=conflictRows(remote,group);
+  check(canResolveEdits(group,rows,book),"该组有账务、退租、删除、新签或权限变更，请先人工核对，不能强制覆盖");
+  const changes=[];
+  for(const r of rows){
+    const next={...r.cloud};
+    for(const f of r.fields){
+      if(!f.localChanged)continue; // preserve independent cloud edits
+      let pick="local";
+      if(mode==="merge"&&f.cloudChanged){pick=choices[f.id];check(["local","cloud"].includes(pick),"请逐项选择冲突字段");}
+      if(pick==="local"){
+        if(f.local===undefined)delete next[f.key];else next[f.key]=f.local;
+      }
+    }
+    if(conflictEqual(clean(r.kind,next),r.cloud))continue;
+    if(r.kind==="contracts"){
+      if(remote.rent_records.some(x=>x.contract_id===r.uuid&&!x.is_deleted)){
+        check(["start_date","end_date","rent_cents","pay_cycle","next_due_date","house_id","tenant_id"].every(k=>conflictEqual(next[k],r.cloud[k])),
+          "云端已有收租流水，不能覆盖合同金额、租期、付款周期或关联房源");
+      }
+      if(next.start_date!==r.cloud.start_date)check(next.next_due_date===next.start_date,"起租日和下次交租日必须一致");
+    }
+    changes.push([r.kind,clean(r.kind,next)]);
+  }
+  check(changes.length<=80&&new TextEncoder().encode(JSON.stringify(changes)).length<=80000,"关联操作组过大，请先导出副本并人工核对");
+  check(!changes.length||mayWrite(book,remote,changes),"操作权限已变更");
+  auditCommand(remote,changes,"edit");
+  return {changes,db:changes.length?apply(remote,changes,now):remote};
+}
+// Keep local rows belonging to unresolved groups while applying the selected
+// group's verified snapshot. Refuse an invalid hybrid instead of dropping data.
+export function conflictProjection(remote,local,queue) {
+  const linked=new Set(queue.flatMap(op=>[...conflictRefs(op)]));
+  const related=r=>[r.uuid,r.contract_id,r.house_id,r.tenant_id].some(id=>id&&linked.has(id));
+  const out=Object.fromEntries(types.map(k=>{
+    const map=new Map(remote[k].filter(r=>!related(r)).map(r=>[r.uuid,r]));
+    for(const r of local[k])if(related(r))map.set(r.uuid,r);
+    return [k,[...map.values()]];
+  }));
+  validate(out);
+  return out;
+}
+
 // Verify the actual rows, never a client-provided action or role.
 export function mayWrite(book, db, changes) {
   if (allows(book, "import")) return true;

@@ -696,7 +696,6 @@ function pendingAfterSnapshot(remote,queue){
   return queue.slice(i);
 }
 // Retain the local snapshot and its original cursor until conflicts are resolved.
-// Send only independent, replay-validated operations against a fresh remote revision.
 function recordRefs(changes){
   return new Set(changes.flatMap(([,r])=>[r.uuid,r.contract_id,r.house_id,r.tenant_id]).filter(Boolean));
 }
@@ -704,56 +703,104 @@ function sharesRecords(a,b){
   const ids=recordRefs(a);
   return [...recordRefs(b)].some(id=>ids.has(id));
 }
+function conflictState(remote,queue,prior) {
+  const groups=conflictGroups(queue);
+  return {reason:prior?.reason||"同一记录在其他设备已有修改，请核对",isolated:true,
+    scanAll:true,rev:remote.rev,details:groups.flatMap(g=>conflictRows(remote.db,g))};
+}
 async function drainIndependent(url,turn){
   if(!state.queue.length || state.verifyImport)return;
   assertPartition(scope,state);
-  const [head,...tail]=state.queue;
-  const held=state.conflict?.scanAll?new Set():recordRefs(head.changes);
-  if(state.conflict?.scanAll)tail.unshift(head);
+  const initial=state.queue, prior=state.conflict;
+  const pinned=prior?.scanAll?null:initial[0]?.op_id;
+  const held=new Set();
   let remote=await post(url,{...scope,cursor:0,clock:Date.now()});
   if(turn!==epoch)return;
   await updateMembership(remote.membership);
-  for(const op of tail){
-    if(turn!==epoch)return;
-    const ids=recordRefs(op.changes);
-    const hold=()=>ids.forEach(id=>held.add(id));
-    if(op.command==="restore"||[...ids].some(id=>held.has(id))){hold();continue}
-    if(pendingAfterSnapshot(remote.db,[op]).length){
-      const plan=rebaseOperations(remote.db,[op],remote.membership,Date.now());
-      if(!plan.ok){hold();continue}
-      try{
-        const result=await post(url,{...scope,cursor:remote.rev,clock:Date.now(),op:wireOperation(op)});
-        if(turn!==epoch)return;
-        if(result.rev!==remote.rev+1)return;
-        remote={...remote,db:plan.db,rev:result.rev};
-      }catch(err){
-        if(err.status===400){hold();continue}
-        throw err;
+  if(turn!==epoch)return;
+  // A blocked operation holds its whole transitive group, including old
+  // references after a room move, not just its own record.
+  for(const group of conflictGroups(initial)){
+    if(group.ops.some(op=>op.op_id===pinned)){for(const id of group.refs)held.add(id);continue}
+    for(const op of group.ops){
+      if(turn!==epoch)return;
+      if(!state.queue.includes(op))break;
+      if(op.command==="restore"||[...group.refs].some(id=>held.has(id))){for(const id of group.refs)held.add(id);break}
+      if(pendingAfterSnapshot(remote.db,[op]).length){
+        const plan=rebaseOperations(remote.db,[op],remote.membership,Date.now());
+        if(!plan.ok){for(const id of group.refs)held.add(id);break}
+        try{
+          const result=await post(url,{...scope,cursor:remote.rev,clock:Date.now(),op:wireOperation(op)});
+          if(turn!==epoch)return;
+          if(result.rev!==remote.rev+1)return;
+          remote={...remote,db:plan.db,rev:result.rev};
+        }catch(err){
+          if(err.status===400){for(const id of group.refs)held.add(id);break}
+          throw err;
+        }
       }
+      await transact(async()=>{
+        check(state.queue.includes(op),"待同步操作已变化");
+        await save({...state,queue:state.queue.filter(item=>item!==op)});
+      },turn);
     }
-    await transact(async()=>{
-      check(state.queue.includes(op),"待同步操作已变化");
-      await save({...state,queue:state.queue.filter(item=>item!==op)});
-    },turn);
   }
   if(turn!==epoch)return;
   await transact(async()=>{
-    // Preserve pending local rows and their linked records. Everything else can
-    // refresh from the latest cloud snapshot, even when a conflict remains.
     const current=state.queue;
-    const linked=new Set(current.flatMap(op=>[...recordRefs(op.changes)]));
-    const merged=empty();
-    for(const k of types){
-      const related=r=>[r.uuid,r.contract_id,r.house_id,r.tenant_id].some(id=>id&&linked.has(id));
-      const map=new Map(remote.db[k].filter(r=>!related(r)).map(r=>[r.uuid,r]));
-      for(const r of state.db[k])if(related(r))map.set(r.uuid,r);
-      merged[k]=[...map.values()];
-    }
-    let db=merged;
-    try{validate(db)}catch{db=state.db}
-    await save({...state,db,...(!current.length?{conflict:null,depositV2:false}:{} )});
+    let db;
+    try{db=conflictProjection(remote.db,state.db,current)}catch{db=state.db}
+    await save({...state,db,conflict:current.length?conflictState(remote,current,prior):null,
+      ...(!current.length?{cursor:remote.rev,depositV2:false}:{})});
     if(turn===epoch && !current.length){blocked=false;warning="";fullRequested=true}
   },turn);
+}
+// The review itself never sends writes. Recheck both the exact outbox and the
+// cloud revision at confirmation, then stage a new versioned operation.
+async function reviewSyncConflict(){
+  check(session&&state&&blocked&&!busy,"请等待同步完成");
+  check(!state.verifyImport&&!state.denied&&state.queue.length,"当前不是可分组处理的合同冲突，请先备份并核对权限或导入");
+  const turn=epoch, queue=state.queue;
+  assertPartition(scope,state);
+  const remote=await post(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now()});
+  check(turn===epoch&&queue===state.queue&&!busy,"数据已变化，请刷新后重新核对");
+  validate(remote.db);
+  return {turn,queue,remote,groups:conflictGroups(queue)};
+}
+async function resolveSyncConflict(review,id,mode,choices){
+  check(review.turn===epoch&&review.queue===state.queue&&!busy&&blocked,"操作已变化，请刷新后重新核对");
+  const turn=epoch, group=review.groups.find(x=>x.id===id);
+  check(group,"请选择待处理记录");
+  busy=true;statusText();
+  try{
+    const fresh=await post(scope.workspace_id+"/sync",{...scope,cursor:0,clock:Date.now()});
+    check(turn===epoch&&review.queue===state.queue,"操作已变化，请重新核对");
+    check(fresh.rev===review.remote.rev&&sameRecords(fresh.db,review.remote.db)&&
+      JSON.stringify(fresh.membership)===JSON.stringify(review.remote.membership),
+      "云端版本已变化，请点击刷新版本后重新核对");
+    validate(fresh.db);
+    await updateMembership(fresh.membership);
+    await transact(async()=>{
+      check(turn===epoch&&review.queue===state.queue&&!state.denied&&!state.verifyImport,"操作或权限已变化，请重新核对");
+      const plan=resolutionChanges(fresh.db,group,mode,choices,fresh.membership,Date.now());
+      const ids=new Set(group.ops.map(x=>x.op_id));
+      const remaining=state.queue.filter(op=>!ids.has(op.op_id));
+      const db=conflictProjection(plan.db,state.db,remaining);
+      let queue=remaining;
+      if(plan.changes.length){
+        const op={...scope,op_id:uid(),protocol:3,command:"edit",created_at:Date.now(),attempt_count:0,last_error:"",
+          changes:plan.changes,base:operationBase(fresh.db,plan.changes)};
+        check(new Blob([JSON.stringify(wireOperation(op))]).size<88000,"操作数据过大");
+        queue=[op,...remaining];
+      }
+      // Persist a single atomic cache update. The resolved edit is still
+      // replayed under the server revision guard, never sent as a blind overwrite.
+      await save({...state,db,queue,cursor:fresh.rev,conflict:queue.length?conflictState(fresh,queue,state.conflict):null,
+        depositV2:false});
+      if(turn===epoch){blocked=queue.length>0;warning=blocked?state.conflict.reason:"";fullRequested=true}
+    },turn);
+  }finally{if(turn===epoch){busy=false;statusText()}}
+  if(turn===epoch){reminders();clearTimeout(timer);timer=setTimeout(sync,250)}
 }
 async function sync() {
   if (!session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;

@@ -529,9 +529,7 @@ function depositManager(){
   page=3;render();window.scrollTo(0,0);
 }
 const depositLabels={receive:"实收押金",refund:"退还押金",deduct:"扣除押金"};
-function conflictSummary() {
-  const data=state.conflict;
-  if(!data)return "";
+function conflictSummary(rows) {
   const labels={houses:"房源",tenants:"租客",contracts:"合同",rent_records:"租金流水",repairs:"维修",deposit_records:"押金流水"};
   const fieldLabels={room_no:"房号",management_phone:"管理处电话",name:"名称",address:"地址",area:"面积",meter_info:"表号/读数",remark:"备注",
     item:"项目",phone:"电话",id_card:"证件",status:"状态",is_deleted:"删除标记",
@@ -540,14 +538,51 @@ function conflictSummary() {
     pay_cycle:"付款周期",repair_date:"维修日期",paid_at:"入账日期",payer:"承担方",
     period_start:"付款起始",period_end:"付款截止",restored_from_trash:"历史恢复标记",
     house_id:"所属房源",tenant_id:"租客",contract_id:"所属合同"};
-  const present=(key,v)=>v===undefined||v===null?"无":key.endsWith("_cents")?"¥ "+yuan(v):esc(Array.isArray(v)?JSON.stringify(v):v);
-  const sections=(data.details||[]).slice(0,20).map(({kind,local,cloud})=>{
-    const keys=new Set([...Object.keys(local||{}),...Object.keys(cloud||{})]);
-    const rows=[...keys].filter(k=>k!=="uuid"&&JSON.stringify(local?.[k])!==JSON.stringify(cloud?.[k])).map(k=>
-      "<li><b>"+esc(fieldLabels[k]||k)+"</b><small>本机："+present(k,local?.[k])+" · 云端："+present(k,cloud?.[k])+"</small></li>").join("");
-    return '<section class="noticeRow"><b>'+esc(labels[kind]||kind)+" · "+esc(local?.name||local?.item||cloud?.name||"记录")+"</b><ul>"+rows+"</ul></section>";
+  const present=(key,v)=>v===undefined||v===null?"无":key.endsWith("_cents")?"¥ "+yuan(v):esc(v);
+  return rows.map(({kind,local,cloud,fields})=>{
+    const name=local?.name||local?.item||cloud?.name;
+    const label=name?esc(name):kind==="contracts"?nameOf("houses",local?.house_id||cloud?.house_id):"记录";
+    const lines=fields.map(f=>'<div class="conflictField"><b>'+esc(fieldLabels[f.key]||f.key)+'</b><div class="conflictPair"><div><small>本机</small><strong>'+present(f.key,f.local)+'</strong></div><div><small>云端</small><strong>'+present(f.key,f.cloud)+'</strong></div></div>'+
+      (f.localChanged&&f.cloudChanged?'<label class="conflictPick" hidden>手动合并<select name="'+f.id+'"><option value="">请选择版本</option><option value="local">保留本机</option><option value="cloud">保留云端</option></select></label>':"")+'</div>').join("");
+    return '<section class="noticeRow"><b>'+esc(labels[kind]||kind)+" · "+label+'</b>'+ (lines||"<small>无字段差异，请核对关联操作。</small>")+'</section>';
   }).join("");
-  return "<p>"+esc(data.reason)+"</p>"+sections;
+}
+async function openSyncConflicts(id) {
+  if(state.verifyImport||state.denied||!state.queue.length){
+    return dialog("同步待核对","<p>"+esc(warning||"请核对导入或账号权限")+"</p>"+
+      "<small>当前为导入或权限异常，未同步资料已保留，请先导出并核对。此处不会清空队列。</small>"+
+      (allowed("export")?button("json","导出本机副本"):"")+(state.denied?button("sync","重新同步"):""));
+  }
+  const review=await reviewSyncConflict();
+  if(review.turn!==epoch)return;
+  const labelFor=g=>{
+    const contract=g.ops.flatMap(op=>op.changes).find(([k])=>k==="contracts")?.[1];
+    const first=g.ops[0].changes[0];
+    const linked=contract||state.db.contracts.find(c=>c.uuid===first?.[1]?.contract_id);
+    return (linked?nameOf("houses",linked.house_id):first?.[0]==="houses"?nameOf("houses",first[1].uuid):esc(first?.[1]?.name||first?.[1]?.item||"关联记录"))+" · "+g.ops.length+" 条待同步操作";
+  };
+  if(!id&&review.groups.length>1)return dialog("同步冲突",'<p>选择一组独立记录处理，其他待同步操作将保留。</p>'+
+    review.groups.map(g=>row(labelFor(g),"待核对",button("resolveGroup","处理",g.id))).join("")+
+    (allowed("export")?button("json","导出本机副本"):""));
+  const group=id?review.groups.find(g=>g.id===id):review.groups[0];
+  check(group,"没有待处理冲突");
+  const rows=conflictRows(review.remote.db,group),editable=canResolveEdits(group,rows,review.remote.membership);
+  const options=editable?'<option value="local">保留本机修改</option><option value="merge">手动合并字段</option>':"";
+  dialog("同步冲突",'<p>'+labelFor(group)+' · 云端版本 '+review.remote.rev+'</p>'+
+    conflictSummary(rows)+'<label>处理方式<select name="mode" required><option value="">请选择</option>'+options+
+    '<option value="cloud">保留云端版本</option></select></label>'+
+    (editable?'<small>保留本机修改只覆盖本机已修改字段，不覆盖云端其他字段。</small>':'<small>此组含账务或关联状态变更，不能强制覆盖。请先人工核对实际款项；不确认可继续保留待同步操作。</small>')+
+    '<label class="conflictConfirm"><input type="checkbox" name="confirmed" required> 已核对当前组，确认处理（其他待同步记录保留）</label>'+
+    button("resolveGroup","刷新版本",group.id)+(review.groups.length>1?button("resolve","返回冲突列表"):"")+
+    (allowed("export")?button("json","导出本机副本"):""),
+    async v=>{check(v.confirmed,"请先核对并确认");await resolveSyncConflict(review,group.id,v.mode,v);if(review.turn===epoch){modal.close();render();}},
+    "确认处理");
+  const form=modal.querySelector("form"),mode=form.elements.mode;
+  mode.addEventListener("change",()=>{
+    for(const item of form.querySelectorAll(".conflictPick")){
+      item.hidden=mode.value!=="merge";item.querySelector("select").required=!item.hidden;
+    }
+  });
 }
 function trashName(k,r) {
   if(k==="contracts")return nameOf("houses",r.house_id)+" · "+nameOf("tenants",r.tenant_id);
@@ -900,46 +935,8 @@ async function act(a, id) {
       });
       return members();
     }
-    case "resolve":
-      check(!busy,"正在同步，请稍后核对");
-      const reviewed=state.queue;
-      return dialog(
-        "同步已暂停",
-        `<p>本机有 ${state.queue.length} 条操作未同步。${allowed("export") ? "请先导出本机副本。" : "可联系管理员调整权限。"}放弃后无法恢复。</p>` +
-          conflictSummary() + button("json", "导出本机副本"),
-        async () => {
-          check(!busy && reviewed===state.queue,"操作已变化，请重新核对");
-          const { db, rev, membership } = await post(
-            scope.workspace_id + "/sync",
-            {
-              ...scope,
-              cursor: 0,
-              clock: Date.now(),
-            },
-          );
-          validate(db);
-          await updateMembership(membership);
-          await transact(()=>{
-            check(!busy && reviewed===state.queue,"操作已变化，请重新核对");
-            return save({
-            ...state,
-            queue: [],
-            verifyImport:false,
-            denied: false,
-            conflict: null,
-            cursor: rev,
-            db,
-            last: Date.now(),
-          });
-          });
-          modal.close();
-          blocked = false;
-          warning = "";
-          reminders();
-          render();
-        },
-        "放弃本机修改并重新下载",
-      );
+    case "resolve": return openSyncConflicts();
+    case "resolveGroup": return openSyncConflicts(id);
     case "saveTable": return saveTable(id);
     case "pendingTable": return pendingTable(Number(id||0));
     case "legacyExcel":return dialog("旧版 Excel",button("oldBook","2.0.29–35 · 含押金","29")+button("oldBook","2.0.27–28 · 不含押金","27"));

@@ -23,7 +23,7 @@ server.stderr.pipe(process.stderr);
 await once(server.stdout, "data", { signal: AbortSignal.timeout(10000) });
 const { chromium } = createRequire(import.meta.url)("playwright");
 const browser = await chromium.launch({
-  channel: process.env.BROWSER || "chrome",
+  ...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{channel:process.env.BROWSER || "chrome"}),
   headless: true,
 });
 try {
@@ -772,8 +772,10 @@ try {
   });
   assert.equal(await p.evaluate(()=>state.queue.length),1);
   await p.locator('[data-a="resolve"]').click();
-  await p.getByText(/本机：本机冲突版本 · 云端：云端冲突版本/).waitFor();
-  await click("放弃本机修改并重新下载");
+  await p.locator(".conflictPair").filter({hasText:"本机冲突版本"}).filter({hasText:"云端冲突版本"}).waitFor();
+  await p.locator("[name=mode]").selectOption("cloud");
+  await p.locator("[name=confirmed]").check();
+  await click("确认处理");
   await idle();
   assert.ok(await p.evaluate(()=>state.db.houses.some(h=>h.name==="云端冲突版本")));
   assert.equal(await p.evaluate(()=>state.queue.length),0);
