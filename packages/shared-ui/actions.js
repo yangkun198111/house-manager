@@ -821,6 +821,7 @@ document.addEventListener("touchend",e=>{
 },{passive:false,capture:true});
 
 async function act(a, id) {
+  if(checkoutTurn===epoch)return notify("正在确认退租，请稍候");
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") { modal.querySelector("form")?.discardDraft?.(); return modal.close(); }
   if (a === "resetPassword") {

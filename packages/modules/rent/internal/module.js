@@ -68,7 +68,7 @@ export function createRent({read, visibleLedger, live, focusContract, group, but
     const quote=close?null:rentQuote(c);
     const available=close&&allowed("bonds")&&allowed("checkout")?depositSummary(read(),id,localDay()).balance:0;
     dialog(close?"结清退租":"是否确定收租？",nameOf("houses",c.house_id)+
-      (close?input("amount","实收尾款（元）","","number",false):
+      (close?"<small>退租需联网确认。确认后才会释放房源并记账。</small>"+input("amount","实收尾款（元）","","number",false):
         " · 本期 "+c.next_due_date+" 至 "+quote.end+(quote.partial?"（按计租月天数折算）":"")+"，实收 ¥ "+yuan(quote.amount))+
       (available?'<label class="refundChoice"><input type="checkbox" name="refundAll">同时退还剩余押金 ¥ '+yuan(available)+'</label>':""),
       v=>settle(c,close?cents(v.amount||"0"):null,v.refundAll?available:0),

@@ -21,7 +21,7 @@ async function bridge(action, key = "", value = "") {
   return native.postMessage({ action, key, value });
 }
 const partition = (s) => s.account_id + "_" + s.workspace_id;
-let logoutPending=false;
+let logoutPending=false, checkoutTurn=-1;
 // Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
 // only after every new part has been written. Keep older single-row ledgers readable.
 const nativeParts=new Map();
@@ -92,7 +92,7 @@ const storage = {
     if(window.HouseBridge){await discardParts(nativeParts.get(k));nativeParts.delete(k);}
   },
 };
-async function post(path, body = {}, authRequired = true, retry = true) {
+async function post(path, body = {}, authRequired = true, retry = true, signal=controller?.signal) {
   const current = epoch;
   if(authRequired&&/\/(sync|vault|purge|trash)$/.test(path)){
     check(scope&&session?.account_id===scope.account_id&&path.split("/")[0]===scope.workspace_id,"会话归属不匹配");
@@ -101,7 +101,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
   }
   const res = await fetch(API + "/api/" + path, {
     method: "POST",
-    signal: controller?.signal,
+    signal,
     headers: {
       "Content-Type": "application/json",
       ...(authRequired
@@ -116,7 +116,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
     const fresh = await post(
       "refresh",
       { refresh_token: session.refresh_token },
-      false,
+      false, false, signal,
     );
     if(current!==epoch)throw new DOMException("已切换","AbortError");
     check(fresh.account_id === scope.account_id);
@@ -125,7 +125,7 @@ async function post(path, body = {}, authRequired = true, retry = true) {
       throw Object.assign(Error("物业权限已失效"), { status: 403 });
     await storage.set("session", session);
     if (current !== epoch) throw new DOMException("已切换", "AbortError");
-    return post(path, body, true, false);
+    return post(path, body, true, false, signal);
   }
   if (!res.ok)
     throw Object.assign(Error(data.error || "同步失败"), {
@@ -283,6 +283,7 @@ function unsentHistory(s){
 }
 function save(next) {
   check(!logoutPending,"正在退出，请稍后再试");
+  check(checkoutTurn!==epoch,"退租正在确认，请稍后再试");
   assertPartition(scope,next);
   if(session?.account_id)check(session.account_id===scope.account_id,"账号已切换");
   next={...next,owner:{...scope},cacheVersion:3};
@@ -503,11 +504,59 @@ function transact(fn, turn = epoch) {
 function commit(changes, localUtility,command="edit") {
   const source = modal.open && modal.recordSource || state.db;
   const original=state.utilities?.[changes[0]?.[1]?.uuid];
-  return transact(() => {
+  const turn=epoch;
+  const task=transact(() => {
     if(localUtility!==undefined)check(original===state.utilities?.[changes[0][1].uuid],"水电煤资料已更新，请重新打开房源");
     ensureUnchanged(source,changes);
     return commitLocal(changes,localUtility,command);
   });
+  if(command!=="checkout"&&command!=="settle")return task;
+  return task.then(plan=>plan&&submitCheckout(plan,turn));
+}
+
+// The server applies the full operation in one batch. Never publish a vacancy,
+// receipt or refund locally until that batch has been acknowledged.
+async function submitCheckout({op,db,cursor},turn){
+  if(turn!==epoch)return;
+  const abort=new AbortController(), parent=controller?.signal;
+  const cancel=()=>abort.abort();
+  parent?.addEventListener("abort",cancel,{once:true});
+  const timeout=setTimeout(cancel,15000);
+  let acknowledged=false;
+  try{
+    const result=await post(op.workspace_id+"/sync",
+      {...scope,op:wireOperation(op),cursor,clock:Date.now()},true,true,abort.signal);
+    if(turn!==epoch)return;
+    check(result?.rev===cursor+1,"退租回执版本异常");
+    acknowledged=true;
+    await transact(async()=>{
+      checkoutTurn=-1;
+      const entry={time:op.created_at,operation:op.op_id,command:op.command,
+        operator:op.account_id,records:op.changes.map(([k,r])=>[k,r.uuid])};
+      await save({...state,db,cursor:result.rev,activity:[...(state.activity||[]),entry].slice(-100)});
+    },turn);
+    if(turn!==epoch)return;
+    reminders();
+    modal.close();
+    render();
+  }catch(e){
+    if(turn!==epoch)return;
+    // An interrupted reply does not prove the server aborted. Pull before
+    // reconciling; a stale cursor can never commit a second settlement.
+    if(acknowledged)throw Error("云端已结清，本机刷新失败，请联网核对，勿重复收退");
+    if(e.status===400||e.status===403)throw e;
+    throw Error("未收到退租确认，本机未入账。请联网刷新核对，勿重复收退");
+  }finally{
+    clearTimeout(timeout);
+    parent?.removeEventListener("abort",cancel);
+    if(turn===epoch){
+      checkoutTurn=-1;
+      busy=false;
+      fullRequested=true;
+      clearTimeout(timer);
+      timer=setTimeout(sync,250);
+    }
+  }
 }
 async function commitLocal(changes, localUtility,command="edit") {
   const turn = epoch;
@@ -551,6 +600,14 @@ async function commitLocal(changes, localUtility,command="edit") {
     base: operationBase(state.db, changes),
   };
   check(new Blob([JSON.stringify(wireOperation(op))]).size < 88000, "操作数据过大");
+  if(command==="checkout"||command==="settle"){
+    check(!busy&&!logoutPending&&!blocked&&!state.verifyImport&&!state.queue.length&&!state.conflict,
+      "退租需要联网确认，请先完成同步并处理冲突");
+    assertPartition(scope,state);
+    busy=true;
+    checkoutTurn=turn;
+    return {op,db,cursor:state.cursor};
+  }
   await save({ ...state, utilities, utilityDirty, db, queue: [...state.queue, op] });
   if (turn !== epoch) return;
   reminders();
