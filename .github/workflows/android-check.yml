@@ -38,7 +38,7 @@ jobs:
           API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
         run: |
           node scripts/build.js
-          gradle -p apps/android assembleRelease assembleQa
+          gradle -p apps/android assembleRelease assembleQa assembleIsolatedQa
           node -e 'const m=require("./apps/android/app/build/outputs/apk/release/output-metadata.json").elements[0];if(m.versionName!==require("./package.json").version)throw Error("Version mismatch")'
           node -e 'const q=require("./apps/android/app/build/outputs/apk/qa/output-metadata.json");if(q.applicationId!=="cn.house.manager.qa"||q.elements[0].versionName!==require("./package.json").version)throw Error("QA package/version mismatch")'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -54,5 +54,12 @@ jobs:
         with:
           name: house-manager-qa
           path: apps/android/app/build/outputs/apk/qa/app-qa.apk
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push'
+        with:
+          name: house-manager-isolated-qa
+          path: apps/android/app/build/outputs/apk/isolatedQa/app-isolatedQa.apk
           retention-days: 7
           if-no-files-found: error

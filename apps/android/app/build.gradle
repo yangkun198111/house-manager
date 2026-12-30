@@ -11,6 +11,13 @@ android {
   manifestPlaceholders = [appTitle: "房管家"]
  }
  buildTypes {
+  // Separate application ID for tests on devices with a differently signed QA build.
+  isolatedQa {
+   initWith debug
+   applicationIdSuffix '.qa.isolated'
+   manifestPlaceholders = [appTitle: "房管家·隔离测试"]
+   matchingFallbacks = ['debug']
+  }
   qa {
    initWith debug
    applicationIdSuffix '.qa'

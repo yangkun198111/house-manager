@@ -232,7 +232,12 @@ async function drainRevocations(){
               if(fresh.account_id!==item.owner||!fresh.access_token||!fresh.refresh_token)continue;
               item.access=fresh.access_token;
               item.refresh=fresh.refresh_token;
-              await revocationLock(()=>saveRevocation(item));
+              await revocationLock(async()=>{
+      if(turn!==epoch||old!==session)return;
+      await saveRevocation(item);
+      try{await clearAccount(old,keys)}
+      catch(e){await clearRevocation(item.key);throw e}
+    });
               if(!await send())continue;
             }
           }
@@ -243,11 +248,65 @@ async function drainRevocations(){
   }catch{ /* native keystore may be temporarily unavailable */ }
   finally{revoking=false}
 }
+// Check all ledgers before removing any. A checkpoint may contain historical
+// operations already acknowledged in the live ledger.
+function requireSynced(cache){
+  if(!cache)return;
+  check(Array.isArray(cache.queue)&&!cache.queue.length&&!cache.verifyImport&&
+    !cache.conflict&&!cache.csvOutbox?.length&&!unsentHistory(cache).length&&
+    !Object.keys(cache.utilityDirty||{}).length&&!Object.keys(cache.utilityConflicts||{}).length&&
+    !Object.keys(cache.utilities||{}).some(id=>!cache.utilityVersions?.[id]),
+    "仍有未同步资料，请先完成各物业同步并解决冲突后再退出");
+}
+async function logoutPlan(old){
+  const owner=old.account_id;
+  const ids=new Set(old.books.map(b=>b.id));
+  if(window.HouseBridge){
+    const stored=JSON.parse(await bridge("accountBooks",owner));
+    check(Array.isArray(stored),"无法核对本机物业");
+    for(const id of stored)ids.add(id);
+  }else if(!native){
+    for(const k of Object.keys(localStorage)){
+      for(const prefix of ["hm:"+owner+"_","hm:backup_"+owner+"_"])
+        if(k.startsWith(prefix))ids.add(k.slice(prefix.length));
+    }
+  }
+  const keys=[];
+  for(const workspace_id of ids){
+    const who={account_id:owner,workspace_id},key=partition(who);
+    const cache=await storage.get(key);
+    assertPartition(who,cache);
+    requireSynced(cache);
+    keys.push(key,"backup_"+key);
+  }
+  return keys;
+}
+async function clearAccount(old,keys){
+  const owner=old.account_id;
+  if(window.HouseBridge){
+    check(await bridge("purgeAccount",owner)==="ok","本机清理失败，请重试");
+    for(const key of keys)nativeParts.delete(key);
+  }else{
+    for(const key of keys){
+      await storage.remove(key);
+      if(!native)localStorage.removeItem("hm:alarm:"+key);
+    }
+    await storage.remove("lastBook_"+owner);
+  }
+}
 async function signOut(forget){
   if(signingOut||!session)return;
   signingOut=true;
   const old=session,turn=epoch;
   try{
+    await transactions;
+    await writes;
+    if(turn!==epoch||old!==session)return;
+    check(!busy&&!trashPending,"正在同步，请稍后再退出");
+    logoutPending=true;
+    requireSynced(state);
+    const keys=await logoutPlan(old);
+    if(turn!==epoch||old!==session)return;
     const trustKey=old.email?await deviceKey(old.email):null;
     const device=forget&&trustKey?await storage.get(trustKey):null;
     if(turn!==epoch||old!==session)return;
@@ -255,12 +314,12 @@ async function signOut(forget){
     const item={owner,id,key:"revoke"+owner+"_"+id,access:old.access_token,
       refresh:old.refresh_token,device,until:Date.now()+30*86400000};
     await revocationLock(()=>saveRevocation(item));
-    if(forget&&trustKey)await storage.remove(trustKey);
+    if(forget&&trustKey)await storage.remove(trustKey).catch(showError);
     if(turn!==epoch||old!==session)return;
     sessionStorage.removeItem("draft");
     await switchTo(null);
     void drainRevocations();
-  }finally{signingOut=false}
+  }finally{logoutPending=false;signingOut=false}
 }
 window.addEventListener("online",drainRevocations);
 setInterval(drainRevocations,60000);
@@ -491,8 +550,8 @@ function accountPanel() {
   const description = pending
     ? "当前物业有 " +
       pending +
-      " 条待同步操作，切换后仍保存在本机，重新登录原账号后继续同步。"
-    : "切换后将退出当前账号，请用另一个邮箱登录。";
+      " 条待同步操作，请先完成同步再退出。"
+    : "退出将清除本机该账号的全部物业缓存和本地备份，云端数据保留。";
   dialog(
     "切换账号",
     profileCard("account") +

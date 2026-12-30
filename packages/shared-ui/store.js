@@ -21,6 +21,7 @@ async function bridge(action, key = "", value = "") {
   return native.postMessage({ action, key, value });
 }
 const partition = (s) => s.account_id + "_" + s.workspace_id;
+let logoutPending=false;
 // Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
 // only after every new part has been written. Keep older single-row ledgers readable.
 const nativeParts=new Map();
@@ -148,6 +149,8 @@ async function switchTo(next, book) {
   clearTimeout(timer);
   main.replaceChildren();
   modal.replaceChildren();
+  modal.recordSource = null;
+  toast.textContent = "";
   session = scope = state = null;
   filter = query = focusContract = repairHouse = "";
   toast.hidden = true;
@@ -279,6 +282,7 @@ function unsentHistory(s){
   return (s.csvPending||[]).filter(r=>pending.has(tableKey(r.volume,r.cells[0])));
 }
 function save(next) {
+  check(!logoutPending,"正在退出，请稍后再试");
   assertPartition(scope,next);
   if(session?.account_id)check(session.account_id===scope.account_id,"账号已切换");
   next={...next,owner:{...scope},cacheVersion:3};
@@ -803,7 +807,7 @@ async function resolveSyncConflict(review,id,mode,choices){
   if(turn===epoch){reminders();clearTimeout(timer);timer=setTimeout(sync,250)}
 }
 async function sync() {
-  if (!session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
+  if (logoutPending || !session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
   const turn = epoch;
   const initialHistory=state.csvPending, loading=firstLoad;
   let full=false;

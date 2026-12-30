@@ -142,6 +142,39 @@ public class Main extends Activity {
  private class Bridge {
   @JavascriptInterface public synchronized String call(String action,String key,String value){
    try{
+    if(action.equals("accountBooks")||action.equals("purgeAccount")){
+     if(!key.matches("[a-f0-9-]{36}"))return "error";
+     if(action.equals("accountBooks")){
+      org.json.JSONArray books=new org.json.JSONArray();
+      try(Cursor c=db.rawQuery("SELECT DISTINCT workspace_id FROM partitions WHERE account_id=?",new String[]{key})){
+       while(c.moveToNext())books.put(c.getString(0));
+      }
+      return books.toString();
+     }
+     db.beginTransaction();
+     try{
+      String current=call("get","session","");
+      if(!key.equals(new org.json.JSONObject(current).optString("account_id")))return "error";
+      // Legacy split ledgers use a random part id instead of an owner prefix.
+      try(Cursor c=db.rawQuery("SELECT workspace_id,kind,body FROM partitions WHERE account_id=?",new String[]{key})){
+       while(c.moveToNext()){
+        String name=("backup".equals(c.getString(1))?"backup_":"")+key+"_"+c.getString(0);
+        String raw=crypt(c.getString(2),false,name);
+        if(!raw.startsWith("{\"hmParts\":1,"))continue;
+        org.json.JSONObject manifest=new org.json.JSONObject(raw);
+        String id=manifest.getString("id");
+        if(!manifest.has("owner")&&id.matches("[a-f0-9-]{36}"))
+         db.delete("partitions","account_id=?",new String[]{"hmPart"+id});
+       }
+      }
+      db.delete("partitions","account_id=? OR (account_id='lastBook' AND workspace_id=?) OR kind='session'",new String[]{key,key});
+      for(String prefix:new String[]{key+"_", "backup_"+key+"_"}){
+       db.execSQL("DELETE FROM partitions WHERE account_id GLOB ('hmPart' || lower(hex(?)) || '*')",new Object[]{prefix});
+      }
+      db.setTransactionSuccessful();
+     }finally{db.endTransaction();}
+     return "ok";
+    }
     if(action.equals("schedule")){
      Reminder.schedule(Main.this,value,key);return "ok";
     }
