@@ -72,7 +72,7 @@ export function createRent({read, visibleLedger, live, focusContract, group, but
         " · 本期 "+c.next_due_date+" 至 "+quote.end+(quote.partial?"（按计租月天数折算）":"")+"，实收 ¥ "+yuan(quote.amount))+
       (available?'<label class="refundChoice"><input type="checkbox" name="refundAll">同时退还剩余押金 ¥ '+yuan(available)+'</label>':""),
       v=>settle(c,close?cents(v.amount||"0"):null,v.refundAll?available:0),
-      close?"结清并释放房源":"确定收租");
+      close?"结清并释放房源":"确定收租","",close?"checkout:"+id:"");
   }
 
   return Object.freeze({rents, collectDialog});

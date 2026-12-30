@@ -86,7 +86,7 @@ export function createHouses({read, currentTurn, ownerScope, uid, allowed, maske
           ],
           local,
         );
-      },
+      }, "保存", "", "house:"+(id||"new"),
     );
     const link=modal.querySelector('[data-a="contract"],[data-a="focus"]');
     if(link&&modal.querySelector("footer")?.prepend)modal.querySelector("footer").prepend(link);

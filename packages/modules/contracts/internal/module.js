@@ -53,7 +53,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
           rent_cents, pay_cycle, next_due_date: c.start_date===v.start_date?c.next_due_date:v.start_date,
         }],
       ]);
-    }, "保存修改");
+    }, "保存修改", "", "lease:"+id);
     modal.classList.add("entryDialog");
     if(lockHouse)modal.querySelector("form").elements.house_id.disabled=true;
     if (hasPayments) {
@@ -122,7 +122,7 @@ export function createContracts({read, allowed, check, live, select, houseOption
             },
           ],
         ]);
-      },
+      }, "保存", "", "sign:"+(id||"new"),
     );
     const form = modal.querySelector("form"),
       { house_id, start_date, end_date, rent, cycle } = form.elements;

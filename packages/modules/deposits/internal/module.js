@@ -47,7 +47,7 @@ export function createDeposits({read, allowed, blank, visibleLedger, localDay, d
         check(amount>0&&amount<=max,"押金金额超出可登记范围");
         check(validDate(v.paid_at)&&v.paid_at<=localDay(),"发生日期不能晚于今天");
         return write([["deposit_records",{uuid:uid(),contract_id:id,kind,amount_cents:amount,paid_at:v.paid_at,remark:v.remark}]]);
-      },"确认"+depositLabels[kind]);
+      },"确认"+depositLabels[kind],"","deposit:"+kind+":"+id);
   }
 
   function editAgreement(id){
@@ -58,7 +58,7 @@ export function createDeposits({read, allowed, blank, visibleLedger, localDay, d
         const amount=cents(v.amount);
         check(amount>=depositSummary(read(),id).received,"金额不能低于累计实收");
         return setAgreement(id,amount);
-      });
+      },"保存","","bond:"+id);
   }
   function makeRefund(contractId,paidAt,balance){
     check(allowed("checkout")&&allowed("bonds")&&balance>0,"没有退押权限或押金已结清");

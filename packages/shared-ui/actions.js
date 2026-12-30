@@ -259,7 +259,7 @@ async function logoutPlan(old){
   if(window.HouseBridge){
     const stored=JSON.parse(await bridge("accountBooks",owner));
     check(Array.isArray(stored),"无法核对本机物业");
-    for(const id of stored)ids.add(id);
+    for(const id of stored)if(!id.startsWith("draft:"))ids.add(id);
   }else if(!native){
     for(const k of Object.keys(localStorage)){
       for(const prefix of ["hm:"+owner+"_","hm:backup_"+owner+"_"])
@@ -771,6 +771,7 @@ function houseBack() {
     if (submit?.disabled && !submit.dataset.blocked) return true;
     if (submit && modal.querySelector("form")?.dataset.edited &&
         !window.confirm("有未保存的修改，确定放弃并返回？")) return true;
+    modal.querySelector("form")?.discardDraft?.();
     const cancel = modal.classList?.contains("houseDialog") ? null : modal.querySelector("footer [data-a]");
     if (cancel) cancel.click();
     else modal.close();
@@ -821,7 +822,7 @@ document.addEventListener("touchend",e=>{
 
 async function act(a, id) {
   if (a === "sendCode") return requestCode();
-  if (a === "dismiss") return modal.close();
+  if (a === "dismiss") { modal.querySelector("form")?.discardDraft?.(); return modal.close(); }
   if (a === "resetPassword") {
     const email = document.querySelector("#auth [name=account]")?.value || "";
     if (email.includes("@")) sessionStorage.setItem("draft", email);

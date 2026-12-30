@@ -414,7 +414,73 @@ function select(name, label, options, value) {
 }
 const houseOptions = () =>
   live(state.db, "houses").filter(h=>!masked(h.uuid)).map((h) => [h.uuid, houseLabel(h)]);
-function dialog(title, body, submit, label = "保存", cancelAction = "") {
+// Android encrypts each row with its full key as authenticated data.
+// Force-stop does not guarantee pause events, so persist edits on input.
+function bindAndroidDraft(form,target){
+  if(!target||!window.HouseBridge||!scope)return;
+  const turn=epoch,key=scope.account_id+"_draft:"+scope.workspace_id+":"+target;
+  const fields=Object.create(null);
+  // An edit on an unrelated page must not invalidate this record's draft.
+  const id=target.split(":").at(-1);
+  const lease=state.db.contracts.find(row=>row.uuid===id);
+  const revision=JSON.stringify([
+    lease?.version,
+    lease && state.db.tenants.find(row=>row.uuid===lease.tenant_id)?.version,
+    state.db.houses.find(row=>row.uuid===id)?.version,
+    state.utilities?.[id]?.iv,
+    ...(target.startsWith("deposit:")||target.startsWith("checkout:")?
+      state.db.deposit_records.filter(row=>row.contract_id===id).map(row=>[row.uuid,row.version]):[])
+  ]);
+  let restoring=false,discarded=false;
+  const call=(action,text="")=>HouseBridge.call(action,key,text);
+  const activeForm=()=>epoch===turn&&modal.open&&form.isConnected&&!discarded;
+  const nameOfField=el=>el.name||el.id;
+  form.discardDraft=()=>{
+    if(discarded)return;
+    discarded=true;
+    if(call("remove")!=="ok")notify("清除草稿失败");
+  };
+  function capture({target:el}){
+    if(restoring||!activeForm()||el.disabled||!el.matches("input,select,textarea")||!nameOfField(el))return;
+    fields[nameOfField(el)]=el.type==="checkbox"?el.checked:el.value;
+    for(const name of ["house_id","start_date","end_date","rent","paid_at"]){
+      const control=form.elements.namedItem(name);
+      if(control&&!control.disabled)fields[name]=control.value;
+    }
+    const data=JSON.stringify({revision,fields});
+    if(data.length>48000||call("set",data)!=="ok")notify("草稿未保存，请勿关闭页面");
+  }
+  form.addEventListener("input",capture);
+  form.addEventListener("change",capture);
+  // Wait for the form to populate utility fields and lock paid lease terms.
+  queueMicrotask(()=>{
+    if(!activeForm()||form.dataset.edited)return;
+    try{
+      const raw=call("get");
+      if(!raw)return;
+      const saved=JSON.parse(raw);
+      if(saved.revision!==revision){form.discardDraft();notify("原记录已更新，未套用旧草稿");return}
+      const controls=Array.from(form.elements).filter(el=>!el.disabled&&el.matches("input,select,textarea"));
+      const edits=Object.entries(saved.fields).map(([name,v])=>[
+        controls.find(el=>nameOfField(el)===name&&(el.type!=="radio"||el.value===v)),v
+      ]);
+      if(edits.some(([el,v])=>!el||(el.tagName==="SELECT"&&!Array.from(el.options).some(o=>o.value===v))))return;
+      restoring=true;
+      for(const [el,v] of edits){
+        if(el.type==="radio")el.checked=true;
+        else if(el.type==="checkbox")el.checked=v;
+        else el.value=v;
+        fields[nameOfField(el)]=v;
+        el.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+      const note=document.createElement("small");
+      note.textContent="已恢复本机草稿，尚未提交。请核对后保存。";
+      form.prepend(note);
+    }catch{notify("草稿读取失败，请核对已保存资料")}
+    finally{restoring=false}
+  });
+}
+function dialog(title, body, submit, label = "保存", cancelAction = "", draftTarget = "") {
   const openedDb = state.db;
   modal.recordSource = openedDb;
   modal.classList.remove("concealed");
@@ -433,6 +499,7 @@ function dialog(title, body, submit, label = "保存", cancelAction = "") {
     formNode.addEventListener("input",markEdited);
     formNode.addEventListener("change",markEdited);
   }
+  if(submit)bindAndroidDraft(formNode,draftTarget);
   const errorNode = formNode.querySelector(".error");
   errorNode.setAttribute("role", "alert");
   errorNode.setAttribute("aria-live", "assertive");
@@ -449,6 +516,7 @@ function dialog(title, body, submit, label = "保存", cancelAction = "") {
       if (confirmation || title==="整体恢复资料" || title==="移入回收站")
         check(sameRecords(openedDb,state.db), "云端资料已变更，请重新核对删除或恢复范围");
       await submit(Object.fromEntries(new FormData(e.target)));
+      if(formTurn===epoch&&!modal.open)formNode.discardDraft?.();
     } catch (err) {
       if(formTurn!==epoch)return;
       showError(err);
