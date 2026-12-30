@@ -48,3 +48,26 @@ test("阻止错误归属或原生清理失败被视为成功",async()=>{
  const bad=make({HouseBridge:{}},{},async()=>"error",assert.ok,assert.deepEqual);
  await assert.rejects(bad.clearAccount(old,[]),/清理失败/);
 });
+test("实际登出入口在移除会话前调用清理，失败则撤回注销任务",async()=>{
+ const run=Function("bridge","check","trace",`
+  const window={HouseBridge:{}},native=true,nativeParts=new Map(),storage={get:async()=>null},
+    state={queue:[]},transactions=Promise.resolve(),writes=Promise.resolve(),
+    session={account_id:"a",books:[]},epoch=1,busy=false,trashPending=false,
+    revocationLock=fn=>fn(),saveRevocation=()=>trace.push("save"),clearRevocation=()=>trace.push("undo"),
+    uid=()=>"id",sessionStorage={removeItem(){}},switchTo=()=>trace.push("logout"),drainRevocations=()=>{};
+  let signingOut=false,logoutPending=false;
+  ${part(src("store"),"function unsentHistory","function save(")}
+  ${part(src("actions"),"function requireSynced",'window.addEventListener("online",drainRevocations)')}
+  return signOut(false)
+ `);
+ for(const ok of [true,false]){
+   const trace=[];
+   const task=run(async action=>{
+     if(action==="accountBooks")return "[]";
+     trace.push(action);
+     return ok?"ok":"error";
+   },assert.ok,trace);
+   if(ok)await task;else await assert.rejects(task,/清理失败/);
+   assert.deepEqual(trace,["save","purgeAccount",ok?"logout":"undo"]);
+ }
+});

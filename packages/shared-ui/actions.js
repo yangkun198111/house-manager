@@ -232,12 +232,7 @@ async function drainRevocations(){
               if(fresh.account_id!==item.owner||!fresh.access_token||!fresh.refresh_token)continue;
               item.access=fresh.access_token;
               item.refresh=fresh.refresh_token;
-              await revocationLock(async()=>{
-      if(turn!==epoch||old!==session)return;
-      await saveRevocation(item);
-      try{await clearAccount(old,keys)}
-      catch(e){await clearRevocation(item.key);throw e}
-    });
+              await revocationLock(()=>saveRevocation(item));
               if(!await send())continue;
             }
           }
@@ -313,7 +308,12 @@ async function signOut(forget){
     const id=uid(),owner=old.account_id;
     const item={owner,id,key:"revoke"+owner+"_"+id,access:old.access_token,
       refresh:old.refresh_token,device,until:Date.now()+30*86400000};
-    await revocationLock(()=>saveRevocation(item));
+    await revocationLock(async()=>{
+      if(turn!==epoch||old!==session)return;
+      await saveRevocation(item);
+      try{await clearAccount(old,keys)}
+      catch(e){await clearRevocation(item.key);throw e}
+    });
     if(forget&&trustKey)await storage.remove(trustKey).catch(showError);
     if(turn!==epoch||old!==session)return;
     sessionStorage.removeItem("draft");
