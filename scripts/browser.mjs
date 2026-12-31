@@ -681,6 +681,9 @@ try {
   );
   await click("打开");
   await panel.getByText("云数据同步").waitFor();
+  assert.equal(await panel.getByText(/旧版兼容|旧版 Excel/).count(),0);
+  await panel.getByRole("button",{name:"Excel",exact:true}).waitFor();
+  console.log("PASS backup hides legacy export and retains current Excel");
   await click("关闭");
   await trustedLogin("second@example.org");
   const originalBook=await p.evaluate(()=>scope.workspace_id);

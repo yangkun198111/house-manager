@@ -398,7 +398,6 @@ function dataTools() {
     row("云数据同步",'<span id="syncInfo" aria-live="polite"></span>',button("sync","立即同步"))+
     (allowed("export")?'<article class="row"><b>数据导出</b><div class="exportButtons">'+
       button("xlsx","Excel")+button("json","JSON")+'</div></article>':"")+
-    (allowed("export")?row("旧版兼容","",button("legacyExcel","旧版 Excel")):"")+
     (currentBook().role==="owner"?row("加密完整备份","",button("secureBackup","创建备份")):"")+
     (state.csvPending?.length?row("未关联记录",state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
     (allowed("import")?row("备份恢复","",button("recovery","选择备份")):""));

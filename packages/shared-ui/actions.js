@@ -1106,8 +1106,6 @@ async function act(a, id) {
     case "resolveGroup": return openSyncConflicts(id);
     case "saveTable": return saveTable(id);
     case "pendingTable": return pendingTable(Number(id||0));
-    case "legacyExcel":return dialog("旧版 Excel",button("oldBook","2.0.29–35 · 含押金","29")+button("oldBook","2.0.27–28 · 不含押金","27"));
-    case "oldBook":return exportWorkbook(+id);
     case "secureBackup":return secureDialog();
     case "xlsx":return exportWorkbook();
     case "json":
