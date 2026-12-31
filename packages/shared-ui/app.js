@@ -500,6 +500,17 @@ function dialog(title, body, submit, label = "保存", cancelAction = "", draftT
     formNode.addEventListener("change",markEdited);
   }
   if(submit)bindAndroidDraft(formNode,draftTarget);
+  // Native HTML validation can reject an amount before onsubmit runs.
+  const snapshotAmount=()=>{
+    if(!draftTarget.startsWith("deposit:")||formTurn!==epoch)return;
+    const [,kind,contract_id]=draftTarget.split(":");
+    let amount_cents=null;
+    try{amount_cents=cents(formNode.elements.amount.value)}catch{}
+    return transact(()=>recordFailure("deposit",[["deposit_records",{kind,contract_id,amount_cents}]]),formTurn);
+  };
+  if(draftTarget.startsWith("deposit:"))formNode.addEventListener("invalid",e=>{
+    if(e.target.name==="amount")void snapshotAmount();
+  },true);
   const errorNode = formNode.querySelector(".error");
   errorNode.setAttribute("role", "alert");
   errorNode.setAttribute("aria-live", "assertive");
@@ -518,6 +529,8 @@ function dialog(title, body, submit, label = "保存", cancelAction = "", draftT
       await submit(Object.fromEntries(new FormData(e.target)));
       if(formTurn===epoch&&!modal.open)formNode.discardDraft?.();
     } catch (err) {
+      if(formTurn!==epoch)return;
+      await snapshotAmount();
       if(formTurn!==epoch)return;
       showError(err);
       if(errorNode.isConnected) errorNode.scrollIntoView({block:"nearest"});

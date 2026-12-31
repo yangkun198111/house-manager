@@ -23,7 +23,7 @@ export function createBackup({check, fullBackup, utilityCipher, assertScope, dep
       if(encrypted)secrets.push([id,await utilityCipher(owner,id,encrypted,false)]);
     }
     const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-    const plaintext=new TextEncoder().encode(JSON.stringify({file,secrets}));
+    const plaintext=new TextEncoder().encode(JSON.stringify({file,secrets,privacy:snapshot.privacy}));
     const data=await crypto.subtle.encrypt({name:"AES-GCM",iv},await recoveryKey(password,salt),plaintext);
     return JSON.stringify({hmEncrypted:1,salt:packBytes(salt),iv:packBytes(iv),data:packBytes(new Uint8Array(data))});
   }

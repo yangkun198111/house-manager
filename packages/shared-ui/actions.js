@@ -83,6 +83,11 @@ async function importTable(text,name){
     },turn),"确认导入");
 }
 // Keep the recovery password and decrypted utility values out of app storage.
+function backupPrivacy(snapshot){
+  const all=masked();
+  const houses=all?[]:snapshot.db.houses.filter(h=>masked(h.uuid)).map(h=>h.uuid);
+  return {...snapshot,privacy:{all,houses}};
+}
 function secureDialog(box){
   const turn=epoch,owner=scope;
   check(currentBook().role==="owner","仅物业所有者可以操作完整备份");
@@ -93,12 +98,12 @@ function secureDialog(box){
       check(currentBook().role==="owner"&&turn===epoch,"物业已切换");
       const snapshot=state,form=modal.querySelector("form");
       if(box){
-        const {file,secrets}=await unlockLedger(owner,box,v.pass);
-        if(turn===epoch&&form.isConnected&&modal.open)return importData(JSON.stringify(file),"",secrets);
+        const {file,secrets,privacy}=await unlockLedger(owner,box,v.pass);
+        if(turn===epoch&&form.isConnected&&modal.open)return importData(JSON.stringify(file),"",secrets,privacy);
         return;
       }
       check(v.pass===v.repeat,"两次输入的密码不一致");
-      const body=await protectLedger(owner,snapshot,v.pass);
+      const body=await protectLedger(owner,backupPrivacy(snapshot),v.pass);
       if(turn!==epoch||!form.isConnected||!modal.open)return;
       check(currentBook().role==="owner"&&snapshot.db===state.db&&snapshot.utilities===state.utilities,"数据已变化，请重新备份");
       await writeExport("HouseManager-secure-"+Date.now()+".json",body);
@@ -106,7 +111,7 @@ function secureDialog(box){
       modal.close();
     },box?"核对备份":"加密导出");
 }
-async function importData(text,name="",secrets=null) {
+async function importData(text,name="",secrets=null,privacy=null) {
   if(text.trimStart().startsWith("{")){
     const box=JSON.parse(text);
     if(box.hmEncrypted===1)return secureDialog(box);
@@ -145,6 +150,15 @@ async function importData(text,name="",secrets=null) {
     () => transact(async()=>{
       check(allowed("import")&&sameRecords(state.db,source)&&original.csvIds===state.csvIds&&original.csvPending===state.csvPending,"本机资料已变化，请重新核对");
       if(secrets)check(currentBook().role==="owner"&&original.utilities===state.utilities&&original.utilityDirty===state.utilityDirty,"水电煤资料已变化，请重新核对");
+      // Restore only additional masks. Older encrypted backups had no mask metadata.
+      if(secrets){
+        if(!privacy||privacy.all)localStorage.setItem(privacyKey(),"1");
+        else{
+          const hidden=new Set(privacy.houses||[]);
+          for(const h of plan.db.houses)if(hidden.has(h.uuid))localStorage.setItem(privacyKey(h.uuid),"1");
+        }
+        render();
+      }
       if(!planned.length&&(added||secretCount)){
         if(!added){await save({...state,utilities:patch.utilities,utilityDirty:patch.utilityDirty});if(turn===epoch){modal.close();clearTimeout(timer);timer=setTimeout(sync,250)}return;}
         await save({...state,...patch});
@@ -1134,7 +1148,13 @@ document.addEventListener("submit", async (e) => {
   }
 });
 window.addEventListener("hashchange", () => {
-  if (!session) authView();
+  if(session)return;
+  // act() has already rendered the selected form. A delayed hashchange must
+  // not replace it after the user has started typing.
+  const form=document.querySelector("#auth");
+  if(form && form.dataset.reset===String(location.hash==="#reset-password") &&
+     form.dataset.migrate===String(location.hash==="#migrate-email"))return;
+  authView();
 });
 storage
   .get("session")

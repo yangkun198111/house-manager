@@ -21,7 +21,7 @@ async function bridge(action, key = "", value = "") {
   return native.postMessage({ action, key, value });
 }
 const partition = (s) => s.account_id + "_" + s.workspace_id;
-let logoutPending=false, checkoutTurn=-1;
+let logoutPending=false, checkoutTurn=-1, syncFailures=0;
 // Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
 // only after every new part has been written. Keep older single-row ledgers readable.
 const nativeParts=new Map();
@@ -72,10 +72,13 @@ async function androidWrite(key,text){
 const storage = {
   async get(k) {
     if(window.HouseBridge)return androidRead(k);
-    return JSON.parse(
-      (native ? await bridge("get", k) : localStorage.getItem("hm:" + k)) ||
-        "null",
-    );
+    const raw=native ? await bridge("get", k) : localStorage.getItem("hm:" + k);
+    if (!native && raw?.startsWith("hm-gzip1:")) {
+      const bytes=Uint8Array.from(atob(raw.slice(9)), c=>c.charCodeAt(0));
+      const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+      return JSON.parse(await new Response(stream).text());
+    }
+    return JSON.parse(raw || "null");
   },
   async set(k, v) {
     const value = JSON.stringify(v);
@@ -84,7 +87,25 @@ const storage = {
       check((await bridge("set", k, value)) === "ok", "本机保存失败");
       return;
     }
-    localStorage.setItem("hm:" + k, value);
+    // Keep one atomic key per book. Older JSON values remain readable.
+    const key="hm:"+k;
+    let payload=value;
+    if(value?.length>4000000 && v?.owner && k===partition(v.owner) &&
+       typeof CompressionStream==="function" && typeof DecompressionStream==="function"){
+      const turn=epoch, previous=localStorage.getItem(key);
+      const stream=new Blob([value]).stream().pipeThrough(new CompressionStream("gzip"));
+      const bytes=new Uint8Array(await new Response(stream).arrayBuffer());
+      let binary="";
+      for(let i=0;i<bytes.length;i+=16384)
+        binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+      payload="hm-gzip1:"+btoa(binary);
+      check(turn===epoch && previous===localStorage.getItem(key),"账本已切换或更新，请重新打开");
+    }
+    try{localStorage.setItem(key, payload)}
+    catch(e){
+      if(e.name==="QuotaExceededError")throw Error("本机存储空间不足，修改未保存。请释放空间后重试");
+      throw e;
+    }
   },
   async remove(k) {
     if (native) check((await bridge("remove", k)) === "ok", "本机清理失败");
@@ -99,18 +120,32 @@ async function post(path, body = {}, authRequired = true, retry = true, signal=c
     if(body.account_id!==undefined)assertScope(scope,body);
     if(body.op)assertScope(scope,body.op);
   }
-  const res = await fetch(API + "/api/" + path, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(authRequired
-        ? { Authorization: "Bearer " + session.access_token }
-        : {}),
-    },
-    body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2,vaultVersion:1}:body),
-  });
-  const data = await res.json();
+  const deadline=new AbortController();
+  const abort=()=>deadline.abort();
+  if(signal?.aborted)abort();
+  signal?.addEventListener("abort",abort,{once:true});
+  const timeout=setTimeout(abort,20000);
+  let res,data;
+  try{
+    res = await fetch(API + "/api/" + path, {
+      method: "POST",
+      signal:deadline.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(authRequired
+          ? { Authorization: "Bearer " + session.access_token }
+          : {}),
+      },
+      body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2,vaultVersion:1}:body),
+    });
+    data = await res.json();
+  }catch(error){
+    if(deadline.signal.aborted&&!signal?.aborted)throw Object.assign(Error("请求超时"),{status:504});
+    throw error;
+  }finally{
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort",abort);
+  }
   if (current !== epoch) throw new DOMException("已切换", "AbortError");
   if (authRequired && res.status === 401 && retry) {
     const fresh = await post(
@@ -143,6 +178,7 @@ function assertPartition(owner,cache){
 async function switchTo(next, book) {
   const turn = ++epoch;
   firstLoad=fullRequested=false;
+  syncFailures=0;
   main.inert = true;
   modal.close();
   controller?.abort();
@@ -676,7 +712,7 @@ async function recordFailure(command,changes){
   if(!scope||!state)return;
   const diagnostic={command,time:Date.now(),cursor:state.cursor,attempt:changes.map(([kind,r])=>({
     kind,id:r.uuid,amount:r.amount_cents,contract:r.contract_id,
-    before:r.contract_id?depositSummary(state.db,r.contract_id):undefined
+    movement:r.kind, before:r.contract_id?depositSummary(state.db,r.contract_id):undefined
   }))};
   try{await save({...state,diagnostic})}catch{ /* keep the original business error */ }
 }
@@ -974,6 +1010,7 @@ async function sync() {
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
+    syncFailures=0;
     let changed = false;
     if (
       invitations &&
@@ -1106,7 +1143,10 @@ async function sync() {
     }
     if ((!blocked || state.conflict?.isolated) && turn === epoch && (!e.status || e.status >= 500 || e.status===409)) {
       clearTimeout(timer);
-      timer = setTimeout(sync, 30000);
+      const seconds=Math.min(60,5*2**Math.min(syncFailures++,4));
+      warning+=" · "+seconds+" 秒后重试";
+      if(syncFailures===1&&typeof notify==="function")notify(warning);
+      timer=setTimeout(sync,seconds*1000);
     }
   } finally {
     if (turn === epoch) {
@@ -1149,8 +1189,26 @@ function refreshRentAtMidnight() {
 }
 refreshRentAtMidnight();
 window.addEventListener("online", requestFullSync);
+let lowPower=false;
+function batteryChanged(battery){
+  const low=!battery.charging&&battery.level<=0.15;
+  if(low&&!lowPower&&state)notify("电量较低，已减少空闲刷新。待传记录仍会同步");
+  lowPower=low;
+}
+if(window.navigator?.getBattery){
+  window.navigator.getBattery().then(battery=>{
+    const update=()=>batteryChanged(battery);
+    update();
+    battery.addEventListener("levelchange",update);
+    battery.addEventListener("chargingchange",update);
+  }).catch(()=>{});
+}
+function shouldSkipIdleRefresh(){
+  return lowPower&&state&&!state.queue.length&&!unsentHistory(state).length&&
+    !Object.keys(state.utilityDirty||{}).length&&!state.verifyImport&&!fullRequested;
+}
 window.setInterval?.(()=>{
-  if(!document.hidden && state && !busy && (!blocked||state.conflict?.isolated) && !trashPending)sync();
+  if(!shouldSkipIdleRefresh()&&!document.hidden && state && !busy && (!blocked||state.conflict?.isolated) && !trashPending)sync();
 },60000);
 window.addEventListener("storage", (e) => {
   if (

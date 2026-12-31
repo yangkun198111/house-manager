@@ -76,7 +76,7 @@ public class Main extends Activity {
   web.getSettings().setDomStorageEnabled(true);
   web.getSettings().setAllowFileAccess(false);
   web.getSettings().setAllowContentAccess(false);
-  web.addJavascriptInterface(new Bridge(),"HouseBridge");
+  web.addJavascriptInterface(new Bridge(saved==null && android.animation.ValueAnimator.areAnimatorsEnabled()),"HouseBridge");
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
@@ -140,6 +140,13 @@ public class Main extends Activity {
   return new String(c.doFinal(Base64.decode(parts[1],2)),StandardCharsets.UTF_8);
  }
  private class Bridge {
+  private boolean welcomePending;
+  Bridge(boolean welcome){welcomePending=welcome;}
+  @JavascriptInterface public synchronized boolean takeWelcome(){
+   boolean show=welcomePending;
+   welcomePending=false;
+   return show;
+  }
   @JavascriptInterface public synchronized String call(String action,String key,String value){
    try{
     if(action.equals("accountBooks")||action.equals("purgeAccount")){

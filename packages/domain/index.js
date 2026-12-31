@@ -248,8 +248,13 @@ export function validate(db) {
       );
   }
   reconcile(db);
+  const byLease=new Map();
+  for(const row of live(db,"deposit_records")){
+    if(!byLease.has(row.contract_id))byLease.set(row.contract_id,[]);
+    byLease.get(row.contract_id).push(row);
+  }
   for (const c of live(db,"contracts")) {
-    const movements=live(db,"deposit_records").filter(r=>r.contract_id===c.uuid)
+    const movements=(byLease.get(c.uuid)||[])
       .sort((a,b)=>a.paid_at.localeCompare(b.paid_at)||Number(b.kind==="receive")-Number(a.kind==="receive"));
     let received=0, balance=0;
     for(const m of movements) {
