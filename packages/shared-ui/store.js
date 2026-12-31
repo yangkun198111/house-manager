@@ -21,7 +21,7 @@ async function bridge(action, key = "", value = "") {
   return native.postMessage({ action, key, value });
 }
 const partition = (s) => s.account_id + "_" + s.workspace_id;
-let logoutPending=false, checkoutTurn=-1, syncFailures=0;
+let changingBook=false, logoutPending=false, checkoutTurn=-1, syncFailures=0;
 // Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
 // only after every new part has been written. Keep older single-row ledgers readable.
 const nativeParts=new Map();
@@ -318,6 +318,7 @@ function unsentHistory(s){
   return (s.csvPending||[]).filter(r=>pending.has(tableKey(r.volume,r.cells[0])));
 }
 function save(next) {
+  check(!changingBook,"正在更新物业，请稍候");
   check(!logoutPending,"正在退出，请稍后再试");
   check(checkoutTurn!==epoch,"退租正在确认，请稍后再试");
   assertPartition(scope,next);
@@ -900,7 +901,7 @@ async function resolveSyncConflict(review,id,mode,choices){
   if(turn===epoch){reminders();clearTimeout(timer);timer=setTimeout(sync,250)}
 }
 async function sync() {
-  if (logoutPending || !session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
+  if (changingBook || logoutPending || !session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
   const turn = epoch;
   const initialHistory=state.csvPending, loading=firstLoad;
   let full=false;

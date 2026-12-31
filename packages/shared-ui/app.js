@@ -492,7 +492,7 @@ function dialog(title, body, submit, label = "保存", cancelAction = "", draftT
     group(title, confirmation || cancelAction ? "" : button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form id="dialogBody">${body}<div class="error"></div></form>` +
     (submit ? '<footer>'+(confirmation||cancelAction?button(cancelAction || (title==="永久删除"?"trash":"dismiss"),"取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
-  modal.classList.toggle("destructive", ["永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
+  modal.classList.toggle("destructive", ["删除物业","退出物业","移除成员","永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
   if (submit) {
     const markEdited = () => { formNode.dataset.edited="1"; };
@@ -557,8 +557,9 @@ function edit(kind,id){
 function headerBar(homePage=false){
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
+  const switchBook=homePage ? `<button class="switchBook" type="button" data-a="books" aria-label="切换物业" title="切换物业" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg></button>` : "";
   const title=homePage?"资产总览":["","合同与收租","维修支出","押金管理","设置"][page];
   return `<header class="${homePage?"balanceHead":"pageHead"}"><h1>${title}</h1>
-    <div class="headerTools">${privacyButton()}${button("account", switcherLabel, "", "avatarButton")}
+    <div class="headerTools">${switchBook}${privacyButton()}${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>`;
 }

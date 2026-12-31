@@ -483,14 +483,95 @@ function memberName(m) {
     ? session.username
     : m.nickname || m.account.split("@")[0];
 }
+// A bin belongs to one open session, never to another login.
+const bins=new WeakMap(),bookDetails=new WeakMap();
+const shortBook=id=>esc(id.slice(0,8));
+async function changeAccess(action,id,details){
+  const original=session,turn=epoch;
+  const restoring=action==="restore";
+  const who={account_id:original.account_id,workspace_id:id},key=partition(who);
+  await transactions;
+  await writes;
+  check(turn===epoch&&!busy&&!trashPending&&!changingBook&&!logoutPending,
+    "正在同步，请稍后重试");
+  changingBook=true;
+  try{
+    if(!restoring){
+      const cache=id===scope.workspace_id?state:await storage.get(key);
+      assertPartition(who,cache);
+      requireSynced(cache);
+      if(window.HouseBridge){
+        // Read the snapshot manifest so removal also clears encrypted parts.
+        await storage.get("backup_"+key);
+        const stored=JSON.parse(await bridge("accountBooks",who.account_id));
+        check(!stored.some(k=>k.startsWith("draft:"+id+":")),"有未完成的表单草稿，请先保存或放弃");
+      }
+    }
+    if(turn!==epoch)return;
+    const result=await post("books",{action,bookId:id,
+      expectedRev:details?.rev,expectedName:details?.name});
+    check(result.applied===action&&result.books.some(b=>b.id===id)===restoring,
+      "服务端尚未支持此操作，请更新后重试");
+    const active=scope.workspace_id===id;
+    Object.assign(original,result.profile,{books:result.books});
+    bins.set(original,result.recycled||[]);
+    bookDetails.set(original,result.ownedDetails||[]);
+    if(active)original.current=original.books[0].id;
+    try{
+      await storage.set("session",original);
+      if(!restoring){
+        await storage.remove(key);
+        await storage.remove("backup_"+key);
+        localStorage.removeItem("hm:alarm:"+key);
+      }
+    }catch{
+      if(turn===epoch){
+        await switchTo(null);
+        notify("云端已更新，本机保存失败，请重新登录核对");
+      }
+      return;
+    }
+    if(turn!==epoch)return;
+    changingBook=false;
+    if(active)await switchTo(original,original.current);
+    else render();
+    if(session===original)manageBooks();
+  }finally{changingBook=false}
+}
+function confirmBook(action,id){
+  const restoring=action==="restore",leaving=action==="leave";
+  const book=(restoring?bins.get(session):session.books)?.find(b=>b.id===id);
+  check(book,"物业列表已变化，请刷新");
+  const title=restoring?"恢复物业":leaving?"退出物业":"删除物业";
+  const message=restoring?"恢复原有资料和删除前仍有效的成员权限。":
+    leaving?"退出后将失去访问权限，需重新受邀才能加入。原有业务记录将保留。":
+    "所有成员将失去访问权限，待确认邀请将撤回。30 天内可在我的物业中恢复，逾期将永久清理。";
+  const details=bookDetails.get(session)?.find(b=>b.id===id);
+  if(action==="archive")check(details&&details.name===book.name,"物业资料已变化，请重新打开我的物业");
+  dialog(title,"<b>"+esc(bookTitle(book))+"</b><small>物业编号 "+shortBook(id)+(details?" · "+details.houses+" 套房源":"")+"</small><p>"+message+"</p>",
+    ()=>changeAccess(action,id,details),restoring?"确认恢复":leaving?"确认退出":"移入回收站","backBooks");
+}
+function confirmRemoveMember(id){
+  const m=JSON.parse(id);
+  check(currentBook().role==="owner"&&m.role!=="owner"&&m.user_id!==scope.account_id,"不能移除此成员");
+  dialog("移除成员","<b>"+esc(memberName(m))+"</b><small>"+esc(m.account)+"</small><p>确认从「"+
+    esc(bookTitle(currentBook()))+"」移除？该成员将失去访问权限，历史业务记录保留。</p>",
+    async()=>{
+      const response=await post(scope.workspace_id+"/members",{removeId:m.user_id});
+      check(response.removedId===m.user_id,"服务端尚未支持移除成员");
+      await members();
+    },"确认移除","members");
+}
 async function refreshBooks(payload = {}) {
   const current = session;
-  const { books, profile, createdId } = await post("books", payload);
+  const { books, profile, createdId, recycled, ownedDetails } = await post("books", payload);
   if (current !== session) return false;
   if (!books.some((b) => b.id === scope.workspace_id)) {
     await sync();
     return false;
   }
+  if(Array.isArray(recycled))bins.set(current,recycled);
+  bookDetails.set(current,ownedDetails||[]);
   Object.assign(current, profile, { books });
   if (createdId) {
     await switchTo(current, createdId);
@@ -515,9 +596,11 @@ function manageBooks() {
           const info = owned
             ? "所有者"
             : roles[book.role] + " · " + permissionSummary(book);
+          const duplicate=session.books.some(other=>other.id!==book.id&&bookTitle(other)===bookTitle(book));
+          const option=owned ? button("archiveBook","删除",book.id,"bookDanger") : button("leaveBook","退出",book.id,"bookDanger");
           return row(
             esc(bookTitle(book)),
-            info,
+            info+(duplicate?" · "+shortBook(book.id)+(owned?" · "+(bookDetails.get(session)?.find(d=>d.id===book.id)?.houses??"—")+" 套":""):"")+(bins.has(session)?option:""),
              '<div class="bookActions">'+
               (owned ? button("renameBook", "改名", book.id) : "") +
               (active
@@ -534,6 +617,10 @@ function manageBooks() {
     profileCard("books") +
       section("我创建的", true) +
       section("他人共享给我的", false) +
+      (bins.get(session)?.length?'<section class="bookGroup"><h3>物业回收站</h3>'+
+        bins.get(session).map(b=>row(esc(bookTitle({...b,role:"owner"})),
+          shortBook(b.id)+" · "+new Date(b.expires).toLocaleDateString()+" 到期",
+          button("restoreBook","恢复",b.id))).join("")+"</section>":"") +
       '<label>新物业名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
     async ({ name }) => {
       await refreshBooks({ name: name.trim() });
@@ -835,6 +922,7 @@ document.addEventListener("touchend",e=>{
 },{passive:false,capture:true});
 
 async function act(a, id) {
+  if(changingBook)return notify("正在更新物业，请稍候");
   if(checkoutTurn===epoch)return notify("正在确认退租，请稍候");
   if (a === "sendCode") return requestCode();
   if (a === "dismiss") { modal.querySelector("form")?.discardDraft?.(); return modal.close(); }
@@ -946,6 +1034,10 @@ async function act(a, id) {
       return accountPanel();
     case "rename":
       return renameProfile(id);
+    case "archiveBook":return confirmBook("archive",id);
+    case "leaveBook":return confirmBook("leave",id);
+    case "restoreBook":return confirmBook("restore",id);
+    case "removeMember":return confirmRemoveMember(id);
     case "renameBook":
       return renameBook(id);
     case "backBooks":

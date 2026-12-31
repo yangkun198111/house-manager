@@ -1,3 +1,4 @@
+import { changeBook, expireBooks, nameGuard, recycled, removeMember } from "./books.js";
 import { tableIndex } from "../../packages/contracts/slots.js";
 import { invite, inbox, respond } from "./invites.js";
 import { validEmail } from "./delivery.js";
@@ -368,6 +369,7 @@ async function route(request, env) {
   }
   auth(session);
   const u = session.user_id;
+  const ctx={env,sql,guard,clear,u,now,...accountProfile(session)};
   if (path === "/api/forget-device") {
     await sql(
       "DELETE FROM trusted_devices WHERE user_id=? AND token_hash=?",
@@ -392,11 +394,12 @@ async function route(request, env) {
       400,
       "昵称最多 24 个字符，不能包含控制字符",
     );
-    const profile = await sql(
-      "UPDATE users SET nickname=? WHERE id=? AND status=1 RETURNING account,nickname",
-      nickname,
-      u,
-    ).first();
+    const next=accountProfile({...session,nickname});
+    const profileUpdate=await env.DB.batch([
+      ...await nameGuard(ctx,"我的账本","",next.username),
+      sql("UPDATE users SET nickname=? WHERE id=? AND status=1 RETURNING account,nickname",nickname,u)
+    ]);
+    const profile=profileUpdate.at(-1).results[0];
     auth(profile);
     return accountProfile(profile);
   }
@@ -406,7 +409,9 @@ async function route(request, env) {
   }
   if (path === "/api/books") {
     let createdId;
-    if (b.renameId !== undefined || b.name !== undefined) {
+    if (b.action!==undefined) {
+      await changeBook(ctx,b);
+    } else if (b.renameId !== undefined || b.name !== undefined) {
       const name = typeof b.name === "string" ? b.name.trim() : "";
       requireThat(
         name.length > 0 &&
@@ -417,7 +422,8 @@ async function route(request, env) {
       );
       if (b.renameId !== undefined) {
         requireThat(typeof b.renameId === "string", 400, "请选择物业");
-        const updated = await sql(
+        permit(await sql("SELECT 1 FROM workspaces WHERE id=? AND owner_id=?",b.renameId,u).first());
+        const updated = await env.DB.batch([...await nameGuard(ctx,name,b.renameId),sql(
           `UPDATE workspaces SET name=? WHERE id=? AND owner_id=?
           AND EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=workspaces.id
           AND user_id=? AND role='owner' AND status=1) RETURNING id`,
@@ -425,11 +431,12 @@ async function route(request, env) {
           b.renameId,
           u,
           u,
-        ).first();
-        requireThat(updated, 403, "只有物业所有者可以改名");
+        )]);
+        requireThat(updated.at(-1).results.length, 403, "只有物业所有者可以改名");
       } else {
         const w = id();
         await env.DB.batch([
+          ...await nameGuard(ctx,name),
           sql(
             "INSERT INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)",
             w,
@@ -452,6 +459,12 @@ async function route(request, env) {
       books: (await sql(selectBooks, u).all()).results,
       profile: accountProfile(session),
       createdId,
+      ownedDetails:(await sql(`SELECT w.id,w.rev,w.name,
+        (SELECT count(*) FROM houses h WHERE h.workspace_id=w.id AND h.is_deleted=0) AS houses
+        FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=w.owner_id
+        WHERE w.owner_id=? AND m.status=1`,u).all()).results,
+      recycled:(await recycled(sql,u,now)).results,
+      applied:b.action,
     };
   }
   const match = path.match(/^\/api\/([\da-f-]{36})\/(sync|members|purge|trash|vault)$/);
@@ -553,7 +566,9 @@ async function route(request, env) {
   }
   if (match[2] === "members") {
     permit(canManage(me.role, "member"));
-    if (b.cancelId) {
+    if (b.removeId!==undefined) {
+      await removeMember(ctx,w,b.removeId);
+    } else if (b.cancelId) {
       const row = await sql(
         "UPDATE invitations SET status='revoked',proof=NULL WHERE id=? AND workspace_id=? AND status='pending' AND (" +
           member +
@@ -626,6 +641,8 @@ async function route(request, env) {
         ]);
     }
     return {
+      removedId:b.removeId,
+      canRemove:me.role==="owner",
       pending: (
         await sql(
           "SELECT id,email,role,rights,expires_at FROM invitations WHERE workspace_id=? AND status='pending' AND expires_at>? AND (" +
@@ -875,6 +892,12 @@ export default {
       check(request.method === "POST");
       return finish(Response.json(await route(request, env), { headers }));
     } catch (e) {
+      if (e.code === "ERR_SQLITE_ERROR" && (e.errcode & 255) === 5) {
+        return finish(Response.json(
+          { error: "数据库繁忙，请稍后重试" },
+          { status: 503, headers },
+        ));
+      }
       const collision = /constraint|guards/i.test(e.message);
       const status =
         e.status ||
@@ -944,6 +967,7 @@ export default {
     }
     try {
       await env.DB.batch(statements);
+      await expireBooks(env.DB,Date.now());
     } catch(e) {
       observeRequest(env,id(),"scheduled_cleanup",500,Date.now());
       throw e;

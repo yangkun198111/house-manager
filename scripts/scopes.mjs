@@ -1,5 +1,5 @@
 export const scopes = {
-  "dashboard": "dueLink dueSummary homePage balance balanceHead balanceValue overview occupancy homeBooks houseCards houseTools propertySearch unitLink unitName unitPrice unitRow stock city hero heroTop stats reportLink chevron",
+  "dashboard": "dueLink dueSummary homePage balance balanceHead balanceValue overview occupancy houseCards houseTools propertySearch unitLink unitName unitPrice unitRow stock city hero heroTop stats reportLink chevron",
   "rent": "refundChoice dueGroup dueItem rentsPage leaseCard leaseDates leaseFacts leaseMeta leaseTools historyStack historyArchive historyArchiveItems historyHint archivedLease ledgerDetail ledgerItem archiveChevron expandLabel",
   "deposits": "depositPage bondActions bondTotal",
   "repairs": "repairsPage chart repairTotals",
