@@ -148,6 +148,37 @@ function workbookPlan(bytes,stamp,snapshot){
   if(changes.length)planImport(snapshot.db,changes,Date.now());
   return {changes,counts,diffs,assigned,notes,patch:{csvIds:current.csvIds,csvPending:current.csvPending,csvVerified:false}};
 }
+// A statement of opening progress does not create receipts or change lease terms.
+function openingPeriods(c,history=[],today=localDay()){
+  const floor=history.reduce((d,r)=>r.contract_id===c.uuid&&!r.is_deleted&&r.period_end>=d?day(r.period_end,1):d,c.start_date);
+  const choices=[];
+  let due=c.start_date;
+  while(due<=c.end_date&&due<=today&&!handoverDay({...c,next_due_date:due})){
+    if(due>=floor)choices.push([due,due+" 起尚未收租"]);
+    const next=nextDue(c.start_date,due,c.pay_cycle);
+    if(next<=due||!validDate(next))return choices;
+    due=next;
+  }
+  if(due>=floor&&due>c.start_date){
+    choices.push([due,due>c.end_date||handoverDay({...c,next_due_date:due})?"已收到合同结束":due+" 起尚未收租"]);
+  }
+  return choices;
+}
+function reviewOpening(id){
+  const turn=epoch,source=state.db,c=active(source).find(x=>x.uuid===id);
+  check(allowed("import")&&c&&c.uuid.includes("-8ca5-a25b-")&&!masked(c.house_id),"请核对导入合同及权限");
+  const choices=openingPeriods(c,source.rent_records);
+  const other=choices.filter(([d])=>d!==c.next_due_date);
+  check(other.length,"没有其他可调整的租期，请核对已有收租流水");
+  dialog("核对收租进度","<b>"+nameOf("houses",c.house_id)+"</b><p>当前进度 "+(c.next_due_date>c.end_date||handoverDay(c)?"已收齐":esc(c.next_due_date))+"。请选择第一笔尚未收到的租期。选定日期前的租期不再催收，之后按合同提醒。不会新增收入或更改已有流水。</p>"+
+    select("opening","首个未收租期",[["","请选择租期"],...other],"")+
+    '<label class="alarmChoice"><input type="checkbox" required>已对照实际收款核实</label>',v=>transact(async()=>{
+      check(allowed("import")&&sameRecords(source,state.db),"资料有变化，请重新核对");
+      check(other.some(([d])=>d===v.opening),"请先选择租期");
+      await importLocal([["contracts",{...c,next_due_date:v.opening}]]);
+    },turn),"确认更新");
+  modal.querySelector("select").required=true;
+}
 async function importWorkbook(bytes){
   const turn=epoch,stamp=await tableScope(scope);
   if(turn!==epoch)return;
@@ -156,11 +187,25 @@ async function importWorkbook(bytes){
   const added=(patch.csvPending?.length||0)-(source.csvPending?.length||0);
   const summary=(assigned?"自动分配 "+assigned+" 个五位 ID · ":"")+counts.map((n,k)=>tableSpecs[k][0]+" "+n+" 条").join(" · ");
   if(!added&&!changes.length)return dialog("核对完成",summary+importNotes(notes)+"<p>没有需要写入的记录。</p>");
+  const known=new Set(source.db.contracts.map(c=>c.uuid));
+  const names=new Map(changes.filter(([k])=>k==="houses").map(([,h])=>[h.uuid,houseLabel(h)]));
+  const past=changes.filter(([k,c])=>k==="contracts"&&!known.has(c.uuid)&&c.status==="active"&&c.start_date<localDay()).map(([,c])=>c);
+  const periods=past.length<=50?past.map(c=>openingPeriods(c)):[];
+  const review=!past.length?"":"<p>表格没有收款历史。默认从起租日计算，可能显示逾期。请按实际情况选择首个未收租期，不会生成收入流水。</p>"+
+    (periods.length?periods.map((options,i)=>select("opening"+i,esc(names.get(past[i].house_id)),options,past[i].start_date)).join(""):"<p>批量导入后，请到收租页逐套核对收租进度。</p>");
   dialog("确认导入 Excel",esc(bookTitle(currentBook()))+"<p>"+summary+"</p><p>账本变更 "+changes.length+" 条 · 新增未关联记录 "+added+
-    " 条。未列出的记录保持不变。押金为合同约定金额，实收需单独登记。</p>"+importNotes(notes)+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
-    ()=>transact(async()=>{
+    " 条。未列出的记录保持不变。押金为合同约定金额，实收需单独登记。</p>"+review+importNotes(notes)+diffs.map(d=>"<p>"+esc(d)+"</p>").join(""),
+    values=>transact(async()=>{
       check(allowed("import")&&sameRecords(source.db,state.db)&&source.csvPending===state.csvPending&&source.csvIds===state.csvIds,"数据已变化，请重新核对");
-      if(changes.length)return importLocal(changes,patch);
+      if(changes.length){
+        const revised=new Map();
+        periods.forEach((options,i)=>{
+          const due=values["opening"+i]||past[i].start_date;
+          check(options.some(([d])=>d===due),"请检查首个未收租期");
+          revised.set(past[i].uuid,due);
+        });
+        return importLocal(changes.map(([k,r])=>k==="contracts"&&revised.has(r.uuid)?[k,{...r,next_due_date:revised.get(r.uuid)}]:[k,r]),patch);
+      }
       await save({...state,...patch});
       if(turn===epoch){clearTimeout(timer);timer=setTimeout(sync,250);pendingTable()}
     },turn),"确认导入");

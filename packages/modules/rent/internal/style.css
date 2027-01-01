@@ -168,3 +168,5 @@ body .appPage .leaseCard article.row button { flex:1 1 0;min-width:0;padding-inl
 body .rentsPage .leaseCard .leaseFacts { grid-template-columns:1fr }
 /* order 315 */
 body .appPage .leaseDates, body .appPage .leaseMeta { color:var(--ink);font-size:14px; }
+
+.rentsPage .leaseCard button[data-a="reviewOpening"] { display:block; margin:0 0 10px auto; min-height:40px; padding:8px 12px; font-size:14px; color:var(--coffee); background:#fff5da }

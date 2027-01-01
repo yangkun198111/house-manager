@@ -22,7 +22,7 @@ export function createRent({read, visibleLedger, live, focusContract, group, but
           `<span class="leaseDates">${esc(c.start_date)} 至 ${esc(c.end_date)}</span><span class="leaseFacts"><span>月租 <b>¥ ${yuan(c.rent_cents)}</b></span></span><span class="leaseMeta">${c.pay_cycle} 个月一付 · ${c.next_due_date > c.end_date ? "已收齐" : handoverDay(c) ? "交接日 · 退租时核对" : "下次应收 " + esc(c.next_due_date)}</span>`,
           button("editContract", "编辑", c.uuid) + button("close", "退租", c.uuid) +
             (canCollectRent(c, localDay()) ? primary("pay", "收租", c.uuid) : ""),
-        ) + "</div>"
+        ) + (allowed("import")&&c.uuid.includes("-8ca5-a25b-")&&c.start_date<localDay()?button("reviewOpening","核对收租进度",c.uuid):"") + "</div>"
       ).join("") || blank("暂无在租合同")) +
       (live(db, "contracts").filter((c) => c.status === "closed" && (!focusContract || c.uuid === focusContract)).length
         ? group("已退租历史") +

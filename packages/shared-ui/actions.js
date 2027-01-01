@@ -1021,6 +1021,7 @@ async function act(a, id) {
       return edit("repairs", id);
     case "contract":
       return sign(id);
+    case "reviewOpening":return reviewOpening(id);
     case "editContract":
       return editContract(id);
     case "pay":

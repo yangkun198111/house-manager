@@ -133,6 +133,13 @@ for(const pay_cycle of [1,3,6,12]){
   assert.throws(()=>workbookPlan(XLSX.write(book,{type:"buffer",bookType:"xlsx"}),stamp,source),/付款方式/);
 }
 const target=workbookPlan(bytes,stamp,{db:empty()});
+{
+  const term={uuid:uid(),start_date:"2026-01-31",end_date:"2027-01-31",pay_cycle:1};
+  const receipt={contract_id:term.uuid,period_end:"2026-02-27"};
+  assert.deepEqual(openingPeriods(term,[receipt],"2026-03-05").map(x=>x[0]),["2026-02-28","2026-03-31"]);
+  assert.deepEqual(openingPeriods({...term,pay_cycle:3},[],"2026-03-05").map(x=>x[0]),["2026-01-31","2026-04-30"]);
+  assert.equal(openingPeriods(term,[],"2027-02-01").at(-1)[1],"已收到合同结束");
+}
 assert.equal(target.changes.length,3);assert.equal(target.patch.csvPending.length,3);
 const x=makeWorkbook(state,stamp).book,write=()=>XLSX.write(x,{type:"buffer",bookType:"xlsx"});
 assert.equal(target.changes.find(([k])=>k==="contracts")[1].deposit_cents,200000);
