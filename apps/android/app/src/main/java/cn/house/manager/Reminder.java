@@ -92,8 +92,9 @@ public class Reminder extends BroadcastReceiver {
  }
  @Override public void onReceive(Context c,Intent intent){
   SharedPreferences p=c.getSharedPreferences("dates",0);
-  String today=LocalDate.now().toString();
-  if(FIRE.equals(intent.getAction())&&p.getString("dates","").contains(today)&&!today.equals(p.getString("last",""))){
+  LocalDateTime now=LocalDateTime.now();
+  String today=now.toLocalDate().toString();
+  if(FIRE.equals(intent.getAction())&&!now.toLocalTime().isBefore(LocalTime.parse(p.getString("clock","09:00")))&&p.getString("dates","").contains(today)&&!today.equals(p.getString("last",""))){
    NotificationManager nm=c.getSystemService(NotificationManager.class);
    boolean sound=p.getBoolean("alarmSound",false);
    if(nm.areNotificationsEnabled()&&nm.getNotificationChannel(channel(c,sound)).getImportance()>0){

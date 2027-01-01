@@ -24,26 +24,34 @@ export function createDashboard({read, active, live, localDay, masked, dueGroups
     const leases=new Map(active(read()).map(c=>[c.house_id,c]));
     const tenants=new Map(live(read(),"tenants").map(t=>[t.uuid,t.name]));
     const term=query.trim().toLowerCase();
-    return (
-      live(read(), "houses")
+    const today=localDay();
+    const rows=live(read(), "houses")
         .map((h) => {
           const c = leases.get(h.uuid),
-            phase=c?leasePhase(c,localDay()):"空置",
+            phase=c?leasePhase(c,today):"空置",
             status = c && phase!=="待起租" ? "已租" : "空置";
+          const hidden=masked(h.uuid);
           if (
             (filter && filter !== status) ||
-            (term&&masked(h.uuid)) || ![h.name,h.room_no,h.management_phone,h.address,tenants.get(c?.tenant_id)].some(v=>v?.toLowerCase().includes(term))
+            term && (hidden || ![h.name,h.room_no,h.management_phone,h.address,tenants.get(c?.tenant_id)].some(v=>String(v??"").toLowerCase().includes(term)))
           )
             return "";
-          const tenant=masked(h.uuid)?"••••":c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
-          const amount=masked(h.uuid)?"••••":yuan(c?.rent_cents ?? h.base_rent_cents);
+          const tenant=hidden?"••••":c ? tenants.get(c.tenant_id) || "未登记" : "待出租";
+          const amount=hidden?"••••":yuan(c?.rent_cents ?? h.base_rent_cents);
           return `<article class="unitRow"><button type="button" data-a="house" data-id="${esc(h.uuid)}" class="unitLink">
-            <span class="unitName"><b>${masked(h.uuid)?"••••":esc(houseLabel(h))}</b><small>${phase==="在租"?status:phase} · ${esc(tenant)}</small></span>
+            <span class="unitName"><b>${hidden?"••••":esc(houseLabel(h))}</b><small>${phase==="在租"?status:phase} · ${esc(tenant)}</small></span>
             <span class="unitPrice">¥ ${amount}<small>/月</small></span><span class="chevron" aria-hidden="true"></span>
           </button></article>`;
         })
-        .join("") || blank(query||filter?"暂无匹配房源":"暂无房源")
-    );
+        .filter(Boolean);
+    if(!rows.length)return blank(query||filter?"暂无匹配房源":"暂无房源");
+    if(rows.length<100)return rows.join("");
+    const groups=[];
+    for(let i=0;i<rows.length;i+=12){
+      const chunk=rows.slice(i,i+12);
+      groups.push(chunk.length===12?'<div class="unitGroup">'+chunk.join("")+'</div>':chunk.join(""));
+    }
+    return groups.join("");
   }
   // A view-only projection. Never use it for exports, validation or writes.
 

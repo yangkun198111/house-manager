@@ -13,7 +13,7 @@ export function createSettings({currentBook, profileCard, row, esc, bookTitle, b
       row(
         "闹钟",
         alarmSettings().enabled
-          ? "已开启 · " + esc(alarmSettings().time)
+          ? '<span id="alarmSummary">已开启 · '+esc(alarmSettings().time)+"</span>"
           : "已关闭",
         button("alarmSettings", "设置"),
       ) +

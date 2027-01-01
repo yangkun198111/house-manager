@@ -194,7 +194,22 @@ function render() {
   main.querySelector("nav .selected")?.setAttribute("aria-current","page");
   positionIslands(main.querySelector(".islandNav"),page);
   statusText();
+  refreshAlarmSummary();
 }
+async function refreshAlarmSummary(){
+  const label=main.querySelector("#alarmSummary");
+  if(!label||!window.HouseBridge?.supportsAlarmSound?.())return;
+  const alarm=alarmSettings();
+  label.textContent=alarm.time+" · 检查中";
+  const status=await bridge("alarmStatus",alarm.alarmSound?"alarm":"notification").catch(()=>"");
+  if(!label.isConnected)return;
+  const issue=!status||status==="error"?"请检查权限":
+    status.includes("通知未开启")?"通知未开启":status.includes("通道已关闭")?"通道已关闭":
+    status.includes("静音")||status.includes("铃声未开启")?"请检查铃声":
+    status.includes("可能延迟")?"提醒可能延迟":status.includes("后台可能受限")?"后台可能受限":"已开启";
+  label.textContent=alarm.time+" · "+issue;
+}
+window.addEventListener("focus",()=>{if(session&&page===4)void refreshAlarmSummary()});
 function dueGroups(contracts, today) {
   const alarm = alarmSettings(),
     rentLimit = day(today, alarm.rentDays),

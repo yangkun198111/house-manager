@@ -191,7 +191,9 @@ body .homePage .occupancy { display:flex;justify-content:flex-start;gap:clamp(18
 body .homePage .occupancy button { background:transparent !important;color:#494951 !important;padding-inline:0;flex:0 0 auto }
 body .homePage .occupancy button[aria-pressed=true] { color:var(--coffee) !important }
 body .homePage .occupancy button[aria-pressed=true]::after { display:block;content:"";position:absolute;inset:auto 0 -1px;height:3px;border-radius:2px;background:var(--coffee) }
-.homePage #houses .unitRow { content-visibility:auto;contain-intrinsic-block-size:auto 61px;padding:0;margin:0;box-shadow:none;border:0;border-bottom:1px solid var(--line);border-radius:0;background:white }
+.homePage #houses .unitGroup { content-visibility:auto;contain-intrinsic-block-size:auto 744px }
+@media(min-width:700px){ .homePage #houses .unitGroup { display:contents } }
+.homePage #houses .unitRow {padding:0;margin:0;box-shadow:none;border:0;border-bottom:1px solid var(--line);border-radius:0;background:white }
 .homePage #houses .unitLink { display:grid;grid-template-columns:minmax(0,1fr) auto 10px;align-items:center;gap:10px;width:100%;margin:0;padding:10px 5px 10px 2px !important;text-align:left !important;color:var(--ink) !important;background:white !important }
 .homePage .unitName { min-width:0;line-height:21px }
 .unitName b, .unitName small { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
