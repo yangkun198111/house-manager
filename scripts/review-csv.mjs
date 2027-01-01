@@ -236,10 +236,12 @@ clearTimeout(timer);
 console.log("PASS lease start, expiry, invalid dates, legacy start preservation and protected rent schedule");
 const tables=tableView(state.db,state.csvIds,state.csvPending);
 for(let i=0;i<3;i++)assert.equal(encodeTable(i,tables[i].get(1)),exports25[i][1]);
-const big="🌼房管家".repeat(500000);
+// Ensure the second encrypted chunk exists even after gzip compression.
+const big="🌼房管家".repeat(500000)+Array.from({length:15000},()=>crypto.randomUUID()).join("");
 await storage.set("large_test",{big});
 assert.equal((await storage.get("large_test")).big,big);
 const oldCall=HouseBridge.call;
+assert(JSON.parse(oldCall("get","large_test")).count>=2);
 HouseBridge.call=(action,key,val)=>action==="set"&&key.startsWith("hmPart")&&key.endsWith("_1")?"error":oldCall(action,key,val);
 await assert.rejects(storage.set("large_test",{big:big+"more"}));
 HouseBridge.call=oldCall;
