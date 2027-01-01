@@ -266,7 +266,7 @@ export function decodeFile(s, text, current) {
 // batch before persisting anything. Parents precede additions, and parent
 // deletions follow the dependent deletions. Preserve the owner's merge
 // semantics instead of silently replacing unrelated records.
-export function planImport(db, input, now) {
+export function planImport(db, input, now, withBases=false) {
   const existing = Object.fromEntries(types.map(k => [k, new Map(db[k].map(r => [r.uuid, r]))]));
   const changes = input.map(([k,r]) => [k, clean(k,r,existing[k]?.get(r.uuid))]).filter(([k,r]) => {
     const old = existing[k].get(r.uuid);
@@ -287,25 +287,25 @@ export function planImport(db, input, now) {
     return 3;
   };
   const sorted = changes.slice().sort((a,b) => phase(a)-phase(b));
-  const batches = [];
-  let batch = [], next = db;
+  const batches = [], bases = [], encoder = new TextEncoder();
+  let batch = [], next = db, size=2;
   const flush = () => {
     if (!batch.length) return;
+    if(withBases)bases.push(operationBase(next,batch));
     next = apply(next, batch, now);
     batches.push(batch);
     batch = [];
+    size=2;
   };
   for (const row of sorted) {
-    const candidate = [...batch,row];
-    if (batch.length && (candidate.length > 80 ||
-        new TextEncoder().encode(JSON.stringify(candidate)).length > 80000)) {
-      flush();
-    }
+    const bytes=encoder.encode(JSON.stringify(row)).length;
+    check(bytes+2<=80000,"单条记录过大，无法导入");
+    if(batch.length && (batch.length>=80 || size+1+bytes>80000))flush();
+    size+=bytes+(batch.length?1:0);
     batch.push(row);
-    check(new TextEncoder().encode(JSON.stringify(batch)).length <= 80000, "单条记录过大，无法导入");
   }
   flush();
-  return { db: next, batches };
+  return withBases?{db:next,batches,bases}:{db:next,batches};
 }
 
 // Capture only canonical business fields (not local utilities or server

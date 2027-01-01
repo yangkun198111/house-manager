@@ -83,6 +83,11 @@ async function importTable(text,name){
     },turn),"确认导入");
 }
 // Keep the recovery password and decrypted utility values out of app storage.
+function backupPrivacy(snapshot){
+  const all=masked();
+  const houses=all?[]:snapshot.db.houses.filter(h=>masked(h.uuid)).map(h=>h.uuid);
+  return {...snapshot,privacy:{all,houses}};
+}
 function secureDialog(box){
   const turn=epoch,owner=scope;
   check(currentBook().role==="owner","仅物业所有者可以操作完整备份");
@@ -93,12 +98,12 @@ function secureDialog(box){
       check(currentBook().role==="owner"&&turn===epoch,"物业已切换");
       const snapshot=state,form=modal.querySelector("form");
       if(box){
-        const {file,secrets}=await unlockLedger(owner,box,v.pass);
-        if(turn===epoch&&form.isConnected&&modal.open)return importData(JSON.stringify(file),"",secrets);
+        const {file,secrets,privacy}=await unlockLedger(owner,box,v.pass);
+        if(turn===epoch&&form.isConnected&&modal.open)return importData(JSON.stringify(file),"",secrets,privacy);
         return;
       }
       check(v.pass===v.repeat,"两次输入的密码不一致");
-      const body=await protectLedger(owner,snapshot,v.pass);
+      const body=await protectLedger(owner,backupPrivacy(snapshot),v.pass);
       if(turn!==epoch||!form.isConnected||!modal.open)return;
       check(currentBook().role==="owner"&&snapshot.db===state.db&&snapshot.utilities===state.utilities,"数据已变化，请重新备份");
       await writeExport("HouseManager-secure-"+Date.now()+".json",body);
@@ -106,7 +111,7 @@ function secureDialog(box){
       modal.close();
     },box?"核对备份":"加密导出");
 }
-async function importData(text,name="",secrets=null) {
+async function importData(text,name="",secrets=null,privacy=null) {
   if(text.trimStart().startsWith("{")){
     const box=JSON.parse(text);
     if(box.hmEncrypted===1)return secureDialog(box);
@@ -145,6 +150,15 @@ async function importData(text,name="",secrets=null) {
     () => transact(async()=>{
       check(allowed("import")&&sameRecords(state.db,source)&&original.csvIds===state.csvIds&&original.csvPending===state.csvPending,"本机资料已变化，请重新核对");
       if(secrets)check(currentBook().role==="owner"&&original.utilities===state.utilities&&original.utilityDirty===state.utilityDirty,"水电煤资料已变化，请重新核对");
+      // Restore only additional masks. Older encrypted backups had no mask metadata.
+      if(secrets){
+        if(!privacy||privacy.all)localStorage.setItem(privacyKey(),"1");
+        else{
+          const hidden=new Set(privacy.houses||[]);
+          for(const h of plan.db.houses)if(hidden.has(h.uuid))localStorage.setItem(privacyKey(h.uuid),"1");
+        }
+        render();
+      }
       if(!planned.length&&(added||secretCount)){
         if(!added){await save({...state,utilities:patch.utilities,utilityDirty:patch.utilityDirty});if(turn===epoch){modal.close();clearTimeout(timer);timer=setTimeout(sync,250)}return;}
         await save({...state,...patch});
@@ -209,8 +223,12 @@ async function revokeRequest(path,access,payload={}){
     return await r.json();
   }finally{clearTimeout(timeout)}
 }
+let revokeTimer,revocationPending=false;
 async function drainRevocations(){
-  if(revoking)return;
+  if(revoking){revocationPending=true;return}
+  clearTimeout(revokeTimer);
+  if(window.navigator?.onLine===false){revocationPending=true;return}
+  revocationPending=false;
   revoking=true;
   try{
     const keys=await revocationLock(pendingKeys);
@@ -229,19 +247,22 @@ async function drainRevocations(){
             // Expired access: rotate only the old session, never switch the UI.
             const fresh=await revokeRequest("refresh",null,{refresh_token:item.refresh});
             if(fresh){
-              if(fresh.account_id!==item.owner||!fresh.access_token||!fresh.refresh_token)continue;
+              if(fresh.account_id!==item.owner||!fresh.access_token||!fresh.refresh_token){revocationPending=true;continue}
               item.access=fresh.access_token;
               item.refresh=fresh.refresh_token;
               await revocationLock(()=>saveRevocation(item));
-              if(!await send())continue;
+              if(!await send()){revocationPending=true;continue}
             }
           }
         }
         await revocationLock(()=>clearRevocation(key));
-      }catch{ /* retry this account independently */ }
+      }catch{revocationPending=true}
     }
-  }catch{ /* native keystore may be temporarily unavailable */ }
-  finally{revoking=false}
+  }catch{revocationPending=true}
+  finally{
+    revoking=false;
+    if(revocationPending&&!document.hidden)revokeTimer=setTimeout(drainRevocations,60000);
+  }
 }
 // Check all ledgers before removing any. A checkpoint may contain historical
 // operations already acknowledged in the live ledger.
@@ -253,13 +274,16 @@ function requireSynced(cache){
     !Object.keys(cache.utilities||{}).some(id=>!cache.utilityVersions?.[id]),
     "仍有未同步资料，请先完成各物业同步并解决冲突后再退出");
 }
-async function logoutPlan(old){
+async function logoutPlan(old,drafts=[]){
   const owner=old.account_id;
   const ids=new Set(old.books.map(b=>b.id));
   if(window.HouseBridge){
     const stored=JSON.parse(await bridge("accountBooks",owner));
     check(Array.isArray(stored),"无法核对本机物业");
-    for(const id of stored)if(!id.startsWith("draft:"))ids.add(id);
+    for(const id of stored){
+      if(id.startsWith("draft:"))drafts.push(id);
+      else ids.add(id);
+    }
   }else if(!native){
     for(const k of Object.keys(localStorage)){
       for(const prefix of ["hm:"+owner+"_","hm:backup_"+owner+"_"])
@@ -289,7 +313,7 @@ async function clearAccount(old,keys){
     await storage.remove("lastBook_"+owner);
   }
 }
-async function signOut(forget){
+async function signOut(forget,confirmed=""){
   if(signingOut||!session)return;
   signingOut=true;
   const old=session,turn=epoch;
@@ -300,8 +324,15 @@ async function signOut(forget){
     check(!busy&&!trashPending,"正在同步，请稍后再退出");
     logoutPending=true;
     requireSynced(state);
-    const keys=await logoutPlan(old);
+    const drafts=[];
+    const keys=await logoutPlan(old,drafts);
     if(turn!==epoch||old!==session)return;
+    const signature=JSON.stringify(drafts.sort());
+    if(drafts.length&&signature!==confirmed){
+      return dialog("放弃草稿并退出",
+        "<p>此账号在本机还有 "+drafts.length+" 份未提交的草稿。退出会永久删除这些草稿。请取消并返回对应物业保存，或确认放弃。</p>",
+        ()=>signOut(forget,signature),forget?"放弃草稿并忘记设备":"放弃草稿并退出","dismiss");
+    }
     const trustKey=old.email?await deviceKey(old.email):null;
     const device=forget&&trustKey?await storage.get(trustKey):null;
     if(turn!==epoch||old!==session)return;
@@ -322,7 +353,10 @@ async function signOut(forget){
   }finally{logoutPending=false;signingOut=false}
 }
 window.addEventListener("online",drainRevocations);
-setInterval(drainRevocations,60000);
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden)clearTimeout(revokeTimer);
+  else if(revocationPending)drainRevocations();
+});
 
 async function updateTrust() {
   const form = document.querySelector("#auth");
@@ -469,14 +503,95 @@ function memberName(m) {
     ? session.username
     : m.nickname || m.account.split("@")[0];
 }
+// A bin belongs to one open session, never to another login.
+const bins=new WeakMap(),bookDetails=new WeakMap();
+const shortBook=id=>esc(id.slice(0,8));
+async function changeAccess(action,id,details){
+  const original=session,turn=epoch;
+  const restoring=action==="restore";
+  const who={account_id:original.account_id,workspace_id:id},key=partition(who);
+  await transactions;
+  await writes;
+  check(turn===epoch&&!busy&&!trashPending&&!changingBook&&!logoutPending,
+    "正在同步，请稍后重试");
+  changingBook=true;
+  try{
+    if(!restoring){
+      const cache=id===scope.workspace_id?state:await storage.get(key);
+      assertPartition(who,cache);
+      requireSynced(cache);
+      if(window.HouseBridge){
+        // Read the snapshot manifest so removal also clears encrypted parts.
+        await storage.get("backup_"+key);
+        const stored=JSON.parse(await bridge("accountBooks",who.account_id));
+        check(!stored.some(k=>k.startsWith("draft:"+id+":")),"有未完成的表单草稿，请先保存或放弃");
+      }
+    }
+    if(turn!==epoch)return;
+    const result=await post("books",{action,bookId:id,
+      expectedRev:details?.rev,expectedName:details?.name});
+    check(result.applied===action&&result.books.some(b=>b.id===id)===restoring,
+      "服务端尚未支持此操作，请更新后重试");
+    const active=scope.workspace_id===id;
+    Object.assign(original,result.profile,{books:result.books});
+    bins.set(original,result.recycled||[]);
+    bookDetails.set(original,result.ownedDetails||[]);
+    if(active)original.current=original.books[0].id;
+    try{
+      await storage.set("session",original);
+      if(!restoring){
+        await storage.remove(key);
+        await storage.remove("backup_"+key);
+        localStorage.removeItem("hm:alarm:"+key);
+      }
+    }catch{
+      if(turn===epoch){
+        await switchTo(null);
+        notify("云端已更新，本机保存失败，请重新登录核对");
+      }
+      return;
+    }
+    if(turn!==epoch)return;
+    changingBook=false;
+    if(active)await switchTo(original,original.current);
+    else render();
+    if(session===original)manageBooks();
+  }finally{changingBook=false}
+}
+function confirmBook(action,id){
+  const restoring=action==="restore",leaving=action==="leave";
+  const book=(restoring?bins.get(session):session.books)?.find(b=>b.id===id);
+  check(book,"物业列表已变化，请刷新");
+  const title=restoring?"恢复物业":leaving?"退出物业":"删除物业";
+  const message=restoring?"恢复原有资料和删除前仍有效的成员权限。":
+    leaving?"退出后将失去访问权限，需重新受邀才能加入。原有业务记录将保留。":
+    "所有成员将失去访问权限，待确认邀请将撤回。30 天内可在我的物业中恢复，逾期将永久清理。";
+  const details=bookDetails.get(session)?.find(b=>b.id===id);
+  if(action==="archive")check(details&&details.name===book.name,"物业资料已变化，请重新打开我的物业");
+  dialog(title,"<b>"+esc(bookTitle(book))+"</b><small>物业编号 "+shortBook(id)+(details?" · "+details.houses+" 套房源":"")+"</small><p>"+message+"</p>",
+    ()=>changeAccess(action,id,details),restoring?"确认恢复":leaving?"确认退出":"移入回收站","backBooks");
+}
+function confirmRemoveMember(id){
+  const m=JSON.parse(id);
+  check(currentBook().role==="owner"&&m.role!=="owner"&&m.user_id!==scope.account_id,"不能移除此成员");
+  dialog("移除成员","<b>"+esc(memberName(m))+"</b><small>"+esc(m.account)+"</small><p>确认从「"+
+    esc(bookTitle(currentBook()))+"」移除？该成员将失去访问权限，历史业务记录保留。</p>",
+    async()=>{
+      const response=await post(scope.workspace_id+"/members",{removeId:m.user_id});
+      check(response.removedId===m.user_id,"服务端尚未支持移除成员");
+      await members();
+    },"确认移除","members");
+}
 async function refreshBooks(payload = {}) {
   const current = session;
-  const { books, profile, createdId } = await post("books", payload);
+  const { books, profile, createdId, recycled, ownedDetails } = await post("books", payload);
   if (current !== session) return false;
   if (!books.some((b) => b.id === scope.workspace_id)) {
     await sync();
     return false;
   }
+  if(Array.isArray(recycled))bins.set(current,recycled);
+  bookDetails.set(current,ownedDetails||[]);
   Object.assign(current, profile, { books });
   if (createdId) {
     await switchTo(current, createdId);
@@ -501,9 +616,11 @@ function manageBooks() {
           const info = owned
             ? "所有者"
             : roles[book.role] + " · " + permissionSummary(book);
+          const duplicate=session.books.some(other=>other.id!==book.id&&bookTitle(other)===bookTitle(book));
+          const option=owned ? button("archiveBook","删除",book.id,"bookDanger") : button("leaveBook","退出",book.id,"bookDanger");
           return row(
             esc(bookTitle(book)),
-            info,
+            info+(duplicate?" · "+shortBook(book.id)+(owned?" · "+(bookDetails.get(session)?.find(d=>d.id===book.id)?.houses??"—")+" 套":""):"")+(bins.has(session)?option:""),
              '<div class="bookActions">'+
               (owned ? button("renameBook", "改名", book.id) : "") +
               (active
@@ -520,6 +637,10 @@ function manageBooks() {
     profileCard("books") +
       section("我创建的", true) +
       section("他人共享给我的", false) +
+      (bins.get(session)?.length?'<section class="bookGroup"><h3>物业回收站</h3>'+
+        bins.get(session).map(b=>row(esc(bookTitle({...b,role:"owner"})),
+          shortBook(b.id)+" · "+new Date(b.expires).toLocaleDateString()+" 到期",
+          button("restoreBook","恢复",b.id))).join("")+"</section>":"") +
       '<label>新物业名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
     async ({ name }) => {
       await refreshBooks({ name: name.trim() });
@@ -771,7 +892,9 @@ function houseBack() {
     if (submit?.disabled && !submit.dataset.blocked) return true;
     if (submit && modal.querySelector("form")?.dataset.edited &&
         !window.confirm("有未保存的修改，确定放弃并返回？")) return true;
-    modal.querySelector("form")?.discardDraft?.();
+    const form=modal.querySelector("form");
+    form?.discardDraft?.();
+    if(form?.dataset)delete form.dataset.edited;
     const cancel = modal.classList?.contains("houseDialog") ? null : modal.querySelector("footer [data-a]");
     if (cancel) cancel.click();
     else modal.close();
@@ -821,9 +944,15 @@ document.addEventListener("touchend",e=>{
 },{passive:false,capture:true});
 
 async function act(a, id) {
+  if(changingBook)return notify("正在更新物业，请稍候");
   if(checkoutTurn===epoch)return notify("正在确认退租，请稍候");
   if (a === "sendCode") return requestCode();
-  if (a === "dismiss") { modal.querySelector("form")?.discardDraft?.(); return modal.close(); }
+  if (a === "dismiss") {
+    const form=modal.querySelector("form");
+    if(form?.discardDraft && form.dataset.edited)return houseBack();
+    form?.discardDraft?.();
+    return modal.close();
+  }
   if (a === "resetPassword") {
     const email = document.querySelector("#auth [name=account]")?.value || "";
     if (email.includes("@")) sessionStorage.setItem("draft", email);
@@ -932,6 +1061,10 @@ async function act(a, id) {
       return accountPanel();
     case "rename":
       return renameProfile(id);
+    case "archiveBook":return confirmBook("archive",id);
+    case "leaveBook":return confirmBook("leave",id);
+    case "restoreBook":return confirmBook("restore",id);
+    case "removeMember":return confirmRemoveMember(id);
     case "renameBook":
       return renameBook(id);
     case "backBooks":
@@ -1000,8 +1133,6 @@ async function act(a, id) {
     case "resolveGroup": return openSyncConflicts(id);
     case "saveTable": return saveTable(id);
     case "pendingTable": return pendingTable(Number(id||0));
-    case "legacyExcel":return dialog("旧版 Excel",button("oldBook","2.0.29–35 · 含押金","29")+button("oldBook","2.0.27–28 · 不含押金","27"));
-    case "oldBook":return exportWorkbook(+id);
     case "secureBackup":return secureDialog();
     case "xlsx":return exportWorkbook();
     case "json":
@@ -1042,11 +1173,13 @@ async function act(a, id) {
     }
     case "alarmSettings":
       return editAlarm();
+    case "alarmPreview":
     case "permissions": {
       const result = modal.querySelector("#permissionResult");
       if (result && native) {
-        result.textContent = await bridge("permissions");
-        if (result.isConnected) await reminders();
+        const sound=modal.querySelector("[name=alarmSound]")?.checked;
+        result.textContent = await bridge(a,sound?"alarm":"notification");
+        if (a==="permissions"&&result.isConnected) await reminders(true);
       }
       return;
     }
@@ -1134,7 +1267,13 @@ document.addEventListener("submit", async (e) => {
   }
 });
 window.addEventListener("hashchange", () => {
-  if (!session) authView();
+  if(session)return;
+  // act() has already rendered the selected form. A delayed hashchange must
+  // not replace it after the user has started typing.
+  const form=document.querySelector("#auth");
+  if(form && form.dataset.reset===String(location.hash==="#reset-password") &&
+     form.dataset.migrate===String(location.hash==="#migrate-email"))return;
+  authView();
 });
 storage
   .get("session")

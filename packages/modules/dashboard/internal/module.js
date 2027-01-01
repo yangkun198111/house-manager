@@ -1,4 +1,4 @@
-export function createDashboard({read, active, live, localDay, masked, dueGroups, filter, booksCount, button, esc, bookName, firstLoad, last, warning, headerBar, blank, city, yuan, sum, dueSummary, query, primary, houseLabel, leasePhase}) {
+export function createDashboard({read, active, live, localDay, masked, dueGroups, filter, button, esc, firstLoad, last, warning, headerBar, blank, city, yuan, sum, dueSummary, query, primary, houseLabel, leasePhase}) {
   function home() {
     const db = read(),
       open = active(db),
@@ -10,9 +10,8 @@ export function createDashboard({read, active, live, localDay, masked, dueGroups
     const counts=[hs.length,cs.length,hs.length-cs.length];
     const filters=["","已租","空置"].map((key,i)=>
       `<button type="button" data-a="filter" data-id="${key}" aria-label="${key||"全部"}" aria-pressed="${filter===key}">${key||"全部"}<b>${counts[i]}</b></button>`).join("");
-    const picker=booksCount>1?button("books",esc(bookName)+" · 切换物业","","homeBooks"):"";
-    if(firstLoad && !hs.length && !last)return picker+headerBar(true)+blank(warning||"正在加载房源…");
-    return picker+`<section class="overview">
+    if(firstLoad && !hs.length && !last)return headerBar(true)+blank(warning||"正在加载房源…");
+    return `<section class="overview">
       <div class="balance">${headerBar(true)}
         ${city()}<div class="balanceValue"><strong>¥ ${privateHome?"••••":yuan(sum(cs.filter(c=>leasePhase(c,today)==="在租"),"rent_cents"))}<small> / 月</small></strong>${privateHome?"":button("reports","数据统计","","reportLink")}</div></div>
       <div class="stock">${["房源","已租","空置"].map((name,i)=>`<span>${name} <b>${counts[i]}</b></span>`).join("")}</div>

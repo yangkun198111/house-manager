@@ -21,7 +21,7 @@ async function bridge(action, key = "", value = "") {
   return native.postMessage({ action, key, value });
 }
 const partition = (s) => s.account_id + "_" + s.workspace_id;
-let logoutPending=false, checkoutTurn=-1;
+let changingBook=false, logoutPending=false, checkoutTurn=-1, syncFailures=0;
 // Android's encrypted TEXT has to fit a CursorWindow. Publish the manifest
 // only after every new part has been written. Keep older single-row ledgers readable.
 const nativeParts=new Map();
@@ -47,15 +47,38 @@ async function androidRead(key){
   }
   const text=chunks.join("");
   check(text.length===value.length,"本机分片长度不符");
+  const result=value.encoding==="gzip1"?await unpackLedger(text):JSON.parse(text);
   nativeParts.set(key,value);
-  return JSON.parse(text);
+  return result;
+}
+async function unpackLedger(text){
+  const bytes=Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return JSON.parse(await new Response(stream).text());
+}
+async function packLedger(text){
+  const stream=new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+  const bytes=new Uint8Array(await new Response(stream).arrayBuffer());
+  let binary="";
+  for(let i=0;i<bytes.length;i+=16384)
+    binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+  return btoa(binary);
 }
 async function androidWrite(key,text){
   const old=nativeParts.get(key);
   const part={hmParts:1,owner:partOwner(key),id:uid(),count:0,length:text.length};
+  if(text.length>1000000&&typeof CompressionStream==="function"&&typeof DecompressionStream==="function"){
+    const turn=epoch,packed=await packLedger(text);
+    check(turn===epoch&&old===nativeParts.get(key),"账本已切换或更新，请重新打开");
+    if(packed.length<text.length){
+      text=packed;
+      part.encoding="gzip1";
+      part.length=text.length;
+    }
+  }
   const put=async(k,v)=>check(await bridge("set",k,v)==="ok","本机保存失败，请检查可用空间");
   try{
-    if(text.length>180000){
+    if(part.encoding||text.length>180000){
       for(let start=0;start<text.length;){
         let end=Math.min(text.length,start+180000);
         if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--;
@@ -72,10 +95,11 @@ async function androidWrite(key,text){
 const storage = {
   async get(k) {
     if(window.HouseBridge)return androidRead(k);
-    return JSON.parse(
-      (native ? await bridge("get", k) : localStorage.getItem("hm:" + k)) ||
-        "null",
-    );
+    const raw=native ? await bridge("get", k) : localStorage.getItem("hm:" + k);
+    if (!native && raw?.startsWith("hm-gzip1:")) {
+      return unpackLedger(raw.slice(9));
+    }
+    return JSON.parse(raw || "null");
   },
   async set(k, v) {
     const value = JSON.stringify(v);
@@ -84,7 +108,20 @@ const storage = {
       check((await bridge("set", k, value)) === "ok", "本机保存失败");
       return;
     }
-    localStorage.setItem("hm:" + k, value);
+    // Keep one atomic key per book. Older JSON values remain readable.
+    const key="hm:"+k;
+    let payload=value;
+    if(value?.length>4000000 && v?.owner && k===partition(v.owner) &&
+       typeof CompressionStream==="function" && typeof DecompressionStream==="function"){
+      const turn=epoch, previous=localStorage.getItem(key);
+      payload="hm-gzip1:"+await packLedger(value);
+      check(turn===epoch && previous===localStorage.getItem(key),"账本已切换或更新，请重新打开");
+    }
+    try{localStorage.setItem(key, payload)}
+    catch(e){
+      if(e.name==="QuotaExceededError")throw Error("本机存储空间不足，修改未保存。请释放空间后重试");
+      throw e;
+    }
   },
   async remove(k) {
     if (native) check((await bridge("remove", k)) === "ok", "本机清理失败");
@@ -99,18 +136,32 @@ async function post(path, body = {}, authRequired = true, retry = true, signal=c
     if(body.account_id!==undefined)assertScope(scope,body);
     if(body.op)assertScope(scope,body.op);
   }
-  const res = await fetch(API + "/api/" + path, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(authRequired
-        ? { Authorization: "Bearer " + session.access_token }
-        : {}),
-    },
-    body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2,vaultVersion:1}:body),
-  });
-  const data = await res.json();
+  const deadline=new AbortController();
+  const abort=()=>deadline.abort();
+  if(signal?.aborted)abort();
+  signal?.addEventListener("abort",abort,{once:true});
+  const timeout=setTimeout(abort,20000);
+  let res,data;
+  try{
+    res = await fetch(API + "/api/" + path, {
+      method: "POST",
+      signal:deadline.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(authRequired
+          ? { Authorization: "Bearer " + session.access_token }
+          : {}),
+      },
+      body: JSON.stringify(path.endsWith("/sync")?{...body,depositVersion:2,vaultVersion:1}:body),
+    });
+    data = await res.json();
+  }catch(error){
+    if(deadline.signal.aborted&&!signal?.aborted)throw Object.assign(Error("请求超时"),{status:504});
+    throw error;
+  }finally{
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort",abort);
+  }
   if (current !== epoch) throw new DOMException("已切换", "AbortError");
   if (authRequired && res.status === 401 && retry) {
     const fresh = await post(
@@ -142,7 +193,11 @@ function assertPartition(owner,cache){
 }
 async function switchTo(next, book) {
   const turn = ++epoch;
+  cancelPassiveSync();
+  vaultCheckedAt=0;
+  lastAlarmPlan="";
   firstLoad=fullRequested=false;
+  syncFailures=0;
   main.inert = true;
   modal.close();
   controller?.abort();
@@ -216,7 +271,11 @@ async function switchTo(next, book) {
   render();
   if (next) {
     reminders();
-    requestFullSync();
+    // A cached owner can resume at the saved revision. New and legacy books
+    // still require a full read, as do explicit verification and recovery.
+    if(state.cursor>0&&state.depositV2&&!state.denied&&!state.conflict&&
+       currentBook()?.role==="owner"&&state.owner)sync();
+    else requestFullSync();
   }
 }
 function alarmSettings() {
@@ -224,6 +283,7 @@ function alarmSettings() {
     state.alarm || { enabled: true, time: "09:00", rentDays: 3, endDays: 60 }
   );
 }
+let lastAlarmPlan="";
 function reminders(reportFailure = false) {
   if (!native) return;
   const alarm = alarmSettings(),
@@ -240,9 +300,13 @@ function reminders(reportFailure = false) {
   const days = [...new Set([...dates].map((d) => (d < first ? first : d)))]
     .sort()
     .slice(0, 60);
-  const task = bridge("schedule", alarm.time, JSON.stringify(days)).then(
-    (result) => check(result === "ok", "系统闹钟设置失败，请检查权限"),
-  );
+  const action=alarm.alarmSound&&window.HouseBridge?.supportsAlarmSound?.()?"scheduleAlarm":"schedule";
+  const payload=JSON.stringify(days),plan=action+alarm.time+payload,turn=epoch;
+  if(!reportFailure&&plan===lastAlarmPlan)return;
+  const task = bridge(action, alarm.time, payload).then(result=>{
+    check(result === "ok", "系统闹钟设置失败，请检查权限");
+    if(turn===epoch)lastAlarmPlan=plan;
+  });
   return reportFailure ? task : task.catch(showError);
 }
 function checkWebAlarm(now = new Date()) {
@@ -282,6 +346,7 @@ function unsentHistory(s){
   return (s.csvPending||[]).filter(r=>pending.has(tableKey(r.volume,r.cells[0])));
 }
 function save(next) {
+  check(!changingBook,"正在更新物业，请稍候");
   check(!logoutPending,"正在退出，请稍后再试");
   check(checkoutTurn!==epoch,"退租正在确认，请稍后再试");
   assertPartition(scope,next);
@@ -648,18 +713,16 @@ async function importLocal(changes,patch={}) {
   check(allows(currentBook(), "import"), "没有导入权限");
   const now = Date.now();
   let plan;
-  try{plan=planImport(state.db, changes, now)}
+  try{plan=planImport(state.db, changes, now,true)}
   catch(error){await recordFailure("restore",changes.slice(0,80));throw error}
   if (!plan.batches.length) {
     showImported(changes);
     notify("与本机一致，未重复添加 · 有效房源 "+live(state.db,"houses").length+" 套");
     return;
   }
-  let before = state.db;
-  const ops = plan.batches.map(batch => {
+  const ops = plan.batches.map((batch,i) => {
     const op = {...scope, protocol:3,command:"restore",op_id:uid(), created_at:now,
-      attempt_count:0,last_error:"",changes:batch,base:operationBase(before,batch)};
-    before = apply(before,batch,now);
+      attempt_count:0,last_error:"",changes:batch,base:plan.bases[i]};
     return op;
   });
   check(ops.every(op => new Blob([JSON.stringify(wireOperation(op))]).size < 88000), "操作数据过大");
@@ -676,7 +739,7 @@ async function recordFailure(command,changes){
   if(!scope||!state)return;
   const diagnostic={command,time:Date.now(),cursor:state.cursor,attempt:changes.map(([kind,r])=>({
     kind,id:r.uuid,amount:r.amount_cents,contract:r.contract_id,
-    before:r.contract_id?depositSummary(state.db,r.contract_id):undefined
+    movement:r.kind, before:r.contract_id?depositSummary(state.db,r.contract_id):undefined
   }))};
   try{await save({...state,diagnostic})}catch{ /* keep the original business error */ }
 }
@@ -863,8 +926,51 @@ async function resolveSyncConflict(review,id,mode,choices){
   }finally{if(turn===epoch){busy=false;statusText()}}
   if(turn===epoch){reminders();clearTimeout(timer);timer=setTimeout(sync,250)}
 }
-async function sync() {
-  if (logoutPending || !session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
+let idleSyncTimer,resumeTimer,vaultCheckedAt=0;
+function cancelPassiveSync(){
+  clearTimeout(idleSyncTimer);
+  clearTimeout(resumeTimer);
+}
+function canPoll(){
+  return typeof window!=="undefined" && !!window.setTimeout && !!session && !!state &&
+    !document.hidden && window.navigator?.onLine!==false;
+}
+function limitedNetwork(){
+  const net=window.navigator?.connection;
+  if(net?.saveData)return true;
+  if(window.HouseBridge?.metered)return HouseBridge.metered();
+  return net?.type!=="wifi" && net?.type!=="ethernet";
+}
+function planIdleSync(){
+  clearTimeout(idleSyncTimer);
+  if(!canPoll()||blocked||shouldSkipIdleRefresh())return;
+  const turn=epoch,limited=limitedNetwork();
+  idleSyncTimer=setTimeout(()=>{
+    if(turn!==epoch||!canPoll()||shouldSkipIdleRefresh())return;
+    if(busy||trashPending||changingBook||logoutPending||(!limited&&limitedNetwork()))return planIdleSync();
+    sync("idle");
+  },limited?300000:120000);
+}
+function resumeSync(){
+  cancelPassiveSync();
+  if(!canPoll())return;
+  const turn=epoch;
+  resumeTimer=setTimeout(()=>{
+    if(turn!==epoch||!canPoll())return;
+    if(busy||trashPending||changingBook||logoutPending)return planIdleSync();
+    if(!needsUpload()&&!warning&&!state.denied&&currentBook()?.role==="owner"&&
+        Date.now()>=state.last&&Date.now()-state.last<30000)return planIdleSync();
+    sync("resume");
+  },450);
+}
+function retrySync(){
+  if(typeof window!=="undefined"&&(document.hidden||window.navigator?.onLine===false))return;
+  return sync("retry");
+}
+async function sync(reason) {
+  if (changingBook || logoutPending || !session || !state || busy || (blocked && !state?.denied && !state?.conflict?.isolated)) return;
+  cancelPassiveSync();
+  clearTimeout(timer);
   const turn = epoch;
   const initialHistory=state.csvPending, loading=firstLoad;
   let full=false;
@@ -974,6 +1080,7 @@ async function sync() {
     if (turn !== epoch) return;
     await updateMembership(membership);
     if (turn !== epoch) return;
+    syncFailures=0;
     let changed = false;
     if (
       invitations &&
@@ -1017,13 +1124,6 @@ async function sync() {
         await save({...state,conflict:{reason:"导入后云端与本机存在差异",details:[],rev}});
         throw Object.assign(Error("导入后云端与本机存在差异，请先核对备份"),{status:409});
       }
-      const merged = empty();
-      for (const k of types) {
-        const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
-        for (const r of db[k]) map.set(r.uuid, r);
-        merged[k] = [...map.values()];
-      }
-      validate(merged);
       const now = Date.now();
       if(!csv&&!csvCurrent&&state.csvVerified)throw Error("云端编号服务未就绪");
       const csvChanged=csv&&(rev!==state.csvRev||JSON.stringify(csv.ids)!==JSON.stringify(state.csvIds)||
@@ -1035,6 +1135,13 @@ async function sync() {
         warning="";
         return;
       }
+      const merged = empty();
+      for (const k of types) {
+        const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
+        for (const r of db[k]) map.set(r.uuid, r);
+        merged[k] = [...map.values()];
+      }
+      validate(merged);
       await save({
         ...state,
         denied: false,
@@ -1053,12 +1160,22 @@ async function sync() {
     if(turn!==epoch || state.queue.length || blocked)return;
     if(allows(currentBook(),"houses")){
       if(vaultVersion===1){
-        try {await syncUtilities(turn);}
+        const age=Date.now()-vaultCheckedAt;
+        if((reason==="idle"||reason==="resume")&&!full&&!reset&&initialDb===state.db&&
+           vaultCheckedAt&&age>=0&&age<600000&&!Object.keys(state.utilityDirty||{}).length&&
+           !Object.keys(state.utilityConflicts||{}).length)return;
+        try {
+          await syncUtilities(turn);
+          if(turn===epoch)vaultCheckedAt=Date.now();
+        }
         catch(err){
           if(turn!==epoch)return;
           if(err.status===401)throw err;
+          vaultCheckedAt=0;
           warning="水电煤尚未同步，已保留加密缓存";
-          clearTimeout(timer);timer=setTimeout(sync,15000);
+          if(Object.keys(state.utilityDirty||{}).length){
+            clearTimeout(timer);timer=setTimeout(retrySync,60000);
+          }
         }
       }else if(Object.keys(state.utilityDirty||{}).length || Object.keys(state.utilities||{}).length){
         warning="水电煤待云端支持";
@@ -1106,14 +1223,21 @@ async function sync() {
     }
     if ((!blocked || state.conflict?.isolated) && turn === epoch && (!e.status || e.status >= 500 || e.status===409)) {
       clearTimeout(timer);
-      timer = setTimeout(sync, 30000);
+      // A failed idle poll has no user work to retry. Use the next scheduled
+      // check or the reconnect event instead of repeatedly waking the radio.
+      if((reason==="idle"||reason==="resume")&&!needsUpload()&&!firstLoad&&!blocked)return;
+      const seconds=Math.min(60,5*2**Math.min(syncFailures++,4));
+      warning+=" · "+seconds+" 秒后重试";
+      if(syncFailures===1&&typeof notify==="function")notify(warning);
+      timer=setTimeout(retrySync,seconds*1000);
     }
   } finally {
     if (turn === epoch) {
       busy = false;
+      planIdleSync();
       if(state?.last)firstLoad=false;
       if(blocked && state?.conflict?.isolated && !trashPending){
-        clearTimeout(timer);timer=setTimeout(sync,30000);
+        clearTimeout(timer);timer=setTimeout(retrySync,300000);
       }
       if(fullRequested&&!blocked&&!warning&&!trashPending){
         clearTimeout(timer);timer=setTimeout(sync,250);
@@ -1148,10 +1272,37 @@ function refreshRentAtMidnight() {
   );
 }
 refreshRentAtMidnight();
-window.addEventListener("online", requestFullSync);
-window.setInterval?.(()=>{
-  if(!document.hidden && state && !busy && (!blocked||state.conflict?.isolated) && !trashPending)sync();
-},60000);
+window.addEventListener("online", resumeSync);
+window.addEventListener("offline",cancelPassiveSync);
+// Signal strength and bandwidth changes can fire repeatedly. Only reschedule
+// when the data-cost category changes.
+let previousCost;
+window.navigator?.connection?.addEventListener?.("change",()=>{
+  if(!canPoll())return;
+  const cost=limitedNetwork();
+  if(previousCost!==cost){previousCost=cost;planIdleSync()}
+});
+let lowPower=false;
+function batteryChanged(battery){
+  const low=!battery.charging&&battery.level<=0.15;
+  if(low&&!lowPower&&state)notify("电量较低，已减少空闲刷新。待传记录仍会同步");
+  if(lowPower!==low){lowPower=low;planIdleSync()}
+}
+if(window.navigator?.getBattery){
+  window.navigator.getBattery().then(battery=>{
+    const update=()=>batteryChanged(battery);
+    update();
+    battery.addEventListener("levelchange",update);
+    battery.addEventListener("chargingchange",update);
+  }).catch(()=>{});
+}
+function needsUpload(){
+  return state&&(state.queue.length||unsentHistory(state).length||
+    Object.keys(state.utilityDirty||{}).length||state.verifyImport||fullRequested);
+}
+function shouldSkipIdleRefresh(){
+  return !!state&&!needsUpload()&&(lowPower||!!window.HouseBridge?.powerSaving?.());
+}
 window.addEventListener("storage", (e) => {
   if (
     !native &&
@@ -1161,7 +1312,8 @@ window.addEventListener("storage", (e) => {
     location.reload();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) requestFullSync();
+  if(document.hidden)cancelPassiveSync();
+  else resumeSync();
 });
 if (!native && "serviceWorker" in navigator)
   navigator.serviceWorker

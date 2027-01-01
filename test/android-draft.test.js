@@ -36,6 +36,16 @@ test("草稿只回填相同账号、物业、表单和记录，不改账本",asy
  assert.equal((await open()).input.value,"draft");
  assert.equal(JSON.stringify(db),before);
 });
+test("清除过期草稿后同一表单仍能恢复新输入",async()=>{
+ const {open,db}=fixture();
+ (await open()).edit("old");
+ db.houses[0].version++;
+ const current=await open();
+ assert.equal(current.input.value,"saved");
+ current.edit("new");
+ assert.equal((await open()).input.value,"new");
+ assert.equal((await open("a","other")).input.value,"saved");
+});
 test("显式放弃或记录更新后不回填旧草稿",async()=>{
  const {open,db,rows}=fixture();
  const f=await open();f.edit("discard");f.form.discardDraft();

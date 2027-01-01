@@ -49,7 +49,7 @@ test("阻止错误归属或原生清理失败被视为成功",async()=>{
  await assert.rejects(bad.clearAccount(old,[]),/清理失败/);
 });
 test("实际登出入口在移除会话前调用清理，失败则撤回注销任务",async()=>{
- const run=Function("bridge","check","trace",`
+ const run=Function("bridge","check","trace","dialog","forget",`
   const window={HouseBridge:{}},native=true,nativeParts=new Map(),storage={get:async()=>null},
     state={queue:[]},transactions=Promise.resolve(),writes=Promise.resolve(),
     session={account_id:"a",books:[]},epoch=1,busy=false,trashPending=false,
@@ -58,8 +58,27 @@ test("实际登出入口在移除会话前调用清理，失败则撤回注销�
   let signingOut=false,logoutPending=false;
   ${part(src("store"),"function unsentHistory","function save(")}
   ${part(src("actions"),"function requireSynced",'window.addEventListener("online",drainRevocations)')}
-  return signOut(false)
+  return signOut(!!forget)
  `);
+ for(const forget of [true,false]){
+   const trace=[],drafts=["draft:other:house"];
+   let confirm;
+   await run(async action=>{
+     if(action==="accountBooks")return JSON.stringify(drafts);
+     trace.push(action);return "ok";
+   },assert.ok,trace,(title,body,submit,label,cancel)=>{
+     assert.ok(body.includes(drafts.length+" 份"));
+     assert.equal(label.includes("忘记"),forget);
+     assert.equal(cancel,"dismiss");
+     confirm=submit;
+   },forget);
+   assert.deepEqual(trace,[]);
+   drafts.push("draft:current:deposit");
+   await confirm();
+   assert.deepEqual(trace,[]);
+   await confirm();
+   assert.deepEqual(trace,["save","purgeAccount","logout"]);
+ }
  for(const ok of [true,false]){
    const trace=[];
    const task=run(async action=>{

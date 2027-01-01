@@ -287,6 +287,7 @@ function visibleLedger(){
 function editAlarm() {
   const alarm = alarmSettings(),
     turn = epoch;
+  const soundOption=!!window.HouseBridge?.supportsAlarmSound?.();
   const choices = [
     0, 1, 2, 3, 4, 5, 6, 7, 10, 14, 15, 20, 21, 30, 45, 60, 90, 120, 180, 365,
   ].map((n) => [n, n ? "提前 " + n + " 天" : "当天"]);
@@ -332,9 +333,12 @@ function editAlarm() {
       dayChoice("rentDays", "应收租金", alarm.rentDays) +
       dayChoice("endDays", "合同到期", alarm.endDays) +
       "</div>" +
+      (soundOption?'<label class="alarmChoice"><input type="checkbox" name="alarmSound" '+(alarm.alarmSound?"checked":"")+'>使用手机闹钟铃声</label>'+
+        '<small>关闭时使用普通通知音。铃声和音量由手机系统控制。</small>':"")+
       (native
         ? '<section class="alarmStatusCard" aria-label="系统通知状态">' +
           '<div class="alarmStatusHeader"><strong>系统通知状态</strong>' +
+          (soundOption?button("alarmPreview","试听","","alarmRefresh"):"")+
           button("permissions", "检查权限", "", "alarmRefresh") + "</div>" +
           '<small id="permissionResult" role="status" aria-live="polite"></small>' +
           "</section>"
@@ -343,6 +347,7 @@ function editAlarm() {
 
       const next = {
         enabled: !!v.enabled,
+        alarmSound: soundOption?!!v.alarmSound:!!alarm.alarmSound,
         time: v.alarmTime || alarm.time,
         rentDays: +(v.rentDays === "custom" ? v.rentDaysCustom : v.rentDays),
         endDays: +(v.endDays === "custom" ? v.endDaysCustom : v.endDays),
@@ -366,6 +371,15 @@ function editAlarm() {
   );
   const fields = modal.querySelector("form").elements;
   const { enabled, alarmTime } = fields;
+  if(soundOption){
+    const result=modal.querySelector("#permissionResult");
+    const refresh=async()=>{
+      const text=await bridge("alarmStatus",fields.alarmSound.checked?"alarm":"notification");
+      if(result.isConnected)result.textContent=text;
+    };
+    fields.alarmSound.onchange=refresh;
+    void refresh();
+  }
   const presets = modal.querySelectorAll("[data-time]");
   function updateTime() {
     alarmTime.disabled = !enabled.checked;
@@ -398,7 +412,6 @@ function dataTools() {
     row("云数据同步",'<span id="syncInfo" aria-live="polite"></span>',button("sync","立即同步"))+
     (allowed("export")?'<article class="row"><b>数据导出</b><div class="exportButtons">'+
       button("xlsx","Excel")+button("json","JSON")+'</div></article>':"")+
-    (allowed("export")?row("旧版兼容","",button("legacyExcel","旧版 Excel")):"")+
     (currentBook().role==="owner"?row("加密完整备份","",button("secureBackup","创建备份")):"")+
     (state.csvPending?.length?row("未关联记录",state.csvPending.length+" 条",button("pendingTable","查看记录")):"")+
     (allowed("import")?row("备份恢复","",button("recovery","选择备份")):""));
@@ -435,10 +448,13 @@ function bindAndroidDraft(form,target){
   const call=(action,text="")=>HouseBridge.call(action,key,text);
   const activeForm=()=>epoch===turn&&modal.open&&form.isConnected&&!discarded;
   const nameOfField=el=>el.name||el.id;
+  const removeDraft=()=>{
+    if(call("remove")!=="ok")notify("清除草稿失败");
+  };
   form.discardDraft=()=>{
     if(discarded)return;
     discarded=true;
-    if(call("remove")!=="ok")notify("清除草稿失败");
+    removeDraft();
   };
   function capture({target:el}){
     if(restoring||!activeForm()||el.disabled||!el.matches("input,select,textarea")||!nameOfField(el))return;
@@ -459,7 +475,7 @@ function bindAndroidDraft(form,target){
       const raw=call("get");
       if(!raw)return;
       const saved=JSON.parse(raw);
-      if(saved.revision!==revision){form.discardDraft();notify("原记录已更新，未套用旧草稿");return}
+      if(saved.revision!==revision){removeDraft();notify("原记录已更新，未套用旧草稿");return}
       const controls=Array.from(form.elements).filter(el=>!el.disabled&&el.matches("input,select,textarea"));
       const edits=Object.entries(saved.fields).map(([name,v])=>[
         controls.find(el=>nameOfField(el)===name&&(el.type!=="radio"||el.value===v)),v
@@ -492,7 +508,7 @@ function dialog(title, body, submit, label = "保存", cancelAction = "", draftT
     group(title, confirmation || cancelAction ? "" : button("dismiss", label === "确定收租" ? "取消" : "关闭")) +
     `<form id="dialogBody">${body}<div class="error"></div></form>` +
     (submit ? '<footer>'+(confirmation||cancelAction?button(cancelAction || (title==="永久删除"?"trash":"dismiss"),"取消"):"")+'<button type="submit" form="dialogBody" class="primary">'+esc(label)+'</button></footer>' : "");
-  modal.classList.toggle("destructive", ["永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
+  modal.classList.toggle("destructive", ["放弃草稿并退出","删除物业","退出物业","移除成员","永久删除","删除房屋","移入回收站","同步已暂停"].includes(title));
   const formNode = modal.querySelector("form");
   if (submit) {
     const markEdited = () => { formNode.dataset.edited="1"; };
@@ -500,6 +516,17 @@ function dialog(title, body, submit, label = "保存", cancelAction = "", draftT
     formNode.addEventListener("change",markEdited);
   }
   if(submit)bindAndroidDraft(formNode,draftTarget);
+  // Native HTML validation can reject an amount before onsubmit runs.
+  const snapshotAmount=()=>{
+    if(!draftTarget.startsWith("deposit:")||formTurn!==epoch)return;
+    const [,kind,contract_id]=draftTarget.split(":");
+    let amount_cents=null;
+    try{amount_cents=cents(formNode.elements.amount.value)}catch{}
+    return transact(()=>recordFailure("deposit",[["deposit_records",{kind,contract_id,amount_cents}]]),formTurn);
+  };
+  if(draftTarget.startsWith("deposit:"))formNode.addEventListener("invalid",e=>{
+    if(e.target.name==="amount")void snapshotAmount();
+  },true);
   const errorNode = formNode.querySelector(".error");
   errorNode.setAttribute("role", "alert");
   errorNode.setAttribute("aria-live", "assertive");
@@ -518,6 +545,8 @@ function dialog(title, body, submit, label = "保存", cancelAction = "", draftT
       await submit(Object.fromEntries(new FormData(e.target)));
       if(formTurn===epoch&&!modal.open)formNode.discardDraft?.();
     } catch (err) {
+      if(formTurn!==epoch)return;
+      await snapshotAmount();
       if(formTurn!==epoch)return;
       showError(err);
       if(errorNode.isConnected) errorNode.scrollIntoView({block:"nearest"});
@@ -544,8 +573,9 @@ function edit(kind,id){
 function headerBar(homePage=false){
   const switcherLabel = esc((session.username || "我").trim().slice(0, 1).toUpperCase());
   const count = pendingInvites().length;
+  const switchBook=homePage ? `<button class="switchBook" type="button" data-a="books" aria-label="切换物业" title="切换物业" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg></button>` : "";
   const title=homePage?"资产总览":["","合同与收租","维修支出","押金管理","设置"][page];
   return `<header class="${homePage?"balanceHead":"pageHead"}"><h1>${title}</h1>
-    <div class="headerTools">${privacyButton()}${button("account", switcherLabel, "", "avatarButton")}
+    <div class="headerTools">${switchBook}${privacyButton()}${button("account", switcherLabel, "", "avatarButton")}
  <button class="bell" type="button" data-a="inbox" aria-label="消息中心" title="消息中心"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg>${count ? '<span aria-hidden="true">' + (count > 99 ? "99+" : count) + "</span>" : ""}</button></div></header>`;
 }

@@ -40,6 +40,17 @@ public class Main extends Activity {
  private volatile String exportBody;
  private boolean exportWorkbook;
  private static final String HOST="appassets.androidplatform.net";
+ private boolean supportsWelcome(){
+  ActivityManager manager=getSystemService(ActivityManager.class);
+  if(manager==null || manager.isLowRamDevice())return false;
+  ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+  manager.getMemoryInfo(info);
+  if(info.lowMemory)return false;
+  if(Build.VERSION.SDK_INT>=34 && info.advertisedMem>0)
+   return info.advertisedMem>=8_000_000_000L;
+  // Older devices exclude hardware reservations from totalMem.
+  return info.totalMem>=7L*1024*1024*1024;
+ }
  @Override public void onCreate(Bundle saved){
   super.onCreate(saved);
   db=openOrCreateDatabase("house.db",MODE_PRIVATE,null);
@@ -76,7 +87,7 @@ public class Main extends Activity {
   web.getSettings().setDomStorageEnabled(true);
   web.getSettings().setAllowFileAccess(false);
   web.getSettings().setAllowContentAccess(false);
-  web.addJavascriptInterface(new Bridge(),"HouseBridge");
+  web.addJavascriptInterface(new Bridge(saved==null && android.animation.ValueAnimator.areAnimatorsEnabled() && supportsWelcome()),"HouseBridge");
   web.setWebViewClient(new WebViewClient(){
    @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
    @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
@@ -140,6 +151,21 @@ public class Main extends Activity {
   return new String(c.doFinal(Base64.decode(parts[1],2)),StandardCharsets.UTF_8);
  }
  private class Bridge {
+  private boolean welcomePending;
+  Bridge(boolean welcome){welcomePending=welcome;}
+  @JavascriptInterface public synchronized boolean takeWelcome(){
+   boolean show=welcomePending;
+   welcomePending=false;
+   return show;
+  }
+  @JavascriptInterface public boolean supportsAlarmSound(){return true;}
+  @JavascriptInterface public boolean metered(){
+   android.net.ConnectivityManager net=getSystemService(android.net.ConnectivityManager.class);
+   return net==null || net.isActiveNetworkMetered();
+  }
+  @JavascriptInterface public boolean powerSaving(){
+   return getSystemService(PowerManager.class).isPowerSaveMode();
+  }
   @JavascriptInterface public synchronized String call(String action,String key,String value){
    try{
     if(action.equals("accountBooks")||action.equals("purgeAccount")){
@@ -175,15 +201,22 @@ public class Main extends Activity {
      }finally{db.endTransaction();}
      return "ok";
     }
-    if(action.equals("schedule")){
-     Reminder.schedule(Main.this,value,key);return "ok";
+    if(action.equals("schedule")||action.equals("scheduleAlarm")){
+     Reminder.schedule(Main.this,value,key,action.equals("scheduleAlarm"));return "ok";
+    }
+    if(action.equals("alarmStatus")||action.equals("alarmPreview")){
+     boolean sound="alarm".equals(key);
+     if(action.equals("alarmPreview")&&getSystemService(NotificationManager.class).areNotificationsEnabled())
+      Reminder.deliver(Main.this,sound,true);
+     return Reminder.status(Main.this,sound);
     }
     if(action.equals("permissions")){
-     if(Build.VERSION.SDK_INT>=33&&!getSystemService(NotificationManager.class).areNotificationsEnabled())
+     boolean needNotification=Build.VERSION.SDK_INT>=33&&!getSystemService(NotificationManager.class).areNotificationsEnabled();
+     if(needNotification)
       runOnUiThread(()->requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},3));
      boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();
-     if(!exact)runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName()))));
-     return "通知："+(getSystemService(NotificationManager.class).areNotificationsEnabled()?"开启":"未开启")+" · 精确闹钟："+(exact?"可用":"待授权");
+     if(!needNotification&&!exact)runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName()))));
+     return Reminder.status(Main.this,"alarm".equals(key));
     }
     if(action.equals("export")){
      if(exportBody!=null)return "error";

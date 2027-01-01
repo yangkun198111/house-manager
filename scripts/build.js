@@ -20,6 +20,7 @@ const src = "/*"+license+"*/\nconst XLSX=(function(exports,module,require,define
   "shared-ui/app",
   "shared-ui/ports",
   "shared-ui/actions",
+  "shared-ui/welcome",
 ]
   .map((f) =>
     (f==="shared-ui/ports"?readFileSync("packages/"+f+".js","utf8")+"\n"+modules.js:readFileSync("packages/" + f + ".js", "utf8"))

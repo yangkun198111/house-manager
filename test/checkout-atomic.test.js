@@ -38,7 +38,7 @@ async function fixture(){
  await sync({...owner,op_id:uid(),protocol:3,command:"restore",changes:[["houses",house],["tenants",tenant],["contracts",lease],["deposit_records",deposit]]});
  const base=(await sync()).db;
  const rows=[...payment(base.contracts[0],uid(),day,101),["deposit_records",{...deposit,uuid:uid(),kind:"refund"}]];
- return {env,base,rows,send,sync,make:fetch=>client(fetch,login,owner,base)};
+ return {env,base,rows,send,sync,owner,login,make:fetch=>client(fetch,login,owner,base)};
 }
 test("checkout failures leave occupancy, contract, rent, deposit and outbox unchanged",async()=>{
  const {env,base,rows,send,sync,make}=await fixture();
@@ -105,4 +105,43 @@ test("checkout without refund leaves prior deposit intact on disconnect and on s
    assert.equal(db.contracts[0].status,"closed");assert.equal(db.rent_records.length,1);
    assert.equal(depositSummary(db).balance,2000);
  }
+});
+
+for(const command of ["collect","checkout","settle"])test("2.2 "+command+" same id after timeout and 20 replays",async()=>{
+ const {base,owner,login,send,rows,env,sync}=await fixture();
+ const changes=command==="collect"?payment(base.contracts[0],uid(),"2026-01-01"):rows.slice(0,command==="checkout"?2:3);
+ const op={...owner,op_id:uid(),protocol:3,command,changes};
+ const transmit=async()=>send("https://test.invalid/api/"+owner.workspace_id+"/sync",{method:"POST",headers:{Authorization:"Bearer "+login.access_token},body:JSON.stringify({...owner,clock:Date.now(),cursor:1,depositVersion:2,op})});
+ assert.equal((await transmit()).status,200); // ignore first acknowledgement
+ for(let n=0;n<20;n++){
+   const response=await transmit();assert.equal(response.status,200);assert.equal((await response.json()).rev,2);
+ }
+ const after=await sync();
+ assert.equal(after.rev,2);assert.equal(after.db.rent_records.length,1);
+ assert.equal(after.db.rent_records[0].amount_cents,command==="collect"?1000:101);
+ assert.equal(after.db.contracts[0].status,command==="collect"?"active":"closed");
+ assert.equal(depositSummary(after.db).balance,command==="settle"?0:2000);
+ assert.equal(env.DB.db.prepare("select count(*) n from operations where op_id=?").get(op.op_id).n,1);
+});
+test("2.3 deposit balance conserved and rejected operation snapshot retained",async()=>{
+ const {make,base}=await fixture();
+ const app=make(()=>{throw Error("unexpected call")});
+ const move=(kind,amount_cents)=>app.commit([["deposit_records",{...base.deposit_records[0],uuid:uid(),kind,amount_cents}]],undefined,"deposit");
+ await move("deduct",351);await move("deduct",149);await move("refund",1200);
+ const before=structuredClone(app.disk());
+ assert.deepEqual(depositSummary(before.db),{received:2000,deducted:500,refunded:1200,balance:300});
+ await assert.rejects(move("deduct",301));
+ assert.deepEqual(app.disk().db,before.db);assert.deepEqual(app.disk().queue,before.queue);
+ assert.equal(app.disk().diagnostic.attempt[0].before.balance,300);
+ assert.equal(app.disk().diagnostic.attempt[0].amount,301);
+ await move("refund",300);assert.equal(depositSummary(app.disk().db).balance,0);
+});
+test("3.3 expired test session cannot read or mutate ledger or utility vault",async()=>{
+ const {login,env,owner,send,rows}=await fixture();
+ env.DB.db.exec("UPDATE sessions SET expires=0,renew_until=0");
+ for(const [path,body] of [["sync",{}],["sync",{op:{...owner,protocol:3,command:"settle",op_id:uid(),changes:rows}}],["vault",{}]]){
+   const r=await send("https://test.invalid/api/"+owner.workspace_id+"/"+path,{method:"POST",headers:{Authorization:"Bearer "+login.access_token},body:JSON.stringify({...owner,cursor:1,clock:Date.now(),...body})});
+   assert.equal(r.status,401);
+ }
+ assert.equal(env.DB.db.prepare("select count(*) n from operations").get().n,1);
 });

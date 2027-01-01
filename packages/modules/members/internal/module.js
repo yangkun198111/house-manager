@@ -75,7 +75,7 @@ export function createMembers({rightsFor, memberName, esc, input, permissionKeys
     refresh(false);
   }
   async function members() {
-    const { members: list, pending = [] } = await memberRequest();
+    const { members: list, pending = [], canRemove=false } = await memberRequest();
     dialog(
       "成员管理",
       primary("addMember", "添加成员") +
@@ -116,7 +116,7 @@ export function createMembers({rightsFor, memberName, esc, input, permissionKeys
                       "toggle",
                       m.status ? "停用" : "启用",
                       JSON.stringify(m),
-                    )) +
+                    ) + (canRemove ? button("removeMember","移除",JSON.stringify(m),"bookDanger") : "")) +
               "</section>"
             );
           })

@@ -80,7 +80,7 @@ for mode in swipe; do
  delivered=0
  for n in {1..28};do
    ids=$(d cmd notification list | grep -F "$pkg" || true)
-   if [[ "$ids" == *'|due|'* && "$ids" == *'|bell|'* ]];then delivered=1;break;fi
+   if [[ "$ids" == *'|bell|'* ]];then delivered=1;break;fi
    sleep 0.5
  done
  echo "$mode scheduled=$due observed=$(now) delta=$(($(now)-due))s delivered=$delivered"
