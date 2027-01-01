@@ -341,6 +341,7 @@ function editAlarm() {
           (soundOption?button("alarmPreview","试听","","alarmRefresh"):"")+
           button("permissions", "检查权限", "", "alarmRefresh") + "</div>" +
           '<small id="permissionResult" role="status" aria-live="polite"></small>' +
+          (soundOption?button("alarmSettingsSystem","系统通知与铃声设置","","alarmRefresh"):"")+
           "</section>"
         : ""),
     async (v) => {
@@ -378,6 +379,9 @@ function editAlarm() {
       if(result.isConnected)result.textContent=text;
     };
     fields.alarmSound.onchange=refresh;
+    const resume=()=>{if(!document.hidden&&result.isConnected)void refresh()};
+    document.addEventListener("visibilitychange",resume);
+    modal.addEventListener("close",()=>document.removeEventListener("visibilitychange",resume),{once:true});
     void refresh();
   }
   const presets = modal.querySelectorAll("[data-time]");

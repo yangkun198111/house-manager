@@ -28,7 +28,7 @@ public class Reminder extends BroadcastReceiver {
   NotificationChannel ch=nm.getNotificationChannel(channel(c,sound));
   boolean exact=Build.VERSION.SDK_INT<31||c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
   String notice=!nm.areNotificationsEnabled()?"通知未开启":ch.getImportance()==0?"提醒通道已关闭":
-   ch.getImportance()<3||ch.getSound()==null?"提醒通道静音":"通知已开启";
+   ch.getImportance()<3||ch.getSound()==null?"通知已开启，铃声未开启或受限":"通知已开启";
   AudioManager am=c.getSystemService(AudioManager.class);
   String volume=sound?" · 闹钟音量 "+am.getStreamVolume(AudioManager.STREAM_ALARM)+"/"+am.getStreamMaxVolume(AudioManager.STREAM_ALARM):"";
   return notice+(exact?" · 精确闹钟可用":" · 未授权精确闹钟，可能延迟")+volume;
@@ -70,8 +70,12 @@ public class Reminder extends BroadcastReceiver {
     long at=date.atTime(LocalTime.parse(p.getString("clock","09:00"))).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     if(at<=System.currentTimeMillis())continue;
     try{
-     if(Build.VERSION.SDK_INT<31||alarms.canScheduleExactAlarms())alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
-     else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
+     if(Build.VERSION.SDK_INT>=31&&!alarms.canScheduleExactAlarms()){
+      alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
+     }else if(p.getBoolean("alarmSound",false)){
+      PendingIntent show=PendingIntent.getActivity(c,3,new Intent(c,Main.class),PendingIntent.FLAG_IMMUTABLE);
+      alarms.setAlarmClock(new AlarmManager.AlarmClockInfo(at,show),pi);
+     }else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
     }catch(SecurityException revoked){alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);}
     break;
    }

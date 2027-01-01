@@ -77,7 +77,7 @@ main > .profile { background: white;
 .alarmChoice small { line-height: 1.5;
   font-size: 13px; }
 /* order 54 */
-.alarmChoice { display: flex;
+body #modal #dialogBody label.alarmChoice { display: flex;
   gap: 12px;
   align-items: center;
   padding: 10px 0;

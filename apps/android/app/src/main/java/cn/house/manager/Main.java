@@ -204,6 +204,11 @@ public class Main extends Activity {
     if(action.equals("schedule")||action.equals("scheduleAlarm")){
      Reminder.schedule(Main.this,value,key,action.equals("scheduleAlarm"));return "ok";
     }
+    if(action.equals("alarmSettingsSystem")){
+     runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+       .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())));
+     return "ok";
+    }
     if(action.equals("alarmStatus")||action.equals("alarmPreview")){
      boolean sound="alarm".equals(key);
      if(action.equals("alarmPreview")&&getSystemService(NotificationManager.class).areNotificationsEnabled())
