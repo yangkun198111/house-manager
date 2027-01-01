@@ -30,3 +30,17 @@ test("explicit permission check restores an unchanged plan without duplicating r
  assert.deepEqual(calls[0],["scheduleAlarm","12:00",'["2027-01-01"]']);
  assert.deepEqual(calls[1],calls[0]);
 });
+
+test("logout and workspace handoff reset the Android reminder owner even after same-day delivery",async()=>{
+ const switchScope=Function("native","bridge","turn","epoch","next","book",`
+ ${src.slice(src.indexOf("if (native && (!next || book))"),src.indexOf("controller = new AbortController();",src.indexOf("if (native && (!next || book))"))).replace("await bridge","return bridge")}
+ `);
+ const sent=[];
+ const bridge=(...args)=>sent.push(args);
+ switchScope(true,bridge,1,1,null);
+ switchScope(true,bridge,1,1,{},"other-book");
+ switchScope(true,bridge,1,1,{});
+ assert.deepEqual(sent,[["schedule","","[]"],["schedule","","[]"]]);
+ const receiver=readFileSync("apps/android/app/src/main/java/cn/house/manager/Reminder.java","utf8");
+ assert.ok(receiver.includes('if("[]".equals(update)&&"".equals(clock))editor.remove("last").remove("clock");'));
+});

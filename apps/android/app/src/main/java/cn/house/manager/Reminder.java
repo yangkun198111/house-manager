@@ -62,6 +62,9 @@ public class Reminder extends BroadcastReceiver {
   if(update!=null){
    SharedPreferences.Editor editor=p.edit().putString("dates",update).putBoolean("alarmSound",sound);
    if(clock!=null&&clock.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))editor.putString("clock",clock);
+   // Only the logout/book-switch sentinel has both empty dates and an empty clock.
+   // Keep same-day deduplication for routine syncs with no upcoming dates.
+   if("[]".equals(update)&&"".equals(clock))editor.remove("last").remove("clock");
    editor.apply();
    if(update.equals("[]"))nm.cancelAll();
   }
