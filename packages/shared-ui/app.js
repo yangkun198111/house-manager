@@ -341,7 +341,12 @@ function editAlarm() {
           (soundOption?button("alarmPreview","试听","","alarmRefresh"):"")+
           button("permissions", "检查权限", "", "alarmRefresh") + "</div>" +
           '<small id="permissionResult" role="status" aria-live="polite"></small>' +
-          (soundOption?button("alarmSettingsSystem","系统通知与铃声设置","","alarmRefresh"):"")+
+          (soundOption?'<div class="alarmLinks">'+
+            button("alarmSettingsSystem","通知与铃声","","alarmRefresh")+
+            button("alarmBackground","后台活动","","alarmRefresh")+
+            button("alarmStartup","系统设置","","alarmRefresh")+"</div>"+
+            "<small>在应用信息 → 耗电管理中允许后台活动。自启动需手动核对，OPPO 请在系统设置 → 应用 → 自启动中允许本应用。</small>"+
+            "<small>强行停止会取消提醒。请重新打开房管家恢复后续排程，错过的时间不会补响。</small>":"")+
           "</section>"
         : ""),
     async (v) => {
@@ -374,14 +379,20 @@ function editAlarm() {
   const { enabled, alarmTime } = fields;
   if(soundOption){
     const result=modal.querySelector("#permissionResult");
+    let revision=0;
     const refresh=async()=>{
+      const current=++revision;
       const text=await bridge("alarmStatus",fields.alarmSound.checked?"alarm":"notification");
-      if(result.isConnected)result.textContent=text;
+      if(current===revision&&result.isConnected)result.textContent=text;
     };
     fields.alarmSound.onchange=refresh;
     const resume=()=>{if(!document.hidden&&result.isConnected)void refresh()};
     document.addEventListener("visibilitychange",resume);
-    modal.addEventListener("close",()=>document.removeEventListener("visibilitychange",resume),{once:true});
+    window.addEventListener("focus",resume);
+    modal.addEventListener("close",()=>{
+      document.removeEventListener("visibilitychange",resume);
+      window.removeEventListener("focus",resume);
+    },{once:true});
     void refresh();
   }
   const presets = modal.querySelectorAll("[data-time]");

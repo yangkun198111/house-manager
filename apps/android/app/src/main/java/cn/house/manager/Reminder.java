@@ -31,7 +31,10 @@ public class Reminder extends BroadcastReceiver {
    ch.getImportance()<3||ch.getSound()==null?"通知已开启，铃声未开启或受限":"通知已开启";
   AudioManager am=c.getSystemService(AudioManager.class);
   String volume=sound?" · 闹钟音量 "+am.getStreamVolume(AudioManager.STREAM_ALARM)+"/"+am.getStreamMaxVolume(AudioManager.STREAM_ALARM):"";
-  return notice+(exact?" · 精确闹钟可用":" · 未授权精确闹钟，可能延迟")+volume;
+  boolean exempt=c.getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName());
+  String background=exempt?" · 已免电池优化":" · 后台可能受限，请检查耗电管理";
+  if(sound&&am.getStreamVolume(AudioManager.STREAM_ALARM)==0)volume+="（静音）";
+  return notice+(exact?" · 精确闹钟可用":" · 未授权精确闹钟，可能延迟")+volume+background;
  }
  static void deliver(Context c,boolean sound,boolean test){
   NotificationManager nm=c.getSystemService(NotificationManager.class);
@@ -55,7 +58,7 @@ public class Reminder extends BroadcastReceiver {
   NotificationManager nm=c.getSystemService(NotificationManager.class);
   channel(c,update==null?p.getBoolean("alarmSound",false):sound);
   PendingIntent pi=PendingIntent.getBroadcast(c,0,new Intent(c,Reminder.class).setAction(FIRE),PendingIntent.FLAG_IMMUTABLE);
-  alarms.cancel(pi);
+
   if(update!=null){
    SharedPreferences.Editor editor=p.edit().putString("dates",update).putBoolean("alarmSound",sound);
    if(clock!=null&&clock.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))editor.putString("clock",clock);
@@ -77,8 +80,9 @@ public class Reminder extends BroadcastReceiver {
       alarms.setAlarmClock(new AlarmManager.AlarmClockInfo(at,show),pi);
      }else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);
     }catch(SecurityException revoked){alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi);}
-    break;
+    return;
    }
+   alarms.cancel(pi);
   }catch(Exception failure){
    if(update!=null)throw new IllegalStateException("Cannot schedule reminder",failure);
   }

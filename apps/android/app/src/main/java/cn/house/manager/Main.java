@@ -109,8 +109,32 @@ public class Main extends Activity {
     return true;
    }
   });
-  Reminder.schedule(this,null);
+
   web.loadUrl("https://"+HOST+"/index.html");
+ }
+ @Override protected void onResume(){
+  super.onResume();
+  // Reapply persisted dates after settings changes or a system stop. No network sync.
+  Reminder.schedule(this,null);
+ }
+ private void openReminderSettings(String action){
+  Uri app=Uri.parse("package:"+getPackageName());
+  Intent details=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,app);
+  Intent target=details;
+  if(action.equals("alarmSettingsSystem"))
+   target=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
+  else if(action.equals("alarmStartup"))
+   target=new Intent(android.provider.Settings.ACTION_SETTINGS);
+  else if(action.equals("alarmExact")&&Build.VERSION.SDK_INT>=31)
+   target=new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,app);
+  try{startActivity(target);}
+  catch(ActivityNotFoundException|SecurityException unavailable){
+   try{startActivity(details);}
+   catch(ActivityNotFoundException|SecurityException ignored){
+    Toast.makeText(this,"请在系统设置的应用管理中找到房管家",Toast.LENGTH_LONG).show();
+   }
+  }
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
@@ -204,9 +228,8 @@ public class Main extends Activity {
     if(action.equals("schedule")||action.equals("scheduleAlarm")){
      Reminder.schedule(Main.this,value,key,action.equals("scheduleAlarm"));return "ok";
     }
-    if(action.equals("alarmSettingsSystem")){
-     runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-       .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName())));
+    if(action.equals("alarmSettingsSystem")||action.equals("alarmBackground")||action.equals("alarmStartup")){
+     runOnUiThread(()->openReminderSettings(action));
      return "ok";
     }
     if(action.equals("alarmStatus")||action.equals("alarmPreview")){
@@ -220,7 +243,7 @@ public class Main extends Activity {
      if(needNotification)
       runOnUiThread(()->requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},3));
      boolean exact=Build.VERSION.SDK_INT<31||getSystemService(AlarmManager.class).canScheduleExactAlarms();
-     if(!needNotification&&!exact)runOnUiThread(()->startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName()))));
+     if(!needNotification&&!exact)runOnUiThread(()->openReminderSettings("alarmExact"));
      return Reminder.status(Main.this,"alarm".equals(key));
     }
     if(action.equals("export")){

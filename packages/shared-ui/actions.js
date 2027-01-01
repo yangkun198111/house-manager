@@ -1174,7 +1174,9 @@ async function act(a, id) {
     case "alarmSettings":
       return editAlarm();
     case "alarmSettingsSystem":
-      return bridge("alarmSettingsSystem");
+    case "alarmBackground":
+    case "alarmStartup":
+      return bridge(a);
     case "alarmPreview":
     case "permissions": {
       const result = modal.querySelector("#permissionResult");
