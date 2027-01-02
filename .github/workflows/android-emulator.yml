@@ -1,0 +1,74 @@
+name: Android emulator smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: ['android/apk-cloud-v2']
+    paths:
+      - 'apps/android/**'
+      - 'packages/**'
+      - 'scripts/build.js'
+      - 'scripts/android-emulator-smoke.sh'
+      - '.github/workflows/android-emulator.yml'
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build app for emulator (test-only signing)
+        env:
+          API_ORIGIN: https://house-manager-v2-api.leechen317.workers.dev
+        run: |
+          node scripts/build.js
+          node --check dist/app.js
+          node --test
+          gradle -p apps/android assembleDebug
+      - name: Reserve space for the Android 15 userdata partition
+        run: |
+          if [ "$(df -Pk "$HOME" | awk 'END {print $4}')" -lt 12582912 ]; then
+            # Only the disposable hosted machine, after Gradle has built the APK.
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk
+          fi
+          df -h "$HOME"
+      - name: Enable KVM acceleration
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This GitHub runner has no /dev/kvm device"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+      - name: Boot Android 35 and run UI smoke checks
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 2048M
+          heap-size: 384M
+          ram-size: 2048M
+          target: google_apis
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          disable-linux-hw-accel: false
+          script: bash scripts/android-emulator-smoke.sh
+      - name: Upload screenshots and diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-evidence
+          path: emulator-evidence/
+          if-no-files-found: warn

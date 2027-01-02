@@ -1,0 +1,8 @@
+name: Legacy signing retired
+on: workflow_dispatch
+permissions: {}
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Legacy signing disabled. Use the V3 release workflow."

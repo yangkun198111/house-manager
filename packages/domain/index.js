@@ -1,0 +1,322 @@
+export const types = [
+  "houses",
+  "tenants",
+  "contracts",
+  "rent_records",
+  "repairs",
+  "deposit_records",
+];
+export const empty = () => Object.fromEntries(types.map((k) => [k, []]));
+export function check(ok, msg = "数据无效") {
+  if (!ok) throw new Error(msg);
+}
+export function cents(value) {
+  const s = String(value);
+  check(/^\d{1,10}(\.\d{1,2})?$/.test(s), "金额最多两位小数");
+  const [a, b = ""] = s.split(".");
+  return +a * 100 + Number(b.padEnd(2, "0"));
+}
+export function validDate(s) {
+  return (
+    /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) &&
+    new Date(s).toISOString().slice(0, 10) === s
+  );
+}
+export const day = (s, n) =>
+  new Date(Date.parse(s) + 86400000 * n).toISOString().slice(0, 10);
+export function nextDue(start, from, cycle) {
+  check(validDate(start) && validDate(from) && [1, 3, 6, 12].includes(cycle));
+  const d = new Date(from);
+  d.setUTCMonth(d.getUTCMonth() + cycle + 1, 0);
+  d.setUTCDate(Math.min(d.getUTCDate(), new Date(start).getUTCDate()));
+  return d.toISOString().slice(0, 10);
+}
+export const live = (db, k) => (db[k] || []).filter((r) => !r.is_deleted);
+export const active = (db) =>
+  live(db, "contracts").filter((c) => c.status === "active");
+export function depositSummary(db, contractId, today = "9999-12-31") {
+  let received=0, refunded=0;
+  for(const row of live(db,"deposit_records")) {
+    if ((contractId && row.contract_id!==contractId) || row.paid_at>today) continue;
+    if(row.kind==="receive")received+=row.amount_cents;
+    else if(row.kind==="refund")refunded+=row.amount_cents;
+  }
+  return {received,refunded,balance:received-refunded};
+}
+// Enumerate only descendants; tenants shared with other properties are never
+// included when removing a house or its lease.
+export const recordLabels = {
+  houses:"房源", tenants:"租客", contracts:"合同", rent_records:"租金流水",
+  repairs:"维修记录", deposit_records:"押金流水"
+};
+export function linkedRecords(db, kind, uuid) {
+  const root = (db[kind] || []).find(r => r.uuid === uuid);
+  check(root, "记录不存在");
+  const rows = [[kind, root]];
+  const leases = kind === "houses" || kind === "tenants"
+    ? db.contracts.filter(c => c[kind === "houses" ? "house_id" : "tenant_id"] === uuid)
+    : kind === "contracts" ? [root] : [];
+  if (kind !== "contracts") for (const c of leases) rows.push(["contracts", c]);
+  const leaseIds = new Set(leases.map(c => c.uuid));
+  for (const k of ["rent_records", "deposit_records"])
+    for (const r of db[k] || []) if (leaseIds.has(r.contract_id)) rows.push([k,r]);
+  if (kind === "houses") for (const r of db.repairs) if (r.house_id === uuid) rows.push(["repairs",r]);
+  return rows;
+}
+export function inTrash(kind,r) {
+  return !!r.is_deleted || (kind === "contracts" && r.status === "closed" && !r.restored_from_trash);
+}
+export function archiveBlock(db, rows) {
+  const leases = rows.filter(([k,r]) => k === "contracts" && !r.is_deleted).map(([,r])=>r);
+  if (leases.some(c=>c.status === "active")) return "尚有在租合同，请先结清退租，再移入回收站。";
+  if (leases.some(c=>depositSummary(db,c.uuid).balance !== 0))
+    return "尚有未结清押金，请先核对押金管理中的实际收退记录。";
+  return "";
+}
+export function restoreRows(db, kind, uuid) {
+  const rows = linkedRecords(db,kind,uuid), root=rows[0][1];
+  check(inTrash(kind,root), "仅可恢复回收站记录");
+  return rows.filter(([,r],i)=>i===0 || (root.trash_group && r.is_deleted && r.trash_group===root.trash_group));
+}
+export function trashChanges(db,kind,uuid,mode,group) {
+  const rows=linkedRecords(db,kind,uuid), root=rows[0][1];
+  if (mode==="archive") {
+    check(!root.is_deleted,"该记录已在回收站");
+    check(!archiveBlock(db,rows),archiveBlock(db,rows));
+    return rows.filter(([,r])=>!r.is_deleted).map(([k,r])=>[k,{...r,is_deleted:1,trash_group:group}]);
+  }
+  check(mode==="restore","无效操作");
+  return restoreRows(db,kind,uuid).map(([k,r])=>{
+    const {trash_group,...rest}=r;
+    return [k,{...rest,is_deleted:0,...(k==="contracts"&&r.status==="closed"?{restored_from_trash:true}:{})}];
+  });
+}
+export function propertyStats(db, today, houseId = "") {
+  check(validDate(today));
+  const houses = live(db, "houses").filter(
+    (h) => !houseId || h.uuid === houseId,
+  );
+  const ids = new Set(houses.map((h) => h.uuid));
+  const contracts = live(db, "contracts").filter((c) => ids.has(c.house_id));
+  const occupied = new Set(
+    contracts.filter((c) => c.status === "active").map((c) => c.house_id),
+  );
+  const vacant = houses.filter((h) => !occupied.has(h.uuid));
+  const leases = new Set(contracts.map((c) => c.uuid));
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const first = new Date(today.slice(0, 7) + "-01");
+    first.setUTCMonth(first.getUTCMonth() + i - 5);
+    return first.toISOString().slice(0, 7);
+  });
+  function totals(rows, dateField, amountField) {
+    const values = months.map(() => 0);
+    let all = 0,
+      year = 0,
+      landlord = 0;
+    for (const row of rows) {
+      const date = row[dateField],
+        amount = row[amountField];
+      if (date > today) continue;
+      all += amount;
+      if (row.payer === "房东") landlord += amount;
+      if (date.slice(0, 4) === today.slice(0, 4)) year += amount;
+      const index = months.indexOf(date.slice(0, 7));
+      if (index >= 0) values[index] += amount;
+    }
+    return { all, year, month: values[5], values, landlord };
+  }
+  return {
+    months,
+    total: houses.length,
+    vacant,
+    occupied: occupied.size,
+    rent: totals(
+      live(db, "rent_records").filter((r) => leases.has(r.contract_id)),
+      "paid_at",
+      "amount_cents",
+    ),
+    deposit: {
+      receive: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="receive"),"paid_at","amount_cents"),
+      refund: totals(live(db,"deposit_records").filter(r=>leases.has(r.contract_id)&&r.kind==="refund"),"paid_at","amount_cents"),
+    },
+    repair: totals(
+      live(db, "repairs").filter((r) => ids.has(r.house_id)),
+      "repair_date",
+      "cost_cents",
+    ),
+  };
+}
+export const canManage = (actor, target) =>
+  ["admin", "owner"].includes(actor) && ["member", "admin"].includes(target);
+export function validate(db) {
+  const ids = {};
+  for (const k of types) {
+    ids[k] = new Set();
+    for (const r of db[k]) {
+      check(
+        /^[a-f0-9-]{36}$/.test(r.uuid) &&
+          !ids[k].has(r.uuid) &&
+          [0, 1].includes(r.is_deleted),
+      );
+      ids[k].add(r.uuid);
+      if (r.trash_group !== undefined)
+        check(r.is_deleted === 1 && /^[a-f0-9-]{36}$/.test(r.trash_group), "回收分组标记无效");
+      for (const [field, v] of Object.entries(r)) {
+        if (field.endsWith("_cents"))
+          check(
+            Number.isSafeInteger(v) && v >= 0 && v <= 12000000000000,
+            "金额不正确",
+          );
+        if (typeof v === "string") check(v.length <= 500);
+      }
+      if (k === "houses" || k === "tenants")
+        check(typeof r.name === "string" && r.name.trim(), "请填写名称");
+      if (k === "repairs")
+        check(
+          validDate(r.repair_date) &&
+            r.item &&
+            ["房东", "租客"].includes(r.payer),
+        );
+      if (k === "contracts")
+        check(
+          [r.start_date, r.end_date, r.next_due_date].every(validDate) &&
+            r.start_date <= r.end_date &&
+            r.next_due_date >= r.start_date &&
+            [1, 3, 6, 12].includes(r.pay_cycle) &&
+            ["active", "closed"].includes(r.status) &&
+            r.rent_cents > 0,
+          "合同日期或租金错误",
+        );
+      if (k === "deposit_records")
+        check(["receive","refund"].includes(r.kind) && validDate(r.paid_at) &&
+          Number.isSafeInteger(r.amount_cents) && r.amount_cents>0,"押金流水金额或类型无效");
+      if (k === "rent_records")
+        check(
+          validDate(r.period_start) &&
+            validDate(r.period_end) &&
+            r.period_start <= r.period_end &&
+            validDate(r.paid_at),
+        );
+    }
+  }
+  const occupied = new Set();
+  for (const c of active(db)) {
+    check(!occupied.has(c.house_id), "该房已出租");
+    occupied.add(c.house_id);
+  }
+  for (const [k, f, target] of [
+    ["contracts", "house_id", "houses"],
+    ["contracts", "tenant_id", "tenants"],
+    ["rent_records", "contract_id", "contracts"],
+    ["deposit_records", "contract_id", "contracts"],
+    ["repairs", "house_id", "houses"],
+  ]) {
+    const available = new Set(live(db, target).map((r) => r.uuid));
+    for (const r of db[k])
+      check(
+        (r.is_deleted ? ids[target] : available).has(r[f]),
+        "存在关联记录，请先处理关联单据",
+      );
+  }
+  for (const c of live(db,"contracts")) {
+    const movements=live(db,"deposit_records").filter(r=>r.contract_id===c.uuid)
+      .sort((a,b)=>a.paid_at.localeCompare(b.paid_at)||Number(a.kind==="refund")-Number(b.kind==="refund"));
+    let received=0, balance=0;
+    for(const m of movements) {
+      if(m.kind==="receive"){received+=m.amount_cents;balance+=m.amount_cents;}
+      else balance-=m.amount_cents;
+      check(received<=c.deposit_cents,"实收押金不能超过合同约定押金");
+      check(balance>=0,"退还押金不能超过截至该日已收押金");
+    }
+  }
+
+}
+export function canCollectRent(c, today) {
+  return (
+    c.status === "active" &&
+    !c.is_deleted &&
+    c.next_due_date <= c.end_date &&
+    (c.next_due_date === c.start_date || c.next_due_date <= day(today, 7))
+  );
+}
+export function payment(c, uuid, today, settle = null) {
+  check(c.status === "active" && !c.is_deleted);
+  const start = c.next_due_date;
+  const next = nextDue(c.start_date, start, c.pay_cycle);
+  const close = settle !== null;
+  check(close || start <= c.end_date, "租金已收齐");
+  check(close || canCollectRent(c, today), "交租日前 7 天才可收租");
+  const end = next > c.end_date ? c.end_date : day(next, -1);
+  const row = {
+    uuid,
+    contract_id: c.uuid,
+    period_start: close ? today : start,
+    period_end: close ? today : end,
+    amount_cents: close ? settle : c.rent_cents * c.pay_cycle,
+    paid_at: today,
+    remark: close ? "退租结清" : "周期收租",
+  };
+  return [
+    [
+      "contracts",
+      { ...c, ...(close ? { status: "closed" } : { next_due_date: next }) },
+    ],
+    ["rent_records", row],
+  ];
+}
+export function apply(db, changes, now) {
+  const out = Object.fromEntries(types.map((k) => [k, db[k].slice()]));
+  for (const [k, input] of changes) {
+    check(types.includes(k));
+    const i = out[k].findIndex((r) => r.uuid === input.uuid),
+      old = out[k][i];
+    const row = {
+      ...input,
+      is_deleted: input.is_deleted ?? 0,
+      deleted_at: input.is_deleted ? old?.deleted_at || now : null,
+      updated_at: now,
+      version: (old?.version || 0) + 1,
+    };
+    if (i < 0) out[k].push(row);
+    else out[k][i] = row;
+  }
+  validate(out);
+  return out;
+}
+
+// View access is common to every active member. Management always includes all business rights.
+export const permissionLabels = {
+  houses: "房源维护",
+  lease: "签约",
+  collect: "收租",
+  checkout: "退租",
+  repairs: "维修登记",
+  trash: "删除与恢复",
+  export: "导出数据",
+};
+export const permissionKeys = Object.keys(permissionLabels);
+export const writeKeys = permissionKeys.filter((k) => k !== "export");
+export function rightsFor(book) {
+  if (!book) return [];
+  if (book.role === "owner" || book.role === "admin") return permissionKeys;
+  if (book.role !== "member") return [];
+  const list =
+    typeof book.rights === "string" ? JSON.parse(book.rights) : book.rights;
+  return Array.isArray(list)
+    ? permissionKeys.filter((k) => list.includes(k))
+    : [];
+}
+export function allows(book, key) {
+  const rights = rightsFor(book);
+  return key === "import"
+    ? writeKeys.every((k) => rights.includes(k))
+    : rights.includes(key);
+}
+export function permissionSummary(book) {
+  if (book.role === "owner") return "全部业务权限 · 管理成员 · 物业所有者";
+  if (book.role === "admin") return "全部业务权限 · 管理成员";
+  const items = rightsFor(book).map((k) => permissionLabels[k]);
+  if (allows(book, "import")) items.push("导入与恢复备份");
+  return items.length ? "查看 · " + items.join(" · ") : "仅查看";
+}

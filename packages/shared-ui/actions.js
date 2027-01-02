@@ -1,0 +1,952 @@
+async function exportData(csv) {
+  check(allowed("export"), "没有导出权限");
+  const now = Date.now(),
+    body = encodeFile(scope, state.db, csv, now);
+  const name =
+    "house-manager-" +
+    scope.workspace_id +
+    "-" +
+    now +
+    (csv ? ".csv" : ".json");
+  if (native) return bridge("export", name, body);
+  const a = document.createElement("a");
+  a.download = name;
+  a.href = URL.createObjectURL(
+    new Blob([body], { type: csv ? "text/csv" : "application/json" }),
+  );
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+async function importData(text) {
+  check(allowed("import"), "没有导入权限");
+  const changes = decodeFile(scope, text);
+  dialog(
+    "确认合并",
+    `将导入 ${changes.length} 条记录，同编号记录会被覆盖；大批量数据将分批同步，未匹配的原记录保持不变。`,
+    () => commitImport(changes),
+    "确认导入",
+  );
+}
+const rightHelp = {
+  houses: "新增或修改房屋档案",
+  lease: "登记租客并签订新合同",
+  collect: "确认租金入账、更新交租日及登记实收押金",
+  checkout: "结清尾款、归档合同、释放房源及登记退还押金",
+  repairs: "新增或修改维修记录",
+  trash: "删除或恢复有维护权限的房源和维修记录",
+  export: "将本物业数据导出为 JSON 或 CSV",
+};
+function memberEditor(m) {
+  const existing = !!m;
+  const preset =
+    m?.role === "admin" ? "admin" : rightsFor(m).length ? "custom" : "view";
+  const identity = existing
+    ? "<b>" + esc(memberName(m)) + "</b><small>" + esc(m.account) + "</small>"
+    : input("account", "受邀人邮箱", "", "email") +
+      "<small>邀请邮件 7 天内有效。对方用此邮箱登录并确认后才会加入。</small>";
+  const options = permissionKeys
+    .map(
+      (k) =>
+        `<label class="grant"><input type="checkbox" name="${k}" ${allows(m, k) ? "checked" : ""}><span>${permissionLabels[k]}<small>${rightHelp[k]}</small></span></label>`,
+    )
+    .join("");
+  dialog(
+    existing ? "编辑权限" : "添加成员",
+    identity +
+      select(
+        "preset",
+        "权限方案",
+        [
+          ["view", "仅查看"],
+          ["custom", "自定义权限"],
+          ["admin", "管理员 · 全部业务和成员管理"],
+        ],
+        preset,
+      ) +
+      "<small>所有启用的成员都能查看本物业全部房源、合同、流水和维修记录。</small>" +
+      '<div class="grants">' +
+      options +
+      '</div><small id="grantNote"></small>' +
+      button("members", "返回成员列表"),
+    async (v) => {
+      const admin = v.preset === "admin";
+      const rights = admin
+        ? permissionKeys
+        : permissionKeys.filter((k) => v[k] === "on");
+      check(
+        !rights.includes("trash") ||
+          rights.includes("houses") ||
+          rights.includes("repairs"),
+        "删除与恢复需同时勾选房源维护或维修登记",
+      );
+      await post(scope.workspace_id + "/members", {
+        account: m?.account || v.account.trim(),
+        role: admin ? "admin" : "member",
+        status: m?.status ?? 1,
+        rights,
+        createOnly: !existing,
+      });
+      await members();
+    },
+    existing ? "保存权限" : "发送邀请",
+  );
+  const form = modal.querySelector("form"),
+    presetInput = form.elements.preset;
+  function refresh(reset) {
+    const admin = presetInput.value === "admin";
+    for (const key of permissionKeys) {
+      const box = form.elements[key];
+      if (admin || presetInput.value === "view") box.checked = admin;
+      else if (reset) box.checked = false;
+      box.disabled = admin;
+    }
+    const bulk = writeKeys.every((k) => form.elements[k].checked);
+    form.querySelector("#grantNote").textContent = admin
+      ? "可管理其他成员及管理员，不能修改所有者或自己。"
+      : bulk
+        ? "已勾选全部业务写入权限，可导入数据、覆盖历史记录和恢复备份。"
+        : "勾选需要的操作。全部业务写入权限开启后，才可导入或恢复备份。";
+  }
+  presetInput.onchange = () => refresh(true);
+  for (const k of permissionKeys)
+    form.elements[k].onchange = () => {
+      presetInput.value = permissionKeys.some(
+        (key) => form.elements[key].checked,
+      )
+        ? "custom"
+        : "view";
+      refresh(false);
+    };
+  refresh(false);
+}
+async function members() {
+  const { members: list, pending = [] } = await post(
+    scope.workspace_id + "/members",
+  );
+  dialog(
+    "成员管理",
+    primary("addMember", "添加成员") +
+      pending
+        .map(
+          (i) =>
+            '<section class="member"><b>' +
+            esc(i.email) +
+            "</b><small>待对方确认 · " +
+            permissionSummary(i) +
+            "</small><small>" +
+            new Date(i.expires_at).toLocaleString() +
+            " 到期</small>" +
+            button("cancelInvite", "撤回邀请", i.id) +
+            "</section>",
+        )
+        .join("") +
+      list
+        .map((m) => {
+          const own = m.user_id === scope.account_id;
+          const locked = own || m.role === "owner";
+          const detail = (m.status ? "" : "已停用 · ") + permissionSummary(m);
+          return (
+            '<section class="member"><b>' +
+            esc(memberName(m)) +
+            (own ? "（我）" : "") +
+            "</b><small>" +
+            esc(m.account) +
+            "</small><small>" +
+            detail +
+            "</small>" +
+            (own
+              ? button("rename", "修改昵称", "members")
+              : locked
+                ? ""
+                : button("editMember", "编辑权限", JSON.stringify(m)) +
+                  button(
+                    "toggle",
+                    m.status ? "停用" : "启用",
+                    JSON.stringify(m),
+                  )) +
+            "</section>"
+          );
+        })
+        .join(""),
+  );
+}
+async function deviceKey(account) {
+  const data = new TextEncoder().encode(account.trim().toLowerCase());
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return (
+    "trust_" +
+    Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("")
+  );
+}
+async function updateTrust() {
+  const form = document.querySelector("#auth");
+  if (
+    !form ||
+    form.dataset.register === "true" ||
+    form.dataset.migrate === "true" ||
+    form.dataset.reset === "true"
+  )
+    return;
+  const { account, otp } = form.elements,
+    email = account.value;
+  const trusted =
+    account.validity.valid && (await storage.get(await deviceKey(email)));
+  if (!form.isConnected || account.value !== email) return;
+  otp.disabled = form.querySelector("#otpFields").hidden = !!trusted;
+  form.querySelector("#trustHint").textContent = trusted
+    ? "此设备已验证，输入密码即可登录"
+    : "验证成功后，此设备再次登录免验证码";
+}
+function pendingInvites() {
+  return (session.invitations || []).filter((i) => i.expires_at > Date.now());
+}
+async function showInvites(body = {}) {
+  const current = session;
+  const turn = epoch;
+  let offline = false;
+  try {
+    const { books, invitations } = await post("invitations", body);
+    if (current !== session || turn !== epoch) return;
+    current.invitations = invitations;
+    if (books.some((b) => b.id === current.current)) current.books = books;
+    await storage.set("session", current);
+  } catch (err) {
+    if (body.action || !(err instanceof TypeError)) throw err;
+    offline = true;
+  }
+  if (current !== session || turn !== epoch) return;
+  render();
+  if (body.action) {
+    modal.close();
+    notify(
+      body.action === "accept"
+        ? "已加入，可在设置的「我的物业」中切换"
+        : "已拒绝邀请",
+    );
+    return;
+  }
+  dialog(
+    "消息中心",
+    (offline ? "<small>离线中，联网后可更新和处理邀请</small>" : "") +
+      (pendingInvites()
+        .map(
+          (i) =>
+            '<section class="member"><small>房源共享邀请</small><b>' +
+            esc(bookTitle(i)) +
+            "</b><small>邀请人：" +
+            esc(i.inviterName || "") +
+            " " +
+            esc(i.inviter) +
+            "</small><small>" +
+            roles[i.role] +
+            " · " +
+            permissionSummary(i) +
+            "</small><small>" +
+            new Date(i.expires_at).toLocaleString() +
+            " 到期</small>" +
+            (offline
+              ? ""
+              : button("review", "核对邀请", i.id) +
+                button("decline", "拒绝", i.id)) +
+            "</section>",
+        )
+        .join("") || blank("暂无新消息")),
+  );
+}
+const resendTimes = new Map();
+let otpTimer;
+function updateSendButton() {
+  clearTimeout(otpTimer);
+  const form = document.querySelector("#auth");
+  if (!form) return;
+  const button = form.querySelector("[data-a=sendCode]");
+  if (button.dataset.pending) return;
+  const account = form.elements.account.value.trim().toLowerCase();
+  const left = Math.ceil(((resendTimes.get(account) || 0) - Date.now()) / 1000);
+  button.disabled = left > 0;
+  button.textContent = left > 0 ? left + " 秒后重发" : "发送验证码";
+  if (left > 0) otpTimer = setTimeout(updateSendButton, 500);
+}
+async function requestCode() {
+  const form = document.querySelector("#auth");
+  const account = form.elements.account.value.trim().toLowerCase();
+  const btn = form.querySelector("[data-a=sendCode]");
+  if (btn.disabled || !form.elements.account.reportValidity()) return;
+  const migrate = form.dataset.migrate === "true";
+  const reset = form.dataset.reset === "true";
+  if (migrate && !form.elements.legacy.reportValidity()) return;
+  const purpose = reset ? "reset" : form.dataset.register === "true" ? "register" : "login";
+  btn.disabled = true;
+  form.elements.otp.value = "";
+  btn.dataset.pending = "1";
+  btn.textContent = "发送中…";
+  try {
+    const result = await post(
+      reset ? "reset-password-code" : migrate ? "migrate-email-code" : "send-code",
+      {
+        account,
+        purpose,
+        code: form.elements.code?.value,
+        legacy: form.elements.legacy?.value,
+        password:
+          purpose === "login" ? form.elements.password.value : undefined,
+      },
+      false,
+    );
+    resendTimes.set(account, Date.now() + result.retry_after * 1000);
+    if (
+      form.isConnected &&
+      form.elements.account.value.trim().toLowerCase() === account
+    ) {
+      form.elements.otp.focus();
+      notify(reset ? "若邮箱已注册，重置邮件将发送，5 分钟内有效" : "验证邮件已发送，5 分钟内有效");
+    }
+  } catch (e) {
+    if (form.isConnected)
+      notify(e instanceof TypeError ? "无法发送，请检查网络" : e.message);
+  } finally {
+    delete btn.dataset.pending;
+    updateSendButton();
+  }
+}
+function bookTitle(book) {
+  if (book.name !== "我的账本") return book.name;
+  const owner = book.role === "owner" ? session.username : book.ownerNickname;
+  return owner ? owner + "的房源" : "共享房源";
+}
+function profileCard(origin) {
+  return '<section class="profile profileCompact"><small>我的账号</small>' +
+    '<div class="profileIdentity"><b>' + esc(session.username || "…") +
+    '</b><small>' + esc(session.email || "") + '</small>' +
+    button("rename", "修改昵称 ›", origin, "renameLink") + '</div></section>';
+}
+function memberName(m) {
+  return m.user_id === scope.account_id
+    ? session.username
+    : m.nickname || m.account.split("@")[0];
+}
+async function refreshBooks(payload = {}) {
+  const current = session;
+  const { books, profile, createdId } = await post("books", payload);
+  if (current !== session) return false;
+  if (!books.some((b) => b.id === scope.workspace_id)) {
+    await sync();
+    return false;
+  }
+  Object.assign(current, profile, { books });
+  if (createdId) {
+    await switchTo(current, createdId);
+    return false;
+  }
+  await storage.set("session", current);
+  if (current !== session) return false;
+  render();
+  return true;
+}
+function manageBooks() {
+  function section(title, owned) {
+    const books = session.books.filter((b) => (b.role === "owner") === owned);
+    if (!books.length) return "";
+    return (
+      '<section class="bookGroup"><h3>' +
+      title +
+      "</h3>" +
+      books
+        .map((book) => {
+          const active = scope.workspace_id === book.id;
+          const info = owned
+            ? "所有者"
+            : roles[book.role] + " · " + permissionSummary(book);
+          return row(
+            esc(bookTitle(book)),
+            info,
+            (owned ? button("renameBook", "改名", book.id) : "") +
+              (active
+                ? '<em class="green">当前</em>'
+                : button("switch", "切换", book.id)),
+          );
+        })
+        .join("") +
+      "</section>"
+    );
+  }
+  dialog(
+    "我的物业",
+    profileCard("books") +
+      "<small>各物业的房源、合同、收支和成员各自独立。</small>" +
+      section("我创建的", true) +
+      section("他人共享给我的", false) +
+      '<label>新物业名称<input name="name" required maxlength="40" placeholder="例如：公寓、商铺"></label>',
+    async ({ name }) => {
+      await refreshBooks({ name: name.trim() });
+    },
+    "创建物业",
+  );
+}
+function renameBook(id) {
+  const book = session.books.find((b) => b.id === id && b.role === "owner");
+  check(book, "仅所有者可以修改物业名");
+  dialog(
+    "修改物业名称",
+    '<label>物业名称<input name="name" maxlength="40" value="' +
+      esc(book.name === "我的账本" ? "" : book.name) +
+      '" placeholder="' +
+      esc(bookTitle({ ...book, name: "我的账本" })) +
+      '"></label>' +
+      "<small>所有成员都能看到新名称。留空保存可恢复跟随所有者昵称。</small>" +
+      button("backBooks", "返回我的物业"),
+    async ({ name }) => {
+      if (await refreshBooks({ renameId: id, name: name.trim() || "我的账本" }))
+        manageBooks();
+    },
+    "保存物业名",
+  );
+}
+function accountPanel() {
+  const pending = state.queue.length;
+  const description = pending
+    ? "当前物业有 " +
+      pending +
+      " 条待同步操作，切换后仍保存在本机，重新登录原账号后继续同步。"
+    : "切换后将退出当前账号，请用另一个邮箱登录。";
+  dialog(
+    "切换账号",
+    profileCard("account") +
+      "<p>" +
+      description +
+      "</p>" +
+      primary("logout", "使用其他账号登录"),
+  );
+}
+function renameProfile(origin) {
+  dialog(
+    "修改昵称",
+    '<label>账号昵称<input name="nickname" type="text" maxlength="24" autocomplete="nickname" value="' +
+      esc(session.nickname ?? session.username ?? "") +
+      '" placeholder="输入昵称"></label>' +
+      "<small>最多 24 个字符。昵称会显示在成员列表和默认物业名中，留空恢复默认用户名。登录邮箱保持不变。</small>",
+    async ({ nickname }) => {
+      const current = session;
+      const profile = await post("profile", { nickname: nickname.trim() });
+      if (current !== session) return;
+      Object.assign(current, profile);
+      await storage.set("session", current);
+      if (current !== session) return;
+      render();
+      if (origin === "books") manageBooks();
+      else if (origin === "members") await members();
+      else if (origin === "settings") modal.close();
+      else accountPanel();
+    },
+    "保存昵称",
+  );
+}
+function depositManager() {
+  const list=live(state.db,"contracts");
+  const all=depositSummary(state.db);
+  dialog("押金管理",'<section class="reportSummary"><span>当前未退押金</span><b>¥ '+yuan(all.balance)+'</b><div><span>累计实收<br>¥ '+yuan(all.received)+'</span><span>累计退还<br>¥ '+yuan(all.refunded)+'</span></div></section>'+
+    "<small>按实收、实退登记。历史合同如已有押金但尚未登记，需核对实际金额后补录，不自动推算。</small>"+
+    (list.map(c=>{
+      const d=depositSummary(state.db,c.uuid);
+      return row(nameOf("houses",c.house_id)+" · "+nameOf("tenants",c.tenant_id),
+        (c.status==="active"?"在租":"已退租")+" · 约定 ¥ "+yuan(c.deposit_cents)+" · 未退 ¥ "+yuan(d.balance),
+        button("depositDetail","押金详情",c.uuid));
+    }).join("")||blank("暂无合同")));
+}
+function depositDetail(id) {
+  const c=live(state.db,"contracts").find(r=>r.uuid===id);
+  check(c,"合同不存在");
+  const d=depositSummary(state.db,id);
+  const records=live(state.db,"deposit_records").filter(r=>r.contract_id===id).sort((a,b)=>b.paid_at.localeCompare(a.paid_at));
+  dialog("押金详情",
+    '<section class="reportSummary"><span>未退押金</span><b>¥ '+yuan(d.balance)+'</b><div><span>已收<br>¥ '+yuan(d.received)+'</span><span>已退<br>¥ '+yuan(d.refunded)+'</span></div></section>'+
+    '<small>合同约定押金 ¥ '+yuan(c.deposit_cents)+"</small>"+
+    (allowed("collect")&&d.received<c.deposit_cents?button("depositReceive",c.status==="closed"?"补录已收押金":"收取押金",id,"primary"):"")+
+    (allowed("checkout")&&d.balance>0?button("depositRefund","退还押金",id,"primary"):"")+
+    '<h3>押金流水</h3>'+(records.map(r=>row((r.kind==="receive"?"实收押金":"退还押金")+" ¥ "+yuan(r.amount_cents),esc(r.paid_at+" · "+(r.remark||"无备注")))).join("")||blank("暂无押金流水"))+
+    button("depositManager","返回押金管理"));
+}
+function depositEntry(id,kind) {
+  const c=live(state.db,"contracts").find(r=>r.uuid===id);
+  check(c && allowed(kind==="receive"?"collect":"checkout"),"没有此项操作权限");
+  const d=depositSummary(state.db,id);
+  const max=kind==="receive"?c.deposit_cents-d.received:d.balance;
+  check(max>0,"当前无可登记金额");
+  dialog(kind==="receive"?(c.status==="closed"?"补录已收押金":"收取押金"):"退还押金",
+    "<small>本次最多 ¥ "+yuan(max)+"，只登记实际发生的金额。</small>"+
+    input("amount","金额（元）",(max/100).toFixed(2),"number")+
+    input("paid_at","发生日期",localDay(),"date")+
+    input("remark","备注（选填）","","text",false),
+    v=>{
+      const amount=cents(v.amount);
+      check(amount>0&&amount<=max,"押金金额超出可登记范围");
+      check(validDate(v.paid_at)&&v.paid_at<=localDay(),"发生日期不能晚于今天");
+      return commit([["deposit_records",{uuid:uid(),contract_id:id,kind,amount_cents:amount,paid_at:v.paid_at,remark:v.remark}]]);
+    },"确认登记");
+}
+function conflictSummary() {
+  const data=state.conflict;
+  if(!data)return "";
+  const labels={houses:"房源",tenants:"租客",contracts:"合同",rent_records:"租金流水",repairs:"维修",deposit_records:"押金流水"};
+  const fieldLabels={name:"名称",address:"地址",area:"面积",meter_info:"表号/读数",remark:"备注",
+    item:"项目",phone:"电话",id_card:"证件",status:"状态",is_deleted:"删除标记",
+    base_rent_cents:"基础月租",rent_cents:"月租",deposit_cents:"押金",cost_cents:"费用",
+    amount_cents:"金额",start_date:"开始日期",end_date:"结束日期",next_due_date:"下次交租日",
+    pay_cycle:"付款周期",repair_date:"维修日期",paid_at:"入账日期",payer:"承担方",
+    period_start:"付款起始",period_end:"付款截止",restored_from_trash:"历史恢复标记",
+    house_id:"所属房源",tenant_id:"租客",contract_id:"所属合同"};
+  const present=(key,v)=>v===undefined||v===null?"无":key.endsWith("_cents")?"¥ "+yuan(v):esc(Array.isArray(v)?JSON.stringify(v):v);
+  const sections=(data.details||[]).slice(0,20).map(({kind,local,cloud})=>{
+    const keys=new Set([...Object.keys(local||{}),...Object.keys(cloud||{})]);
+    const rows=[...keys].filter(k=>k!=="uuid"&&JSON.stringify(local?.[k])!==JSON.stringify(cloud?.[k])).map(k=>
+      "<li><b>"+esc(fieldLabels[k]||k)+"</b><small>本机："+present(k,local?.[k])+" · 云端："+present(k,cloud?.[k])+"</small></li>").join("");
+    return '<section class="member"><b>'+esc(labels[kind]||kind)+" · "+esc(local?.name||local?.item||cloud?.name||"记录")+"</b><ul>"+rows+"</ul></section>";
+  }).join("");
+  return "<p>"+esc(data.reason)+"</p>"+sections;
+}
+function trashName(k,r) {
+  if(k==="contracts")return nameOf("houses",r.house_id)+" · "+nameOf("tenants",r.tenant_id);
+  if(k==="rent_records"||k==="deposit_records") {
+    const c=state.db.contracts.find(c=>c.uuid===r.contract_id);
+    const label=k==="rent_records"?"租金":r.kind==="receive"?"实收押金":"退还押金";
+    return esc(label+" ¥ "+yuan(r.amount_cents)+" · "+r.paid_at)+(c?" · "+nameOf("houses",c.house_id):"");
+  }
+  return esc(r.name||r.item||recordLabels[k]);
+}
+function trashCounts(rows) {
+  return types.map(k=>[recordLabels[k],rows.filter(([t])=>t===k).length])
+    .filter(([,n])=>n).map(([label,n])=>label+" "+n+" 条").join("、");
+}
+function trashPreview(rows) {
+  return '<section class="alarmSettingsNote"><small>'+esc(trashCounts(rows))+'</small></section>';
+}
+function trashOnline() {
+  check(navigator.onLine,"整体处理关联资料需要联网");
+  check(!busy&&!blocked&&!state.queue.length,"请先完成云端同步后再处理关联资料");
+}
+async function changeTrash(kind,key,mode,count,includeRelated=false) {
+  trashOnline();
+  // Prevent periodic sync and local edits from racing the irreversible request.
+  const turn=epoch;
+  busy=true;statusText();
+  clearTimeout(timer);
+  try {
+    await post(scope.workspace_id+(mode==="purge"?"/purge":"/trash"),{
+      ...scope,kind,uuid:key,mode,cursor:state.cursor,count,includeRelated
+    });
+    if(turn!==epoch)return;
+    // Keep unaffected cached rows and encrypted utility credentials until
+    // the authoritative full snapshot has arrived.
+    await save({...state,cursor:0});
+    if(turn!==epoch)return;
+    modal.close();
+  } finally {
+    if(turn===epoch) {busy=false;statusText();}
+  }
+  if(turn===epoch) {
+    await sync();
+    if(!warning&&!blocked&&state.cursor>0)notify(mode==="purge"?"已永久删除":mode==="archive"?"已移入回收站":"已恢复资料");
+  }
+}
+function archiveDialog(kind,key) {
+  const rows=linkedRecords(state.db,kind,key), root=rows[0][1];
+  const affected=rows.filter(([,r])=>!r.is_deleted);
+  const block=archiveBlock(state.db,rows);
+  if(block) return dialog("暂不能删除",
+    '<p>'+esc(block)+'</p>'+trashPreview(rows)+
+    (rows.some(([k,r])=>k==="contracts"&&!r.is_deleted&&r.status==="active")?button("focus", "查看在租合同", rows.find(([k,r])=>k==="contracts"&&!r.is_deleted&&r.status==="active")[1].uuid):button("depositManager","查看押金管理")));
+  const group=affected.length>1;
+  if(group&&!allowed("import")) return dialog("关联资料需要管理权限",
+    "<p>此记录包含关联单据，请联系具有全部业务维护权限的管理员整体处理。</p>"+trashPreview(affected));
+  return dialog(kind==="houses"?"删除房屋":"移入回收站",
+    '<p>'+trashName(kind,root)+'</p>'+trashPreview(affected)+
+    (group?"<p>以上资料会一起移入回收站，可整体恢复。其他房屋和租客档案不受影响。</p>":"<p>此记录可从回收站恢复，尚未永久删除。</p>"),
+    ()=>group?changeTrash(kind,key,"archive",affected.length):commit([[kind,{...root,is_deleted:1}]]),
+    kind==="houses"?"确定":group?"确认整体移入回收站":"确认移入回收站");
+}
+function restoreTrash(kind,key) {
+  const rows=restoreRows(state.db,kind,key);
+  const changes=trashChanges(state.db,kind,key,"restore");
+  try {apply(state.db,changes,Date.now());}
+  catch(e) {return dialog("暂不能恢复","<p>"+esc(e.message==="存在关联记录，请先处理关联单据"?"请先恢复关联房源、合同或租客档案，再恢复此记录。":e.message)+"</p>"+button("trash","返回回收站"));}
+  if(rows.length===1)return commit(changes);
+  check(allowed("import"),"整体恢复需要全部业务维护权限");
+  return dialog("整体恢复资料",trashPreview(rows)+"<p>只恢复本次成组移入回收站的资料；之前已删除的记录不会恢复。已退租合同仍为历史合同。</p>",
+    ()=>changeTrash(kind,key,"restore",rows.length),"确认整体恢复");
+}
+function purgeDialog(kind,key) {
+  const rows=linkedRecords(state.db,kind,key),root=rows[0][1];
+  check(currentBook().role==="owner","仅物业所有者可永久删除");
+  if(rows.slice(1).some(([,r])=>!r.is_deleted)) {
+    // Older closed leases appear in trash even while their ledger remains
+    // live. First make the full group recoverable rather than silently purge.
+    return archiveDialog(kind,key);
+  }
+  return dialog("永久删除",
+    '<p>'+trashName(kind,root)+'</p>'+trashPreview(rows)+
+    '<p>将永久删除以上资料，所有设备同步后生效。删除后无法从回收站恢复。</p>',
+    ()=>changeTrash(kind,key,"purge",rows.length,true),
+    "确定");
+}
+async function refreshPage(){
+  if (!session || busy || modal.open) return;
+  if (blocked && !state.denied) return act("resolve");
+  const turn=epoch;
+  await sync();
+  if(turn!==epoch || !session) return;
+  if(!modal.open)notify(warning || (state.queue.length ? "仍有待同步记录" : "已刷新"));
+}
+// A pull starts only at the top of a signed-in page. Never interrupt forms,
+// horizontal swipes or multi-touch zoom, and do not reload the document.
+let pullStart=null;
+function endPull(){
+  pullStart=null;
+  delete main.dataset.pull;
+}
+main.addEventListener("touchstart", e=>{
+  endPull();
+  if(!session||busy||scrollY>0||modal.open||e.touches.length!==1||
+     e.target.closest("input,select,textarea,nav,button,summary"))return;
+  const {clientX:x,clientY:y}=e.touches[0];
+  pullStart={x,y,turn:epoch};
+},{passive:true});
+main.addEventListener("touchmove",e=>{
+  if(!pullStart)return;
+  if(e.touches.length!==1||scrollY>0||modal.open)return endPull();
+  const {clientX:x,clientY:y}=e.touches[0],dy=y-pullStart.y;
+  if(dy<0||Math.abs(x-pullStart.x)>Math.max(12,dy))return endPull();
+  if(dy<12){delete main.dataset.pull;return;}
+  if(e.cancelable)e.preventDefault();
+  main.dataset.pull=dy>=74?"松开刷新":"下拉刷新";
+},{passive:false});
+main.addEventListener("touchcancel",endPull);
+main.addEventListener("touchend",()=>{
+  const ready=pullStart?.turn===epoch&&main.dataset.pull==="松开刷新";
+  endPull();
+  if(ready)refreshPage().catch(showError);
+});
+async function act(a, id) {
+  if (a === "sendCode") return requestCode();
+  if (a === "dismiss") return modal.close();
+  if (a === "resetPassword") {
+    const email = document.querySelector("#auth [name=account]")?.value || "";
+    if (email.includes("@")) sessionStorage.setItem("draft", email);
+    location.hash = "#reset-password";
+    return authView();
+  }
+  if (a === "login" || a === "register") {
+    if (["#migrate-email", "#reset-password"].includes(location.hash)) location.hash = "";
+    return authView(a === "register");
+  }
+  if (!session) return;
+  const db = state.db;
+  switch (a) {
+    case "tab":
+      window.scrollTo(0,0);
+      const changed = page!==+id;
+      page = +id;
+      focusContract = "";
+      render();
+      if(changed) main.firstElementChild.classList.add("pageEnter");
+      return;
+    case "filter":
+      filter = id;
+      main.querySelectorAll(".occupancy button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.id===id)));
+      main.querySelector("#houses").innerHTML=houseList();
+      return;
+    case "reports":
+      return reportDialog();
+    case "depositManager":
+      return depositManager();
+    case "depositDetail":
+      return depositDetail(id);
+    case "depositReceive":
+      return depositEntry(id,"receive");
+    case "depositRefund":
+      return depositEntry(id,"refund");
+    case "due":
+      return dueDialog();
+    case "focus":
+      modal.close();
+      window.scrollTo(0,0);
+      focusContract = id;
+      page = 1;
+      return render();
+    case "house":
+      return edit("houses", id);
+    case "repair":
+      return edit("repairs", id);
+    case "contract":
+      return sign(id);
+    case "editContract":
+      return editContract(id);
+    case "pay":
+    case "close": {
+      const c = active(db).find((r) => r.uuid === id),
+        close = a === "close";
+      return dialog(
+        close ? "结清退租" : "是否确定收租？",
+        nameOf("houses", c.house_id) +
+          (close
+            ? input("amount", "实收尾款（元）", 0, "number")
+            : ` · 本期 ${c.next_due_date} 起，实收 ¥ ${yuan(c.rent_cents * c.pay_cycle)}`),
+        (v) =>
+          commit(payment(c, uid(), localDay(), close ? cents(v.amount) : null)),
+        close ? "结清并释放房源" : "确定收租",
+      );
+    }
+    case "delete": {
+      const [kind,key]=id.split(":");
+      return archiveDialog(kind,key);
+    }
+    case "restore": {
+      const [kind,key]=id.split(":");
+      return restoreTrash(kind,key);
+    }
+    case "purge": {
+      const [kind,key]=id.split(":");
+      return purgeDialog(kind,key);
+    }
+    case "trash":
+      return dialog(
+        "回收站",
+        '<div class="trashList">' + types
+          .flatMap((k) =>
+            db[k]
+              .filter((r) => inTrash(k,r))
+              .map((r) =>
+                row(
+                  trashName(k,r),
+                  (k === "contracts"
+                    ? (r.status==="closed"?"已退租":"已删除合同") + " · " + esc(r.start_date) + " 至 " + esc(r.end_date)
+                    : recordLabels[k]+" · "+(r.deleted_at ? new Date(r.deleted_at).toLocaleDateString() : "已移入回收站"))+
+                    (linkedRecords(db,k,r.uuid).length>1?" · 关联："+esc(trashCounts(linkedRecords(db,k,r.uuid).slice(1))):""),
+                  (button("restore", "恢复", k + ":" + r.uuid) || '<button type="button" disabled title="当前账号没有该记录的恢复权限">无恢复权限</button>') + (currentBook().role === "owner" ? button("purge", "删除", k + ":" + r.uuid, "danger") : ""),
+                ),
+              ),
+          )
+          .join("") + '</div>',
+      );
+    case "account":
+      return accountPanel();
+    case "rename":
+      return renameProfile(id);
+    case "renameBook":
+      return renameBook(id);
+    case "backBooks":
+      return manageBooks();
+    case "books":
+      if (navigator.onLine)
+        try {
+          if (!(await refreshBooks())) return;
+        } catch (e) {
+          if (!(e instanceof TypeError)) throw e;
+        }
+      return manageBooks();
+    case "switch":
+      return switchTo(session, id);
+    case "sync":
+      if (modal.open) modal.close();
+      return refreshPage();
+    case "dataTools":
+      return dataTools();
+    case "inbox":
+      return showInvites();
+    case "decline":
+      return showInvites({ action: "decline", id });
+    case "review": {
+      const i = session.invitations.find((x) => x.id === id);
+      check(i, "邀请已失效");
+      return dialog(
+        "确认房源共享邀请",
+        "<b>" +
+          esc(bookTitle(i)) +
+          "</b><small>邀请人：" +
+          esc(i.inviter) +
+          "</small><small>" +
+          roles[i.role] +
+          " · " +
+          permissionSummary(i) +
+          '</small><label>邀请确认码<input name="inviteCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="邀请邮件中的 6 位数字"></label>',
+        (v) => showInvites({ id, action: "accept", code: v.inviteCode }),
+        "确认加入",
+      );
+    }
+    case "cancelInvite":
+      await post(scope.workspace_id + "/members", { cancelId: id });
+      return members();
+    case "members":
+      return members();
+    case "addMember":
+      return memberEditor();
+    case "editMember":
+      return memberEditor(JSON.parse(id));
+    case "toggle": {
+      const m = JSON.parse(id);
+      await post(scope.workspace_id + "/members", {
+        account: m.account,
+        role: m.role,
+        rights: rightsFor(m),
+        status: 1 - m.status,
+      });
+      return members();
+    }
+    case "resolve":
+      return dialog(
+        "同步已暂停",
+        `<p>本机有 ${state.queue.length} 条操作未同步。${allowed("export") ? "请先导出本机副本。" : "可联系管理员调整权限。"}放弃后无法恢复。</p>` +
+          conflictSummary() + button("json", "导出本机副本"),
+        async () => {
+          const { db, rev, membership } = await post(
+            scope.workspace_id + "/sync",
+            {
+              ...scope,
+              cursor: 0,
+              clock: Date.now(),
+            },
+          );
+          validate(db);
+          await updateMembership(membership);
+          await save({
+            ...state,
+            queue: [],
+            denied: false,
+            conflict: null,
+            cursor: rev,
+            db,
+            last: Date.now(),
+          });
+          modal.close();
+          blocked = false;
+          warning = "";
+          reminders();
+          render();
+        },
+        "放弃本机修改并重新下载",
+      );
+    case "json":
+    case "csv":
+      return exportData(a === "csv");
+    case "restoreBackup": {
+      const text = await storage.get("backup_" + partition(scope));
+      check(text, "暂无备份");
+      return importData(text);
+    }
+    case "import": {
+      const f = document.createElement("input");
+      f.type = "file";
+      f.accept = ".csv,.json";
+      const turn = epoch;
+      f.onchange = async () => {
+        try {
+          if (f.files[0]) {
+            const body = await f.files[0].text();
+            if (turn === epoch) await importData(body);
+          }
+        } catch (e) {
+          showError(e);
+        }
+      };
+      return f.click();
+    }
+    case "alarmSettings":
+      return editAlarm();
+    case "permissions": {
+      const result = modal.querySelector("#permissionResult");
+      if (result && native) {
+        result.textContent = await bridge("permissions");
+        if (result.isConnected) await reminders();
+      }
+      return;
+    }
+    case "logout": {
+      const token = session.access_token;
+      sessionStorage.removeItem("draft");
+      await switchTo(null);
+      fetch(API + "/api/logout", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      }).catch(() => {});
+    }
+  }
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-a]");
+  if (el) act(el.dataset.a, el.dataset.id || "").catch(showError);
+});
+document.addEventListener("input", (e) => {
+  if (e.target.form?.id === "auth" && e.target.name === "account")
+    updateTrust().catch(showError);
+  if (e.target.name === "account" && e.target.form?.id === "auth") {
+    e.target.form.elements.otp.value = "";
+    updateSendButton();
+  }
+  if (e.target.id === "search") {
+    query = e.target.value;
+    document.querySelector("#houses").innerHTML = houseList();
+  }
+  if (e.target.name === "repairHouse") {
+    repairHouse = e.target.value;
+    render();
+  }
+});
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "auth") return;
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(e.target)),
+    register = e.target.dataset.register === "true";
+  const btn = e.target.querySelector(".primary");
+  btn.disabled = true;
+  try {
+    if (e.target.dataset.migrate === "true") {
+      await post("migrate-email", v, false);
+      sessionStorage.setItem("draft", v.account);
+      location.hash = "";
+      authView();
+      notify("迁移成功，请使用邮箱登录");
+      return;
+    }
+    if (e.target.dataset.reset === "true") {
+      check(v.password === v.confirmPassword, "两次输入的新密码不一致");
+      await post("reset-password", {account:v.account,password:v.password,otp:v.otp}, false);
+      await storage.remove(await deviceKey(v.account));
+      sessionStorage.setItem("draft", v.account);
+      location.hash = "";
+      authView();
+      notify("密码已重置，其他设备已退出，请重新登录");
+      return;
+    }
+    const key = await deviceKey(v.account);
+    v.trust_device = true;
+    if (!register && !v.otp) v.device_token = await storage.get(key);
+    const result = await post(register ? "register" : "login", v, false);
+
+    if (result.device_token) await storage.set(key, result.device_token);
+    else await storage.remove(key);
+    delete result.device_token;
+    sessionStorage.removeItem("draft");
+    await switchTo(result);
+  } catch (err) {
+    if (err.status === 428) {
+      await storage.remove(await deviceKey(v.account));
+      await updateTrust();
+    }
+    if (err instanceof TypeError) {
+      if (register) sessionStorage.setItem("draft", v.account);
+      notify(
+        register
+          ? "未连接服务器，仅暂存账号，请联网后重试"
+          : "连接失败，请检查网络",
+      );
+    } else showError(err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+window.addEventListener("hashchange", () => {
+  if (!session) authView();
+});
+storage
+  .get("session")
+  .then((s) => switchTo(s))
+  .catch(showError);

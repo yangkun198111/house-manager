@@ -1,0 +1,547 @@
+const native = window.HouseBridge || window.webkit?.messageHandlers?.house;
+let session = null,
+  state,
+  scope,
+  epoch = 0,
+  controller,
+  timer,
+  busy = false,
+  warning = "",
+  blocked = false;
+const uid = () => crypto.randomUUID();
+function localDay(d = new Date()) {
+  return new Date(+d - d.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+}
+async function bridge(action, key = "", value = "") {
+  if (window.HouseBridge) return HouseBridge.call(action, key, value);
+  return native.postMessage({ action, key, value });
+}
+const partition = (s) => s.account_id + "_" + s.workspace_id;
+const storage = {
+  async get(k) {
+    return JSON.parse(
+      (native ? await bridge("get", k) : localStorage.getItem("hm:" + k)) ||
+        "null",
+    );
+  },
+  async set(k, v) {
+    const value = JSON.stringify(v);
+    if (native) {
+      check((await bridge("set", k, value)) === "ok", "本机保存失败");
+      return;
+    }
+    localStorage.setItem("hm:" + k, value);
+  },
+  async remove(k) {
+    if (native) check((await bridge("remove", k)) === "ok", "本机清理失败");
+    else localStorage.removeItem("hm:" + k);
+  },
+};
+async function post(path, body = {}, authRequired = true, retry = true) {
+  const current = epoch;
+  const res = await fetch(API + "/api/" + path, {
+    method: "POST",
+    signal: controller?.signal,
+    headers: {
+      "Content-Type": "application/json",
+      ...(authRequired
+        ? { Authorization: "Bearer " + session.access_token }
+        : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (current !== epoch) throw new DOMException("已切换", "AbortError");
+  if (authRequired && res.status === 401 && retry) {
+    const fresh = await post(
+      "refresh",
+      { refresh_token: session.refresh_token },
+      false,
+    );
+    check(fresh.account_id === scope.account_id);
+    Object.assign(session, fresh);
+    if (!fresh.books.some((b) => b.id === scope.workspace_id))
+      throw Object.assign(Error("物业权限已失效"), { status: 403 });
+    await storage.set("session", session);
+    if (current !== epoch) throw new DOMException("已切换", "AbortError");
+    return post(path, body, true, false);
+  }
+  if (!res.ok)
+    throw Object.assign(Error(data.error || "同步失败"), {
+      status: res.status,
+      code: data.code,
+      membership: data.membership,
+    });
+  return data;
+}
+async function switchTo(next, book) {
+  const turn = ++epoch;
+  main.inert = true;
+  modal.close();
+  controller?.abort();
+  clearTimeout(timer);
+  main.replaceChildren();
+  modal.replaceChildren();
+  session = scope = state = null;
+  filter = query = focusContract = repairHouse = "";
+  toast.hidden = true;
+  await writes;
+  busy = blocked = false;
+  warning = "";
+  if (native && (!next || book)) await bridge("schedule", "", "[]");
+  if (turn !== epoch) return;
+  controller = new AbortController();
+  if (next) {
+    session = next;
+    session.current = book || next.current || next.books[0].id;
+    check(next.books.some((b) => b.id === session.current));
+    scope = { account_id: next.account_id, workspace_id: session.current };
+    const saved = await storage.get(partition(scope));
+    if (turn !== epoch) return;
+    state = saved || { db: empty(), queue: [], cursor: 0 };
+    if (!state.db.deposit_records) state.db.deposit_records=[];
+    await storage.set("session", session);
+  } else await storage.remove("session");
+  main.inert = false;
+  page = 0;
+  render();
+  if (next) {
+    reminders();
+    sync();
+  }
+}
+function alarmSettings() {
+  return (
+    state.alarm || { enabled: true, time: "09:00", rentDays: 3, endDays: 60 }
+  );
+}
+function reminders(reportFailure = false) {
+  if (!native) return;
+  const alarm = alarmSettings(),
+    dates = new Set(),
+    today = localDay();
+  if (alarm.enabled)
+    for (const c of active(state.db)) {
+      if (c.next_due_date <= c.end_date)
+        dates.add(day(c.next_due_date, -alarm.rentDays));
+      dates.add(day(c.end_date, -alarm.endDays));
+    }
+  const first =
+    new Date().toTimeString().slice(0, 5) >= alarm.time ? day(today, 1) : today;
+  const days = [...new Set([...dates].map((d) => (d < first ? first : d)))]
+    .sort()
+    .slice(0, 60);
+  const task = bridge("schedule", alarm.time, JSON.stringify(days)).then(
+    (result) => check(result === "ok", "系统闹钟设置失败，请检查权限"),
+  );
+  return reportFailure ? task : task.catch(showError);
+}
+function checkWebAlarm(now = new Date()) {
+  if (
+    !session ||
+    !state ||
+    !scope ||
+    document.hidden ||
+    modal.open ||
+    main.inert
+  )
+    return;
+  const alarm = alarmSettings(),
+    today = localDay(now);
+  if (!alarm.enabled || now.toTimeString().slice(0, 5) !== alarm.time) return;
+  const key = "hm:alarm:" + partition(scope);
+  if (
+    localStorage.getItem(key) === today ||
+    !dueGroups(active(state.db), today).length
+  )
+    return;
+  localStorage.setItem(key, today);
+  dialog(
+    "到期提醒",
+    "有待处理的租金或合同事项。" + primary("due", "查看到期通知"),
+  );
+}
+if (!native) {
+  setInterval(checkWebAlarm, 10000);
+  document.addEventListener("visibilitychange", () => checkWebAlarm());
+}
+let writes = Promise.resolve();
+function save(next) {
+  const key = partition(scope),
+    turn = epoch;
+  const task = writes.then(async () => {
+    if (turn !== epoch) return;
+    if (next.utilities) {
+      const ids = new Set(next.db.houses.map((h) => h.uuid));
+      next.utilities = Object.fromEntries(
+        Object.entries(next.utilities).filter(([id]) => ids.has(id)),
+      );
+    }
+    await storage.set(key, next);
+    if (turn === epoch) state = next;
+  });
+  writes = task.catch(() => {});
+  return task;
+}
+function currentBook() {
+  return session?.books.find((b) => b.id === scope?.workspace_id);
+}
+async function updateMembership(membership) {
+  const book = currentBook();
+  if (
+    !book ||
+    !membership ||
+    (book.role === membership.role && book.rights === membership.rights)
+  )
+    return;
+  Object.assign(book, membership);
+  modal.close();
+  await storage.set("session", session);
+}
+// Only sealed utility credentials are persisted alongside local state. The shared db never contains them.
+async function utilityKey(account, create) {
+  const keyName = "vault_" + account;
+  if (native) {
+    let raw = await storage.get(keyName);
+    if (!raw && create) {
+      raw = Array.from(crypto.getRandomValues(new Uint8Array(32)));
+      await storage.set(keyName, raw);
+    }
+    check(raw, "本机密钥不可用");
+    return crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(raw),
+      "AES-GCM",
+      false,
+      ["encrypt", "decrypt"],
+    );
+  }
+  const generated =
+    create &&
+    (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]));
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("hm-local-keys", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("keys");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        const tx = db.transaction("keys", create ? "readwrite" : "readonly"),
+          keys = tx.objectStore("keys"),
+          read = keys.get(keyName);
+        tx.onabort = () => reject(tx.error);
+        tx.oncomplete = () => resolve(read.result || generated);
+        read.onsuccess = () => {
+          if (!read.result && generated) keys.add(generated, keyName);
+        };
+      } catch (e) {
+        reject(e);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+async function utilityCipher(owner, house, data, encrypt) {
+  const key = await utilityKey(owner.account_id, encrypt);
+  const iv = encrypt
+    ? crypto.getRandomValues(new Uint8Array(12))
+    : new Uint8Array(data.iv);
+  const params = {
+    name: "AES-GCM",
+    iv,
+    additionalData: new TextEncoder().encode(partition(owner) + "_" + house),
+  };
+  if (encrypt) {
+    const bytes = await crypto.subtle.encrypt(
+      params,
+      key,
+      new TextEncoder().encode(JSON.stringify(data)),
+    );
+    return { iv: Array.from(iv), body: Array.from(new Uint8Array(bytes)) };
+  }
+  const plain = await crypto.subtle.decrypt(
+    params,
+    key,
+    new Uint8Array(data.body),
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+async function commit(changes, localUtility) {
+  const turn = epoch;
+  check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
+  check(changes.length && changes.length <= 80, "一次请导入 1–80 条记录");
+  changes = changes.map(([k, r]) => [k, clean(k, r)]);
+  check(mayWrite(currentBook(), state.db, changes), "没有此项操作权限");
+  const utilities = { ...state.utilities };
+  if (localUtility !== undefined) {
+    const house = changes[0][1];
+    if (localUtility) utilities[house.uuid] = localUtility;
+    else delete utilities[house.uuid];
+    const previous = state.db.houses.find((r) => r.uuid === house.uuid);
+    if (
+      previous &&
+      JSON.stringify(clean("houses", previous)) === JSON.stringify(house)
+    ) {
+      await save({ ...state, utilities });
+      if (turn === epoch) modal.close();
+      return;
+    }
+  }
+  const db = apply(state.db, changes, Date.now());
+  const op = {
+    ...scope,
+    op_id: uid(),
+    created_at: Date.now(),
+    attempt_count: 0,
+    last_error: "",
+    changes,
+    base: operationBase(state.db, changes),
+  };
+  check(new Blob([JSON.stringify(wireOperation(op))]).size < 88000, "操作数据过大");
+  await save({ ...state, utilities, db, queue: [...state.queue, op] });
+  if (turn !== epoch) return;
+  reminders();
+  clearTimeout(timer);
+  timer = setTimeout(sync, 3000);
+  modal.close();
+  render();
+}
+// Import is a single local transaction even when cloud upload is split
+// into several normal, idempotent, versioned sync operations.
+async function commitImport(changes) {
+  const turn = epoch;
+  check(!busy && !blocked, "同步中或存在冲突，请稍后再试");
+  check(allows(currentBook(), "import"), "没有导入权限");
+  const now = Date.now();
+  const plan = planImport(state.db, changes, now);
+  if (!plan.batches.length) {
+    modal.close();
+    notify("导入数据已与本机一致");
+    return;
+  }
+  let before = state.db;
+  const ops = plan.batches.map(batch => {
+    const op = {...scope, op_id:uid(), created_at:now,
+      attempt_count:0,last_error:"",changes:batch,base:operationBase(before,batch)};
+    before = apply(before,batch,now);
+    return op;
+  });
+  check(ops.every(op => new Blob([JSON.stringify(wireOperation(op))]).size < 88000), "操作数据过大");
+  await save({ ...state, db: plan.db, queue: [...state.queue, ...ops] });
+  if (turn !== epoch) return;
+  reminders();
+  clearTimeout(timer);
+  timer = setTimeout(sync, 3000);
+  modal.close();
+  render();
+  notify("已合并到本机，将分批同步 " + ops.length + " 个批次");
+}
+function wireOperation(op) {
+  if (!op) return undefined;
+  const {base, ...wire} = op;
+  return wire;
+}
+async function sync() {
+  if (!session || busy || (blocked && !state?.denied)) return;
+  const turn = epoch;
+  busy = true;
+  statusText();
+  try {
+    await writes;
+    if (turn !== epoch) return;
+    const url = scope.workspace_id + "/sync";
+    const send = (op) =>
+      post(url, { ...scope, cursor: state.cursor, op:wireOperation(op), clock: Date.now() });
+    let rebases=0;
+    while (state.queue.length) {
+      const [op, ...queue] = state.queue;
+      try {
+        assertScope(scope, op);
+      } catch (e) {
+        blocked = true;
+        throw e;
+      }
+      let rev;
+      try {
+        ({rev} = await send(op));
+      } catch(e) {
+        if (e.status !== 409 || rebases >= 2) throw e;
+        const remote = await post(url,{...scope,cursor:0,clock:Date.now()});
+        if (turn !== epoch) return;
+        if (remote.rev === state.cursor) throw e;
+        await updateMembership(remote.membership);
+        if (turn !== epoch) return;
+        const merged=rebaseOperations(remote.db,state.queue,remote.membership,Date.now());
+        if(!merged.ok) {
+          await save({...state,conflict:{reason:merged.reason,details:merged.details,rev:remote.rev}});
+          throw Object.assign(Error(merged.reason),{status:409});
+        }
+        await save({...state,db:merged.db,cursor:remote.rev,conflict:null});
+        if(turn!==epoch)return;
+        rebases++;
+        continue;
+      }
+      if (turn !== epoch) return;
+      await save({ ...state, queue, cursor: rev });
+      if (turn !== epoch) return;
+    }
+    const previousInvites = session.invitations,
+      before = session.username,
+      previousBooks = session.books;
+    const {
+      db,
+      rev,
+      reset,
+      username,
+      nickname,
+      email,
+      membership,
+      books,
+      invitations,
+    } = await send();
+    if (turn !== epoch) return;
+    await updateMembership(membership);
+    if (turn !== epoch) return;
+    let changed = false;
+    if (
+      invitations &&
+      session.invitations === previousInvites &&
+      JSON.stringify(previousInvites) !== JSON.stringify(invitations)
+    ) {
+      session.invitations = invitations;
+      changed = true;
+    }
+    if (
+      username &&
+      session.username === before &&
+      (username !== session.username ||
+        nickname !== session.nickname ||
+        email !== session.email)
+    ) {
+      Object.assign(session, { username, nickname, email });
+      changed = true;
+    }
+    if (
+      books &&
+      session.books === previousBooks &&
+      JSON.stringify(books) !== JSON.stringify(previousBooks)
+    ) {
+      session.books = books;
+      changed = true;
+    }
+    if (changed) {
+      await storage.set("session", session);
+      if (turn !== epoch) return;
+    }
+    const merged = empty();
+    for (const k of types) {
+      const map = new Map((reset ? [] : state.db[k]).map((r) => [r.uuid, r]));
+      for (const r of db[k]) map.set(r.uuid, r);
+      merged[k] = [...map.values()];
+    }
+    validate(merged);
+    const now = Date.now();
+    let backup = state.backup;
+    if (!backup || now - backup >= 604800000) {
+      await storage.set(
+        "backup_" + partition(scope),
+        encodeFile(scope, merged, false, now),
+      );
+      if (turn !== epoch) return;
+      backup = now;
+    }
+    await save({
+      ...state,
+      denied: false,
+      conflict: null,
+      db: merged,
+      cursor: rev,
+      last: now,
+      backup,
+    });
+    if (turn !== epoch) return;
+    blocked = false;
+    warning = "";
+    reminders();
+  } catch (e) {
+    if (turn !== epoch) return;
+    if (e.status === 403 && e.code === "WRITE_DENIED") {
+      warning = e.message;
+      blocked = true;
+      state.denied = true;
+      await updateMembership(e.membership);
+      return;
+    }
+    if (e.status === 403) {
+      const key = partition(scope);
+      await storage.remove(key);
+      await storage.remove("backup_" + key);
+      if (turn !== epoch) return;
+      await switchTo(null);
+      notify("权限失效，已清除此物业的本机数据");
+      return;
+    }
+    if (e.status === 401) {
+      await switchTo(null);
+      notify("会话过期，请重新登录");
+      return;
+    }
+    if (
+      e.status === 409 ||
+      (e.status === 400 && state.queue.length && !e.message.includes("时间"))
+    )
+      blocked = true;
+    warning = e instanceof TypeError ? "离线 · 等待联网" : e.message;
+    if (state.queue.length) {
+      const op = state.queue[0];
+      op.attempt_count++;
+      op.last_error = warning;
+      await save(state);
+    }
+    if (!blocked && turn === epoch && (!e.status || e.status >= 500)) {
+      clearTimeout(timer);
+      timer = setTimeout(sync, 30000);
+    }
+  } finally {
+    if (turn === epoch) {
+      busy = false;
+      if (!modal.open && !document.querySelector("#search:focus")) render();
+      statusText();
+    }
+  }
+}
+// Keep a contract left open overnight in step with the local calendar.
+function refreshRentAtMidnight() {
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  setTimeout(
+    () => {
+      if (session && (page === 0 || page === 1)) render();
+      refreshRentAtMidnight();
+    },
+    midnight.getTime() - Date.now() + 100,
+  );
+}
+refreshRentAtMidnight();
+window.addEventListener("online", sync);
+window.addEventListener("storage", (e) => {
+  if (
+    !native &&
+    e.key === "hm:session" &&
+    e.newValue !== JSON.stringify(session)
+  )
+    location.reload();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) sync();
+});
+if (!native && "serviceWorker" in navigator)
+  navigator.serviceWorker
+    .register("/sw.js", { updateViaCache: "none" })
+    .catch(() => {});

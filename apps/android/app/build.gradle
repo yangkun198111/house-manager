@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'cn.house.manager'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'cn.house.manager'
+  minSdk 26
+  targetSdk 35
+  versionCode (System.getenv('CI_VERSION_CODE') ? 20001 + System.getenv('CI_VERSION_CODE').toInteger() : 20001)
+  // Keep the visible versionName in the APK manifest (not just the filename).
+  def buildRun = (System.getenv('CI_VERSION_CODE') ?: '0').toInteger()
+  def patchBase = (System.getenv('CI_VERSION_PATCH_BASE') ?: '0').toInteger()
+  versionName "2.0.${Math.max(0, buildRun - patchBase)}"
+ }
+ sourceSets.main.assets.srcDirs = ['../../../dist']
+ compileOptions {
+  sourceCompatibility JavaVersion.VERSION_17
+  targetCompatibility JavaVersion.VERSION_17
+ }
+ signingConfigs {
+  release {
+   if (System.getenv('KEYSTORE_PATH')) {
+    storeFile file(System.getenv('KEYSTORE_PATH'))
+    storePassword System.getenv('STORE_PASSWORD')
+    keyAlias System.getenv('KEY_ALIAS')
+    keyPassword System.getenv('KEY_PASSWORD')
+   }
+  }
+ }
+ buildTypes {
+  debug {
+   if (System.getenv('KEYSTORE_PATH')) signingConfig signingConfigs.release
+  }
+  release { signingConfig signingConfigs.release }
+ }
+}
